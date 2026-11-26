@@ -15,7 +15,7 @@
 
 > [!IMPORTANT]
 > **Pre-release development. No Ooonana Kindle installation package is approved or published.**
-> Only Phases 1–3 are active. Development progresses through software-ready milestones; physical Kindle testing is deferred until the integrated PW3 candidate is ready and separately authorized.
+> Phases 4 and 5 are authorized on separate branches while Phases 1–3 integration continues. Development progresses through software-ready milestones; physical Kindle testing is deferred until the integrated PW3 candidate is ready and separately authorized.
 
 ## Vision
 
@@ -43,7 +43,7 @@ The original Kindle operating system and recovery path must remain intact. This 
 
 ## Current status
 
-**HQ snapshot: 2026-11-26.** Teams have submitted work on separate branches. Their draft PRs are not integrated into main.
+**HQ snapshot: 2026-11-27.** Phase 1 research PR #2 is merged; Phase 2 and 3 PRs #4 and #1 await integration review. Phase 4 branding and engineering branches are active. Phase 5 parallel development is authorized.
 
 | Workstream | Status and evidence |
 | --- | --- |
@@ -99,7 +99,7 @@ The inherited design reads device-specific proprietary waveform/calibration data
 
 ## Development roadmap
 
-The original eleven-phase roadmap remains authoritative. A checked item denotes a verified milestone, not merely work written. Unchecked items may have partial implementations or research already submitted. Detailed task breakdowns are planning targets. Only Phases 1–3 are active; Phase 4 and later implementation require HQ approval of the preceding software-ready milestone, not physical acceptance. Automated checks and safety/integrity design gates remain active throughout. Physical tests remain unchecked until actually performed.
+The original eleven-phase roadmap remains authoritative. A checked item denotes a verified milestone, not merely work written. Unchecked items may have partial implementations or research already submitted. Detailed task breakdowns are planning targets. HQ has authorized Phase 4 and Phase 5 development in parallel on isolated branches; release integration still follows the original milestone order. Subsequent phases require HQ approval. Automated checks and safety/integrity design gates remain active throughout. Physical tests remain unchecked until actually performed.
 
 <details open>
 <summary><strong>Phase 0 — Project foundation</strong> — Mostly complete</summary>
@@ -176,7 +176,7 @@ The original eleven-phase roadmap remains authoritative. A checked item denotes 
 </details>
 
 <details>
-<summary><strong>Phase 5 — E Ink control center</strong> — v0.2.0 Alpha; deferred</summary>
+<summary><strong>Phase 5 — E Ink control center</strong> — v0.2.0 Alpha; parallel development authorized</summary>
 
 - [ ] Audit runtime display controls and authorization
 - [ ] Create E Ink Center app with monochrome UI
@@ -271,11 +271,11 @@ The original eleven-phase roadmap remains authoritative. A checked item denotes 
 
 ### E Ink Center (future)
 
-Phase 5 will build upon Readom's existing `debug.pw3.epdc.*` runtime display properties. Quality/balanced/fast profiles, A2 where eligible, contrast, dithering, frontlight, ghosting management and per-app settings are goals. Authorized USB ADB is a promising testing method, but production shell/app permissions and compositor-coordinated full refresh still require verification. Maintain SELinux and USB authentication. See [deferred issue #5](https://github.com/Ooonana/ooonana-kindle/issues/5).
+Phase 5 will build upon Readom's existing `debug.pw3.epdc.*` runtime display properties. Quality/balanced/fast profiles, A2 where eligible, contrast, dithering, frontlight, ghosting management and per-app settings are goals. Authorized USB ADB is a promising testing method, but production shell/app permissions and compositor-coordinated full refresh still require verification. Maintain SELinux and USB authentication. See [active issue #5](https://github.com/Ooonana/ooonana-kindle/issues/5).
 
 ### Development and testing gates
 
-**Owner direction (2026-11-26): GitHub-only development and deferred physical testing.** All development, compilation, automated verification, integration and packaging must use the private repository and GitHub Actions within the included $0 budget. No Local Coder, local compilation or external cloud workers. Continue the original roadmap sequentially: HQ may accept a software-ready baseline and authorize the next phase without physical testing; preserve separate reproducible milestone candidates and run automated tests throughout. Physical Kindle installation, boot, display, power, recovery and migration tests are deferred until the integrated initial PW3 feature set and test packages are ready, and require separate owner authorization. No hardware-dependent claim, stable release or device compatibility approval before actual acceptance. Investigate hardware-dependent unknowns now; report any blockers that cannot be resolved without a device or a full source build. Do not bypass integrity or security checks. Full AOSP reproduction remains a long-term objective subject to resource feasibility. Issue #5 remains Phase 5 backlog until HQ authorizes it. Keep Phase 9 other models as a separate future track, subject to access to hardware.
+**Owner direction (2026-11-26): GitHub-only development and deferred physical testing.** All development, compilation, automated verification, integration and packaging must use the private repository and GitHub Actions within the included $0 budget. No Local Coder, local compilation or external cloud workers. Preserve the original release sequence; HQ may authorize independent software workstreams in parallel without physical testing; preserve separate reproducible milestone candidates and run automated tests throughout. Physical Kindle installation, boot, display, power, recovery and migration tests are deferred until the integrated initial PW3 feature set and test packages are ready, and require separate owner authorization. No hardware-dependent claim, stable release or device compatibility approval before actual acceptance. Investigate hardware-dependent unknowns now; report any blockers that cannot be resolved without a device or a full source build. Do not bypass integrity or security checks. Full AOSP reproduction remains a long-term objective subject to resource feasibility. Issue #5 is now active for Team 5, separate from Phase 4 (#6). Keep Phase 9 other models as a separate future track, subject to access to hardware.
 
 ## Release plan
 
@@ -368,8 +368,10 @@ No Ooonana physical hardware tests are confirmed as passed. The owner wants one 
 | Team 1 — Research | Source audit, dependencies, baseline safety, hardware/security research | [team/source-audit](https://github.com/Ooonana/ooonana-kindle/tree/team/source-audit) · [docs](https://github.com/Ooonana/ooonana-kindle/tree/team/source-audit/docs/ooonana/research) · [PR #2](https://github.com/Ooonana/ooonana-kindle/pull/2) |
 | Team 2 — Infrastructure | Pinned build tools, bounded CI, component compilation, packaging | [team/cloud-build](https://github.com/Ooonana/ooonana-kindle/tree/team/cloud-build) · [docs](https://github.com/Ooonana/ooonana-kindle/tree/team/cloud-build/docs/ooonana/infrastructure) · [PR #4](https://github.com/Ooonana/ooonana-kindle/pull/4) |
 | Team 3 — Engineering | Reference package, verification, hardware acceptance; later localization/features | [team/baseline](https://github.com/Ooonana/ooonana-kindle/tree/team/baseline) · [docs](https://github.com/Ooonana/ooonana-kindle/tree/team/baseline/docs/ooonana/baseline) · [PR #1](https://github.com/Ooonana/ooonana-kindle/pull/1) |
+| Team 4 — Branding | English localization, artwork and product identity | [team/branding](https://github.com/Ooonana/ooonana-kindle/tree/team/branding) · [PR #7](https://github.com/Ooonana/ooonana-kindle/pull/7) |
+| Team 5 — E Ink | Standalone control app and display policy; separate Phase 5 track | Proposed branch team/eink · [issue #5](https://github.com/Ooonana/ooonana-kindle/issues/5) |
 
-Current instructions are in [issue #3](https://github.com/Ooonana/ooonana-kindle/issues/3). E Ink development is deferred in [issue #5](https://github.com/Ooonana/ooonana-kindle/issues/5). Three teams are sufficient until scope changes.
+Current instructions: [baseline #3](https://github.com/Ooonana/ooonana-kindle/issues/3), [Phase 4 #6](https://github.com/Ooonana/ooonana-kindle/issues/6), [Phase 5 #5](https://github.com/Ooonana/ooonana-kindle/issues/5).
 
 ### Development rules
 

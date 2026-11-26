@@ -103,7 +103,9 @@ fi
 # UTS_VERSION, i.e. one made with another timestamp would stay.
 compile_h=$OUTPUT_ROOT/include/generated/compile.h
 if [[ -f $compile_h ]] && ! grep -qF " $KBUILD_BUILD_TIMESTAMP\"" "$compile_h"; then rm "$compile_h"; fi
-make -C "$SOURCE_ROOT" O="$OUTPUT_ROOT" -j6 uImage modules \
+jobs=${PW3_KERNEL_JOBS:-6}
+[[ "$jobs" =~ ^[1-9][0-9]?$ ]] || { echo 'Invalid PW3_KERNEL_JOBS' >&2; exit 2; }
+make -C "$SOURCE_ROOT" O="$OUTPUT_ROOT" -j"$jobs" uImage modules \
   2>&1 | tee "/mnt/build-share/logs/$PROFILE-build.log"
 python3 /mnt/port/tools/check-module-relocations.py "$OUTPUT_ROOT" \
   arm-linux-gnueabi-readelf > "$ARTIFACT_ROOT/module-relocations.json"

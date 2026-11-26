@@ -16,5 +16,7 @@ if [[ ! -f "$BUILD/musl-1.2.5/config.mak" ]] || \
     ./configure --target=arm-linux-musleabi --prefix=/home/builder/toolchains/musl-arm \
     --disable-shared --enable-wrapper=gcc CFLAGS='-Os -march=armv7-a -mfloat-abi=soft'
 fi
-make -C "$BUILD/musl-1.2.5" -j3
+jobs=${PW3_KERNEL_JOBS:-3}
+[[ "$jobs" =~ ^[1-9][0-9]?$ ]] || exit 2
+make -C "$BUILD/musl-1.2.5" -j"$jobs"
 make -C "$BUILD/musl-1.2.5" install

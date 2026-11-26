@@ -16,7 +16,8 @@ import zipfile
 
 ROOT=Path(__file__).resolve().parents[2]
 NS="{http://schemas.android.com/apk/res/android}"
-APPS={"eink-center":"org.ooonana.eink","english-keyboard":"org.ooonana.keyboard"}
+APPS={"eink-center":("apps/eink-center","org.ooonana.eink"),
+      "english-keyboard":("docs/ooonana/branding/english-ime","org.ooonana.inputmethod.english")}
 PLATFORM="android-27"
 BUILD_TOOLS="34.0.0"
 
@@ -39,7 +40,7 @@ def output(*args):
 
 def manifest(path,app):
     m=ET.parse(path).getroot()
-    need(m.tag=="manifest" and m.attrib.get("package")==APPS[app],"independent package ID")
+    need(m.tag=="manifest" and m.attrib.get("package")==APPS[app][1],"independent package ID")
     need(NS+"sharedUserId" not in m.attrib,"shared UID forbidden")
     uses=m.findall("uses-sdk")
     need(len(uses)==1 and uses[0].get(NS+"minSdkVersion")=="27" and uses[0].get(NS+"targetSdkVersion")=="27","API 27 manifest")
@@ -81,22 +82,33 @@ def inventory(sdk,jdk):
             "android_jar_sha256":sha(platform/"android.jar"),"javac_version":javac,"java_version":output(jdk/"bin/java","-version"),
             "javac_sha256":sha(jdk/"bin/javac"),"java_sha256":sha(jdk/"bin/java"),"jdk_modules_sha256":sha(jdk/"lib/modules")}
 
+def source_dir(app):
+    source=ROOT/APPS[app][0]
+    need(source.is_dir() and source.resolve()==source,"app missing or symlink: "+APPS[app][0])
+    for p in source.rglob("*"):
+        need(not p.is_symlink(),"app symlink")
+    manifest(source/"AndroidManifest.xml",app)
+    return source
+
 def build(app,sdk,jdk,lock,out):
+    source=source_dir(app)
     actual=inventory(sdk,jdk)
     need(re.fullmatch("[0-9a-f]{64}",lock or "") and digest(actual)==lock,"SDK/JDK lock mismatch; review inventory first")
-    source=ROOT/"apps"/app
-    need(source.is_dir() and source.resolve()==source,"app missing or symlink")
     package=manifest(source/"AndroidManifest.xml",app)
     java=sorted((source/"src").rglob("*.java"))
     need(bool(java) and all(p.is_file() and not p.is_symlink() and p.resolve().is_relative_to(source) for p in java),"source files")
-    for p in source.rglob("*"):
-        need(not p.is_symlink(),"app symlink")
     bt=sdk/"build-tools"/BUILD_TOOLS
     jar=sdk/"platforms"/PLATFORM/"android.jar"
     out.mkdir(parents=True,exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="apk-compile-") as tmp:
         w=Path(tmp)
         (w/"classes").mkdir(); (w/"dex").mkdir(); (w/"gen").mkdir()
+        if app=="english-keyboard":
+            pkg=Path("org/ooonana/inputmethod/english")
+            testclasses=w/"host-test"; testclasses.mkdir()
+            run(jdk/"bin/javac","-encoding","UTF-8","-d",testclasses,
+                source/"src"/pkg/"KeyLayout.java",source/"tests"/pkg/"KeyLayoutTest.java")
+            run(jdk/"bin/java","-cp",testclasses,"org.ooonana.inputmethod.english.KeyLayoutTest")
         run(bt/"aapt2","compile","--dir",source/"res","-o",w/"resources.zip")
         run(bt/"aapt2","link","-I",jar,"--manifest",source/"AndroidManifest.xml","--java",w/"gen","-o",w/"resources.apk",w/"resources.zip")
         generated=sorted((w/"gen").rglob("*.java"))
@@ -131,21 +143,25 @@ def build(app,sdk,jdk,lock,out):
         need("Verifies" in signer and "Verified using v2 scheme (APK Signature Scheme v2): true" in signer,"API27 signing smoke")
         print(signer)
     record={"schema":1,"kind":"unsigned-standalone-apk","app":app,"package":package,"source_commit":os.environ["GITHUB_SHA"],
-            "toolchain_lock_sha256":lock,"toolchain":actual,"bytes":apk.stat().st_size,"sha256":sha(apk),
+            "source_path":APPS[app][0],"toolchain_lock_sha256":lock,"toolchain":actual,"bytes":apk.stat().st_size,"sha256":sha(apk),
             "ephemeral_signing_smoke_pass":True,"distribution_signed":False,"hardware_verified":False}
     (out/"receipt.json").write_text(json.dumps(record,indent=2,sort_keys=True)+"\n")
     print("STANDALONE_APK_PASS "+json.dumps(record,sort_keys=True))
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("stage",choices=["inventory","build"])
+    p.add_argument("stage",choices=["inventory","build","check-source"])
     p.add_argument("--app",choices=APPS,default="eink-center")
-    p.add_argument("--sdk",type=Path,required=True)
-    p.add_argument("--jdk",type=Path,required=True)
+    p.add_argument("--sdk",type=Path)
+    p.add_argument("--jdk",type=Path)
     p.add_argument("--lock",default="")
     p.add_argument("--output",type=Path)
     a=p.parse_args()
     need(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted","GitHub hosted runner only")
+    if a.stage=="check-source":
+        print("APK_SOURCE_PASS "+str(source_dir(a.app).relative_to(ROOT))+" "+APPS[a.app][1])
+        return
+    need(a.sdk is not None and a.jdk is not None,"SDK and JDK required")
     if a.stage=="inventory":
         actual=inventory(a.sdk,a.jdk)
         print("SDK_INVENTORY "+json.dumps(actual,sort_keys=True))

@@ -3,6 +3,10 @@ name: Phase 4 reference-derived packaging
 on:
   workflow_dispatch:
     inputs:
+      expected_sha:
+        type: string
+        required: true
+        description: 'Exact 40-character HQ-reviewed checkout commit SHA'
       confirm_free_quota:
         type: boolean
         default: false
@@ -28,6 +32,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - name: Confirm exact reviewed checkout before downloads
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false

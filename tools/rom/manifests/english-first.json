@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "kind": "reference-property-edit",
+  "base_raw_sha256": "968ca8e2b358107a17757770f80cc4291809d9bda0657753b6b5c3e5de74371a",
+  "target": "/build.prop",
+  "before_sha256": "a808e23760e43ade72a1fc317a7959f20457ff67e75c4987ee9b3e59852e4aa7",
+  "after_sha256": "e3d1b71b79eaa5d00fcb3b601c16a3ab3764838f2fee1028fb89c608accdda3a",
+  "asset_commit": "e8573e1ca8bccb236f24366de7a63e08be32ce04",
+  "edits": [
+    {
+      "key": "ro.product.locale",
+      "before": "zh-CN",
+      "after": "en-US"
+    }
+  ]
+}

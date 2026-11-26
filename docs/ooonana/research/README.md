@@ -36,3 +36,7 @@ Full kernel and AOSP source trees are external build inputs, not vendored here. 
 - [Security backport ledger](security-backport-ledger.md): prioritized source/provenance and release gates.
 
 Historical host CI run 45838043450: 52 passed, 0 failed, 21 not run. New documents are static research, not proof of compiled or installed Android. See HQ issue #3; no merge approval.
+
+## HQ correction — Phases 1–3 only
+
+[Baseline offline acceptance and dependency audit](baseline-offline-acceptance.md) and [executable metadata audit](audit-baseline.cjs). Earlier branding/localization/E Ink recommendations are deferred; #5 is Phase 5. Reference reuse is allowed with honest provenance, no functional changes or physical installation approval.

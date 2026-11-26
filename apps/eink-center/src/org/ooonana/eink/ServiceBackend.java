@@ -52,7 +52,7 @@ final class ServiceBackend implements DisplayBackend {
             android.content.pm.PermissionInfo permission=pm.getPermissionInfo(EpdcProtocol.PERMISSION,0);
             if(!info.enabled||!info.exported||!EpdcProtocol.PERMISSION.equals(info.permission)||
                !EpdcProtocol.PACKAGE.equals(permission.packageName)||
-               (permission.protectionLevel & android.content.pm.PermissionInfo.PROTECTION_MASK_BASE)!=android.content.pm.PermissionInfo.PROTECTION_SIGNATURE||
+               permission.protectionLevel!=android.content.pm.PermissionInfo.PROTECTION_SIGNATURE||
                pm.checkSignatures(context.getPackageName(),EpdcProtocol.PACKAGE)!=PackageManager.SIGNATURE_MATCH||
                pm.checkPermission(EpdcProtocol.PERMISSION,context.getPackageName())!=PackageManager.PERMISSION_GRANTED)
                 throw new SecurityException("Service identity/permission not approved");

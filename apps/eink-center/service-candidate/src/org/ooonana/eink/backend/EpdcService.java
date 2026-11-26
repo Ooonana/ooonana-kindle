@@ -25,6 +25,9 @@ public final class EpdcService extends Service {
     // Deliberate second independent gate; no approved deployment identity exists.
     private static final boolean DEPLOYMENT_APPROVED=false;
     private static final String APPROVED_POLICY_ID="";
+    private static final String APPROVED_BUILD_FINGERPRINT="";
+    // Owner-side consent/revocation implementation is still under review.
+    private static final boolean OWNER_AUTHORIZATION_IMPLEMENTED=false;
     private static final String APPROVED_SIGNER_SHA256="";
     private long deadline;
     private long lastRequest;
@@ -39,26 +42,37 @@ public final class EpdcService extends Service {
         long remaining=deadline-SystemClock.elapsedRealtime();
         if(remaining<=0)throw new IllegalStateException("transaction deadline exceeded");
         java.lang.Process p=new ProcessBuilder(args).redirectErrorStream(true).start();
+        long end=SystemClock.elapsedRealtime()+Math.min(2000,remaining);
+        java.util.concurrent.FutureTask<byte[]> drain=new java.util.concurrent.FutureTask<>(()->{
+            try(java.io.InputStream in=p.getInputStream()){
+                ByteArrayOutputStream out=new ByteArrayOutputStream();
+                int b; while((b=in.read())!=-1){if(out.size()>=128){p.destroyForcibly();throw new IllegalStateException("property output too large");}out.write(b);}
+                return out.toByteArray();
+            }
+        });
+        Thread reader=new Thread(drain,"bounded-property-output");reader.setDaemon(true);reader.start();
         try {
-            if(!p.waitFor(Math.min(2000,remaining),TimeUnit.MILLISECONDS)) throw new IllegalStateException("property operation timed out");
+            if(!p.waitFor(Math.max(1,end-SystemClock.elapsedRealtime()),TimeUnit.MILLISECONDS)) throw new IllegalStateException("property operation timed out");
             if(p.exitValue()!=0) throw new IllegalStateException("property operation denied or failed");
-            ByteArrayOutputStream out=new ByteArrayOutputStream();
-            int b; while((b=p.getInputStream().read())!=-1){if(out.size()>=128)throw new IllegalStateException("property output too large");out.write(b);}
-            return new String(out.toByteArray(),java.nio.charset.StandardCharsets.UTF_8).replaceFirst("[\\r\\n]+$","");
-        } finally { p.destroyForcibly(); }
+            byte[] out=drain.get(Math.max(1,end-SystemClock.elapsedRealtime()),TimeUnit.MILLISECONDS);
+            return new String(out,java.nio.charset.StandardCharsets.UTF_8).replaceFirst("[\\r\\n]+$","");
+        } finally { p.destroyForcibly(); drain.cancel(true); }
     }
     private void authorize() {
         int uid=Binder.getCallingUid();
         enforceCallingPermission(EpdcProtocol.PERMISSION,"signature permission required");
         String[] names=getPackageManager().getPackagesForUid(uid);
-        if(names==null||names.length!=1||!CLIENT.equals(names[0])||
+        if(!android.os.UserHandle.getUserHandleForUid(uid).equals(Process.myUserHandle())||
+           !Process.myUserHandle().equals(android.os.UserHandle.getUserHandleForUid(0))||
+           names==null||names.length!=1||!CLIENT.equals(names[0])||
            getPackageManager().checkSignatures(uid,Process.myUid())!=PackageManager.SIGNATURE_MATCH)
             throw new SecurityException("Unapproved caller");
     }
     private int boot(){return android.provider.Settings.Global.getInt(getContentResolver(),"boot_count",-1);}
     private String build(){return android.os.Build.FINGERPRINT+"|"+APPROVED_POLICY_ID;}
     private boolean approved(){
-        if(!DEPLOYMENT_APPROVED||APPROVED_POLICY_ID.isEmpty()||!APPROVED_SIGNER_SHA256.matches("[0-9a-f]{64}")||boot()<0)return false;
+        if(!DEPLOYMENT_APPROVED||!OWNER_AUTHORIZATION_IMPLEMENTED||APPROVED_POLICY_ID.isEmpty()||
+           APPROVED_BUILD_FINGERPRINT.isEmpty()||!APPROVED_BUILD_FINGERPRINT.equals(android.os.Build.FINGERPRINT)||!APPROVED_SIGNER_SHA256.matches("[0-9a-f]{64}")||boot()<0)return false;
         try {
             android.content.pm.Signature[] certs=getPackageManager().getPackageInfo(getPackageName(),PackageManager.GET_SIGNATURES).signatures;
             if(certs==null||certs.length!=1)return false;
@@ -79,7 +93,12 @@ public final class EpdcService extends Service {
     }
     private SharedPreferences journal(){return getSharedPreferences("epdc_recovery_v1",MODE_PRIVATE);}
     private String encode(String[] values) { return android.text.TextUtils.join(",",values); }
-    private synchronized String handle(int op,String arg) throws Exception {
+    private final java.util.concurrent.locks.ReentrantLock transactionLock=new java.util.concurrent.locks.ReentrantLock();
+    private String handle(int op,String arg) throws Exception {
+        if(!transactionLock.tryLock())return "Busy";
+        try{return handleLocked(op,arg);}finally{transactionLock.unlock();}
+    }
+    private String handleLocked(int op,String arg) throws Exception {
         if(op==EpdcProtocol.HELLO)return readiness().name();
         if(!approved())return "Deployment authorization unavailable";
         long now=SystemClock.elapsedRealtime();

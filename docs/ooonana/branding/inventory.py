@@ -16,6 +16,7 @@ JAVA_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])
 def inventory(root=PW3):
     resources = []
     findings = []
+    intentional = []
     for path in sorted(root.rglob("*.xml")):
         rel = path.relative_to(root)
         if "res" not in rel.parts or any(x.startswith(("values-zh", "xml-zh", "layout-zh")) for x in rel.parts):
@@ -31,7 +32,16 @@ def inventory(root=PW3):
             for k, v in node.attrib.items():
                 attr = k.split("}")[-1]
                 if attr in ("label", "labels", "text", "hint", "title", "summary", "contentDescription") and HAN.search(v):
-                    findings.append(dict(path=str(rel), kind="attribute", key=attr, text=v))
+                    hit = dict(path=str(rel), kind="attribute", key=attr, text=v)
+                    # Exact, single input-content exception: the Chinese
+                    # emoticon itself is inserted as a character, not a label
+                    # for an action. Preserve it alongside the other emoticons.
+                    if (str(rel) == "apps/PinyinIME/res/xml/skb_smiley.xml" and
+                            tag == "key" and attr == "label" and v == "囧" and
+                            node.get("icon") == "@drawable/emotion_icon_24"):
+                        intentional.append(hit)
+                    else:
+                        findings.append(hit)
     java = []
     for path in sorted((root / "apps").rglob("*.java")):
         rel = str(path.relative_to(root))
@@ -41,7 +51,7 @@ def inventory(root=PW3):
             value = token.group()
             if value.startswith(('"', "'")) and HAN.search(value):
                 findings.append(dict(path=rel, kind="java-literal", line=text.count("\n", 0, token.start()) + 1, text=value))
-    return dict(scope="checked-in PW3 XML resources excluding Chinese qualifiers, app Java literals; not compiled APKs, binary glyphs, installer or external AOSP", xml_count=len(resources), java_count=len(java), xml_paths=resources, java_paths=java, findings=findings)
+    return dict(scope="checked-in PW3 XML resources excluding Chinese qualifiers, app Java literals; not compiled APKs, binary glyphs, installer or external AOSP", xml_count=len(resources), java_count=len(java), xml_paths=resources, java_paths=java, findings=findings, intentional_input=intentional)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -55,7 +65,7 @@ def main():
             f.write("\n## Branding source inventory\n")
             f.write("XML resources: %d; application Java files: %d; candidate findings: %d.\n" %
                     (report["xml_count"], report["java_count"], len(report["findings"])))
-            f.write("\n```json\n" + json.dumps(report["findings"], ensure_ascii=False, indent=2) + "\n```\n")
+            f.write("\n```json\n" + json.dumps({"findings": report["findings"], "intentional_input": report["intentional_input"]}, ensure_ascii=False, indent=2) + "\n```\n")
     # Java literal hits are review candidates (input data, logs and hardcoded UI
     # are not semantically distinguishable by a lexer). XML default display
     # labels with Han characters must not silently regress.

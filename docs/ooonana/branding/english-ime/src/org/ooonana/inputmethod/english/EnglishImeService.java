@@ -16,7 +16,7 @@ import android.widget.LinearLayout;
 /** Offline, nonprivileged English input. No editor-text reading, learning or logging. */
 public final class EnglishImeService extends InputMethodService {
     private LinearLayout root;
-    private boolean shifted, symbols, more, numeric, phone, signed, decimal;
+    private boolean shifted, symbols, more, numeric, phone, signed, decimal, dateTime;
     private int action;
 
     @Override public View onCreateInputView() {
@@ -30,7 +30,8 @@ public final class EnglishImeService extends InputMethodService {
         super.onStartInput(info,restarting);
         int type=info.inputType & InputType.TYPE_MASK_CLASS;
         phone=type==InputType.TYPE_CLASS_PHONE;
-        numeric=phone || type==InputType.TYPE_CLASS_NUMBER || type==InputType.TYPE_CLASS_DATETIME;
+        dateTime=type==InputType.TYPE_CLASS_DATETIME;
+        numeric=phone || type==InputType.TYPE_CLASS_NUMBER || dateTime;
         signed=type==InputType.TYPE_CLASS_NUMBER && (info.inputType & InputType.TYPE_NUMBER_FLAG_SIGNED)!=0;
         decimal=type==InputType.TYPE_CLASS_NUMBER && (info.inputType & InputType.TYPE_NUMBER_FLAG_DECIMAL)!=0;
         shifted=false; symbols=false; more=false;
@@ -67,7 +68,7 @@ public final class EnglishImeService extends InputMethodService {
     private void render() {
         if(root==null) return;
         root.removeAllViews();
-        String[][] rows=numeric?KeyLayout.numeric(phone,signed,decimal)
+        String[][] rows=dateTime?KeyLayout.dateTime():numeric?KeyLayout.numeric(phone,signed,decimal)
                 :symbols?KeyLayout.symbols(more):KeyLayout.letters(shifted);
         for(String[] keys:rows) {
             LinearLayout row=new LinearLayout(this);

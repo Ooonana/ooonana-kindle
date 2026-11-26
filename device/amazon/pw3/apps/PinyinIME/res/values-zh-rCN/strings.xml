@@ -36,4 +36,6 @@
     <string name="key_language_en">英 文</string>
     <string name="key_symbols_cn">中 符</string>
     <string name="key_symbols_en">英 符</string>
+    <string name="key_phone_pause">暂 停</string>
+    <string name="key_phone_wait">等 待</string>
 </resources>

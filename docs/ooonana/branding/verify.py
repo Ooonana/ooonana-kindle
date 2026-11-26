@@ -67,13 +67,19 @@ class Branding(unittest.TestCase):
     def test_keyboard_action_labels(self):
         default = strings(IME / "res/values/strings.xml")
         chinese = strings(IME / "res/values-zh-rCN/strings.xml")
-        for name in ["key_action_go","key_action_send","key_action_next","key_action_done","key_language_cn","key_language_en","key_symbols_cn","key_symbols_en"]:
+        for name in ["key_action_go","key_action_send","key_action_next","key_action_done","key_language_cn","key_language_en","key_symbols_cn","key_symbols_en","key_phone_pause","key_phone_wait"]:
             self.assertTrue(default[name])
             self.assertTrue(HAN.search(chinese[name]))
-        for name in ("skb_template1.xml", "skb_sym1.xml", "skb_sym2.xml"):
+        for name in ("skb_template1.xml", "skb_sym1.xml", "skb_sym2.xml", "skb_phone.xml"):
             tree = ET.parse(IME / "res/xml" / name)
             for node in tree.iter():
                 self.assertFalse(HAN.search(node.get("label", "")))
+        from inventory import inventory
+        report = inventory()
+        self.assertGreaterEqual(report["xml_count"],54)
+        self.assertGreaterEqual(report["java_count"],27)
+        self.assertEqual(report["intentional_input"], [
+            {"path":"apps/PinyinIME/res/xml/skb_smiley.xml","kind":"attribute","key":"label","text":"囧"}])
         subprocess.run([sys.executable, str(BRAND / "inventory.py"), "--check"], check=True)
 
     def test_removal_transform(self):

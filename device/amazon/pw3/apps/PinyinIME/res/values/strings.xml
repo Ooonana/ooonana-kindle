@@ -66,4 +66,6 @@
     <string name="key_language_en">EN</string>
     <string name="key_symbols_cn">CN sym</string>
     <string name="key_symbols_en">EN sym</string>
+    <string name="key_phone_pause">Pause</string>
+    <string name="key_phone_wait">Wait</string>
 </resources>

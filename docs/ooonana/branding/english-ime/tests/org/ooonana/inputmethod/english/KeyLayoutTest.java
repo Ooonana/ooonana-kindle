@@ -33,6 +33,9 @@ public final class KeyLayoutTest {
         Set<String> phone=keys(KeyLayout.numeric(true,false,false));
         if(!phone.contains("+") || !phone.contains("*") || !phone.contains("#"))
             throw new AssertionError("phone keys");
+        Set<String> date=keys(KeyLayout.dateTime());
+        if(!date.contains("/") || !date.contains(":") || !date.contains("-") || !date.contains("."))
+            throw new AssertionError("date/time keys");
         if(!all.contains(KeyLayout.SWITCH)) throw new AssertionError("switch missing");
         System.out.println("English IME ASCII and numeric layout tests passed");
     }

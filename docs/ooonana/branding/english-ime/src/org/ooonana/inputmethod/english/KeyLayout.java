@@ -42,6 +42,10 @@ final class KeyLayout {
                   chars("-_=+[]{}\\|"),
                   {LETTERS,MORE,",",SPACE,".",DELETE,ENTER,SWITCH}};
     }
+    static String[][] dateTime() {
+        return new String[][] {chars("123"),chars("456"),chars("789"),
+                {"/",":","-",".",DELETE,"0",ENTER,SWITCH}};
+    }
     static String[][] numeric(boolean phone, boolean signed, boolean decimal) {
         List<String> bottom = new ArrayList<>();
         if (phone) {

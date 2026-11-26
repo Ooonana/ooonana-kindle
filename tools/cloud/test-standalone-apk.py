@@ -18,7 +18,9 @@ with tempfile.TemporaryDirectory() as d:
          good.replace('allowBackup="false"','allowBackup="true"'),
          good.replace('android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"',''),
          good.replace("<application",'<uses-permission android:name="android.permission.INTERNET"/><application'),
-         good.replace("</application>","<provider/></application>")]
+         good.replace("</application>","<provider/></application>"),
+         good.replace('android:exported="true"',''),
+         good.replace("</application>",'<uses-library android:name="private.lib"/></application>')]
     for value in bad:
         p.write_text(value)
         try: a.manifest(p,"eink-center")
@@ -26,4 +28,4 @@ with tempfile.TemporaryDirectory() as d:
         else: raise AssertionError("unsafe manifest accepted")
     a.need(a.digest({"b":1,"a":2})==a.digest({"a":2,"b":1}),"canonical hash")
     a.need(a.digest({"a":1})!=a.digest({"a":2}),"lock mutation")
-print("STANDALONE_APK_FIXTURES_PASS seven negative manifests; SDK not downloaded")
+print("STANDALONE_APK_FIXTURES_PASS nine negative manifests; SDK not downloaded")

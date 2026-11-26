@@ -297,6 +297,7 @@ def main():
             with z.open(n) as s: b.need(hashlib.file_digest(s,"sha256").hexdigest()==b.file_sha(f),"ZIP member hash")
         b.need(z.read("PROVENANCE.json")==metadata and z.read("SHA256SUMS")==sums.encode(),"ZIP metadata")
     b.need(archive.stat().st_size<=220*1024*1024,"artifact size cap")
+    print("REFERENCE_REPACK_EVIDENCE "+json.dumps(provenance,sort_keys=True))
     print(("REFERENCE_EDITED_REPACK_PASS " if edit_receipt else "REFERENCE_CONTROL_REPACK_PASS ")+json.dumps({"archive":archive.name,"bytes":archive.stat().st_size,"sha256":b.file_sha(archive),
                                                        "system_sha256":raw_sha,"launcher_sha256":b.file_sha(first)}))
 

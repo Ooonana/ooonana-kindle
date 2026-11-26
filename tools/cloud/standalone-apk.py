@@ -48,9 +48,11 @@ def manifest(path,app):
     need(len(application)==1 and application[0].get(NS+"debuggable","false")=="false" and
          application[0].get(NS+"allowBackup")=="false" and application[0].get(NS+"persistent","false")=="false","application safety")
     for service in application[0].findall("service"):
-        if service.get(NS+"exported")=="true":
+        exported=service.get(NS+"exported")
+        need(exported in ("true","false"),"service must declare exported explicitly")
+        if exported=="true":
             need(service.get(NS+"permission")==("android.permission.BIND_QUICK_SETTINGS_TILE" if app=="eink-center" else "android.permission.BIND_INPUT_METHOD"),"exported service permission")
-    need(not application[0].findall("provider") and not application[0].findall("receiver"),"provider/receiver needs separate review")
+    need(not any(application[0].findall(tag) for tag in ("provider","receiver","uses-library","uses-native-library")),"provider/receiver or external library needs separate review")
     return m.attrib["package"]
 
 def tree_hash(root):

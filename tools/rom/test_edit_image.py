@@ -56,7 +56,8 @@ def synthetic(work):
         f.truncate(16 << 20)
     root = work / "root"
     root.mkdir()
-    data = b"# fixture\nro.product.locale=zh-CN\nro.product.device=pw3\n" + b"# padding\n" * 1200
+    data = (b"# fixture\nro.product.locale=zh-CN\nro.product.device=pw3\n" +
+            ("ro.build.version.incremental=" + rom.ORIGINAL_INCREMENTAL + "\n").encode() + b"# padding\n" * 1200)
     (root / "build.prop").write_bytes(data)
     (root / "build.prop").chmod(0o600)
     rom.command("mke2fs", "-q", "-F", "-t", "ext4", "-b", "4096", "-d", str(root), str(raw))
@@ -87,8 +88,16 @@ def synthetic(work):
     reject(lambda: rom.plan(dup, bad, h))
     reject(lambda: json.loads('{"schema":1,"schema":2}', object_pairs_hook=rom.unique_object))
     reject(lambda: rom.edit_image(raw, m, work / "bad.raw", "0" * 64, raw.stat().st_size))
-    repeat(raw, m, work, raw.stat().st_size, h)
-    print("ROM FIXTURES PASS: 17 negative cases; multi-block edit, xattrs, exact image diff, reproducibility", flush=True)
+    alpha = rom.alpha_manifest(data, m, h)
+    wrong = copy.deepcopy(alpha)
+    wrong["edits"][1]["after"] = "unexpected"
+    reject(lambda: rom.plan(data, wrong, h))
+    wrong = dict(alpha, edits=alpha["edits"][1:])
+    reject(lambda: rom.plan(data, wrong, h))
+    wrong = data.replace(rom.ORIGINAL_INCREMENTAL.encode(), b"unknown.incremental")
+    reject(lambda: rom.alpha_manifest(wrong, m, h))
+    repeat(raw, alpha, work, raw.stat().st_size, h)
+    print("ROM FIXTURES PASS: 20 negative cases; multi-block edit, xattrs, exact image diff, reproducibility", flush=True)
 
 def reference(work, packed, manifest_path):
     rom.need(shutil.disk_usage(work).free >= 3 * (1 << 30), "need 3 GiB scratch")
@@ -101,7 +110,9 @@ def reference(work, packed, manifest_path):
     print("REFERENCE INODE", rom.debug(raw, "stat /build.prop"), flush=True)
     print("REFERENCE XATTRS", rom.debug(raw, "ea_list /build.prop"), flush=True)
     print("REFERENCE LOCALE EXPERIMENT", json.dumps(m, sort_keys=True), flush=True)
-    repeat(raw, m, work, rom.SYSTEM, rom.RAW_SHA)
+    alpha = rom.alpha_manifest(data, m, rom.RAW_SHA)
+    print("ALPHA MANIFEST", json.dumps(alpha, sort_keys=True), flush=True)
+    repeat(raw, alpha, work, rom.SYSTEM, rom.RAW_SHA)
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)

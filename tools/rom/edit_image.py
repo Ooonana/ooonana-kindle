@@ -23,7 +23,10 @@ from verify import REFERENCE, SYSTEM, checked, ext4_header, need, sha
 RAW_SHA = "968ca8e2b358107a17757770f80cc4291809d9bda0657753b6b5c3e5de74371a"
 PAYLOAD = "readom-system-v0.1.0.img.zst"
 # Narrow reviewed scope, not a general raw image patcher. Team 4 owns content.
-ALLOWED = {"ro.product.locale": {("zh-CN", "en-US"), ("zh_CN", "en_US")}}
+ORIGINAL_INCREMENTAL = "eng.builde.20261104.042050"
+ALPHA_INCREMENTAL = "ooonana.alpha.000100.00001"
+ALLOWED = {"ro.product.locale": {("zh-CN", "en-US"), ("zh_CN", "en_US")},
+           "ro.build.version.incremental": {(ORIGINAL_INCREMENTAL, ALPHA_INCREMENTAL)}}
 TARGET = "/build.prop"
 
 
@@ -128,8 +131,26 @@ def plan(data, manifest, image_sha):
         need(len(matches) == 1 and lines[matches[0]] == prefix + old.encode() + b"\n", "missing, duplicate or unexpected property")
         lines[matches[0]] = prefix + new.encode() + b"\n"
         result = b"".join(lines)
+    need("ro.product.locale" in seen, "locale edit required; no identity-only candidate")
     need(len(result) == len(data) and result != data and digest(result) == manifest["after_sha256"], "after digest or length")
     return result
+
+
+def alpha_manifest(data, locale_manifest, image_sha):
+    """Compute exact second-stage receipt from already pinned original bytes.
+    No arbitrary identity values or unreviewed paths are accepted.
+    """
+    need(len(locale_manifest["edits"]) == 1 and locale_manifest["edits"][0]["key"] == "ro.product.locale", "expected locale-only plan")
+    locale = plan(data, locale_manifest, image_sha)
+    old = ("ro.build.version.incremental=" + ORIGINAL_INCREMENTAL + "\n").encode()
+    new = ("ro.build.version.incremental=" + ALPHA_INCREMENTAL + "\n").encode()
+    need(len(old) == len(new) and locale.splitlines(keepends=True).count(old) == 1, "expected original incremental")
+    revised = locale.replace(old, new, 1)
+    manifest = dict(locale_manifest, after_sha256=digest(revised),
+                    edits=[*locale_manifest["edits"], {"key": "ro.build.version.incremental",
+                           "before": ORIGINAL_INCREMENTAL, "after": ALPHA_INCREMENTAL}])
+    need(plan(data, manifest, image_sha) == revised, "alpha plan verification")
+    return manifest
 
 
 def exact_diff(original, candidate, ranges):

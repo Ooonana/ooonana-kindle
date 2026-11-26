@@ -30,10 +30,10 @@ jobs:
       - name: Synthetic ROM fixtures
         timeout-minutes: 1
         run: python3 tools/rom/test_edit_image.py
-      # One bounded retry after observing and reviewing exact upstream metadata.
+      # One bounded alpha incremental experiment following verified locale-only edit.
       # No upload, cache or scheduled build; exact prior head limits retry.
-      - name: Real reference locale experiment (not installable)
-        if: github.event.action == 'synchronize' && github.event.before == '877ca5a8be3ac1626f05c04fe759928822e02a10' && github.head_ref == 'team/phase4-rom' && github.event.pull_request.head.repo.full_name == github.repository
+      - name: Real reference Alpha image experiment (not installable)
+        if: github.event.action == 'synchronize' && github.event.before == '63e722e17685a222118512a06d4bae7e208360bd' && github.head_ref == 'team/phase4-rom' && github.event.pull_request.head.repo.full_name == github.repository
         timeout-minutes: 4
         run: |
           set -euo pipefail

@@ -383,6 +383,17 @@ def main():
         if not 512 << 20 <= data_size <= 3072 << 20 or data_size % 4096:
             sys.exit('invalid --data: the size must be 512 MiB to 3 GiB and a whole number of 4 KiB blocks')
     installer_blobs, release_h, installer_receipt = installer_inputs(a, conf, data_path, data_size) if a.installer else ({}, None, None)
+    if reference_provenance is not None:
+        original_fields = reference_provenance['release_fields']
+        m = json.loads((a.installer / 'manifest.json').read_text())
+        system, template = m['files']['system'], m['files']['data']
+        if (m['data_format'] != 1 or m['boot_image_sha256'] != original_fields['boot_image_sha256']
+                or {k: template[k] for k in ('bytes','sha256')} != original_fields['template']
+                or {'bytes': template['unpacked_bytes'], 'sha256': template['unpacked_sha256']} != original_fields['data']):
+            sys.exit('reference launcher data template or ART boot binding changed')
+        packed = a.installer / system['name']
+        if packed.stat().st_size != system['bytes'] or sha(packed.read_bytes()) != system['sha256']:
+            sys.exit('compressed system payload does not match manifest')
     os.umask(0o022)
     out = a.output
     out.mkdir(parents=True, exist_ok=False)

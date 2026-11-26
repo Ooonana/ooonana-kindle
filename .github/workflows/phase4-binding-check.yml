@@ -3,7 +3,7 @@ name: Phase 4 binding checks
 on:
   pull_request:
     branches: [team/cloud-build, main]
-    paths: ['tools/cloud/reference-*.py', 'tools/cloud/phase4-hosted.sh', 'boot/build_launcher.py', '.github/workflows/phase4-*.yml']
+    paths: ['tools/cloud/reference-*.py', 'tools/cloud/test-reference-metadata.py', 'tools/cloud/phase4-hosted.sh', 'boot/build_launcher.py', '.github/workflows/phase4-*.yml']
 permissions:
   contents: read
 concurrency:
@@ -18,9 +18,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Syntax and exact public launcher extraction (8 MB, no compilation)
+      - name: Exact public boot binding and small metadata fixture (no compilation)
         run: |
-          python3 -m py_compile tools/cloud/reference-bindings.py tools/cloud/reference-repack.py boot/build_launcher.py
+          python3 -m py_compile tools/cloud/reference-bindings.py tools/cloud/reference-repack.py tools/cloud/test-reference-metadata.py boot/build_launcher.py
           bash -n tools/cloud/phase4-hosted.sh
           curl --proto '=https' --tlsv1.2 -fL --max-time 45 --max-filesize 7828380 -o "$RUNNER_TEMP/Readom.sh" https://github.com/hbyxabc/readom/releases/download/v0.1.0/Readom.sh
           python3 tools/cloud/reference-bindings.py "$RUNNER_TEMP/Readom.sh" "$RUNNER_TEMP/bindings"
@@ -52,3 +52,4 @@ jobs:
               else: raise AssertionError("changed boot input accepted")
           print("REFERENCE_REBIND_NEGATIVES_PASS five changed boot/config inputs rejected")
           PY
+          python3 tools/cloud/test-reference-metadata.py "$RUNNER_TEMP/Readom.sh"

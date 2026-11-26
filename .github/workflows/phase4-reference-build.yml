@@ -29,6 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0 # verify approved asset commit ancestry
       - name: Rebuild launcher and payload from verified upstream inputs
         env:
           PHASE4_EDIT_MANIFEST: ${{ inputs.edit_manifest }}

@@ -140,11 +140,12 @@ def main():
     boot=boot_hash(raw,out/"boot-files")
     module_digests=module_hashes(raw,out/"modules")
     original_release=data["original-release-struct.bin"]
-    b.need(bytes.fromhex(boot) in original_release,"original ART boot binding")
+    original_fields=b.release_fields(original_release)
+    b.need(boot==original_fields["boot_image_sha256"],"original ART boot binding")
     data_raw=out/"data.raw.img"
     template=bindings/"data-template.img.zst"
     data_sha=bounded_unpack(template,data_raw,b.DATA_SIZE)
-    b.need(bytes.fromhex(data_sha) in original_release,"original data raw binding")
+    b.need(data_sha==original_fields["data"]["sha256"],"original data raw binding")
     ext4_check(data_raw,b.DATA_SIZE,empty=True)
     data_raw.unlink()
     edit_receipt=None
@@ -209,8 +210,13 @@ def main():
     release=symbols["pw3_release"]
     for n in ("module_payload","kernel_payload","public_initramfs_payload","pw3_data_template"):
         b.need(symbols[n]==data[b.SYMBOLS[n]],"regenerated helper changed original boot/data input: "+n)
-    for digest in (system["sha256"],raw_sha,data_sha,manifest["files"]["data"]["sha256"],boot):
-        b.need(bytes.fromhex(digest) in release,"regenerated release object digest")
+    actual=b.release_fields(release)
+    expect={"packed":{k:system[k] for k in ("bytes","sha256")},
+            "system":{"bytes":system["unpacked_bytes"],"sha256":raw_sha},
+            "template":{k:manifest["files"]["data"][k] for k in ("bytes","sha256")},
+            "data":{"bytes":b.DATA_SIZE,"sha256":data_sha},
+            "boot_image_sha256":boot,"built":epoch}
+    b.need(actual==expect,"regenerated release object field mismatch")
     b.need(system["name"].encode()+b"\0" in helper and confpath.read_bytes()+b"\0" in helper,"regenerated filename/config literal")
     b.need(b.file_sha(raw)==raw_sha,"raw image mutated")
     deliver=out/"delivery";deliver.mkdir()

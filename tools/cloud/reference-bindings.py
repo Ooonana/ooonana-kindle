@@ -84,6 +84,19 @@ def elf_symbols(data, names, executable=True):
     need(set(found) == set(names), "missing ELF symbols: " + str(set(names)-set(found)))
     return found
 
+def release_fields(blob):
+    """ARM EABI32 struct inst_release, four origins, 64-bit fields aligned to 8.
+    Reject changed layout rather than searching for a digest anywhere in the object.
+    """
+    need(len(blob)==264,"release struct layout")
+    need(struct.unpack_from("<I",blob,16)[0]==1,"data format")
+    need(1<=struct.unpack_from("<i",blob,40)[0]<=4,"release origin count")
+    def image(at):
+        return {"bytes":struct.unpack_from("<Q",blob,at)[0],"sha256":blob[at+8:at+40].hex()}
+    return {"packed":image(48),"system":image(88),"template":image(136),
+            "data":image(176),"boot_image_sha256":blob[216:248].hex(),
+            "built":struct.unpack_from("<q",blob,8)[0]}
+
 def original_helper(path):
     script = path.read_bytes()
     need(len(script) == LAUNCHER_BYTES and sha(script) == LAUNCHER_SHA, "reference launcher pin")
@@ -138,15 +151,18 @@ def extract(path):
     epdc = mapping["pw3-handoff/mxc_epdc_fb.ko"].data
     need(b"vermagic="+values["kernel_release"].encode()+b" " in epdc, "EPDC vermagic")
     release = symbols["pw3_release"]
-    # All release digests must occur in the actual C object, not just anywhere in ELF.
-    need(bytes.fromhex(PACKED_SHA) in release and bytes.fromhex(RAW_SHA) in release, "reference release system binding")
-    need(bytes.fromhex(sha(data["data-template.img.zst"])) in release, "reference release data template binding")
+    bound=release_fields(release)
+    need(bound["packed"]=={"bytes":PACKED_SIZE,"sha256":PACKED_SHA} and
+         bound["system"]=={"bytes":RAW_SIZE,"sha256":RAW_SHA},"reference release system binding")
+    template=data["data-template.img.zst"]
+    need(bound["template"]=={"bytes":len(template),"sha256":sha(template)} and bound["data"]["bytes"]==DATA_SIZE,
+         "reference release data binding")
     data["cmdline.txt"] = (cmd+"\n").encode()
     data["pw3-preinit-original.conf"] = conf.encode()
     data["epdc.ko"] = epdc
     return data, {"schema": 1, "kind": "verified-upstream-boot-inputs",
                   "upstream_launcher_sha256": LAUNCHER_SHA, "upstream_helper_sha256": HELPER_SHA,
-                  "kernel_release": values["kernel_release"], "module_profile": 1,
+                  "kernel_release": values["kernel_release"], "module_profile": 1, "release_fields":bound,
                   "cmdline": cmd, "contains_device_data": False,
                   "independently_compiled": False,
                   "files": {n: {"bytes": len(v), "sha256": sha(v)} for n,v in sorted(data.items())}}

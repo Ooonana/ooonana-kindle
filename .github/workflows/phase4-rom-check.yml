@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
+# SPDX-License-Identifier: Apache-2.0
+name: Phase 4 ROM checks
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'tools/rom/**'
+      - '.github/workflows/phase4-rom-check.yml'
+permissions:
+  contents: read
+concurrency:
+  group: rom-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  rom:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify tooling
+        run: |
+          command -v debugfs
+          command -v e2fsck
+          command -v mke2fs
+          command -v zstd
+          e2fsck -V
+      - name: Synthetic ROM fixtures
+        timeout-minutes: 1
+        run: python3 tools/rom/test_edit_image.py
+      # One bounded reference experiment on opening the private team PR only.
+      # No upload, cache or scheduled build. Subsequent syncs run fixtures only.
+      - name: Real reference locale experiment (not installable)
+        if: github.event.action == 'opened' && github.head_ref == 'team/phase4-rom' && github.event.pull_request.head.repo.full_name == github.repository
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          lab=$(mktemp -d "$RUNNER_TEMP/phase4-rom.XXXXXX")
+          trap 'rm -rf "$lab"' EXIT
+          curl --fail --silent --show-error --location --connect-timeout 15 --max-time 90 --proto '=https' --proto-redir '=https' -o "$lab/readom-system-v0.1.0.img.zst" https://github.com/hbyxabc/readom/releases/download/v0.1.0/readom-system-v0.1.0.img.zst
+          python3 tools/rom/test_edit_image.py --reference "$lab/readom-system-v0.1.0.img.zst" --asset-commit "$GITHUB_SHA"

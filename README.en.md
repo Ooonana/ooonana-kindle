@@ -1,271 +1,408 @@
-<h1 align="center">
-  <a href="https://readom.app">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/img/wordmark-reverse.svg">
-      <img src="docs/img/wordmark.svg" alt="Readom" width="280">
-    </picture>
-  </a>
-</h1>
+<!-- SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
+     SPDX-License-Identifier: Apache-2.0 -->
 
-<p align="center"><b>Wake your Kindle.</b><br>Put Android on your Kindle, and a whole new world of reading lights up.</p>
-
-<br>
-
-<!-- The links go to /releases, not /releases/latest: GitHub's latest means the
-     latest full release, so while a version is out as a pre-release it still points
-     at the full release before it (and 404s when there is none). The badge asks for
-     include_prereleases, so it counts pre-releases too. -->
+<h1 align="center">Ooonana Kindle</h1>
+<p align="center"><strong>A new life for your Kindle.</strong></p>
+<p align="center">An independent, English-first Android distribution for E Ink readers, based on Readom.</p>
 <p align="center">
-  <a href="https://github.com/hbyxabc/readom/releases"><img src="https://img.shields.io/github/v/release/hbyxabc/readom?include_prereleases" alt="Latest release"></a>
-  <a href="https://github.com/hbyxabc/readom/actions/workflows/tests.yml"><img src="https://github.com/hbyxabc/readom/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
-  <a href="#licence"><img src="https://img.shields.io/badge/licence-Apache--2.0%20%2F%20GPL--2.0-blue" alt="Licence: Apache-2.0 / GPL-2.0"></a>
+  <a href="#development-roadmap">Roadmap</a> ·
+  <a href="#release-plan">Releases</a> ·
+  <a href="#installation-and-recovery">Installation</a> ·
+  <a href="#development-teams">Teams</a> ·
+  <a href="https://github.com/Ooonana/ooonana-kindle/actions">CI</a> ·
+  <a href="https://github.com/Ooonana/ooonana-kindle/issues">Issues</a>
 </p>
 
-<p align="center">
-  <a href="https://readom.app/#pick">Download from the website</a> ·
-  <a href="https://readom.app/#guide">Install guide</a> ·
-  <a href="https://github.com/hbyxabc/readom/releases">GitHub Releases</a> ·
-  <a href="README.md">中文</a>
-</p>
-
-<br>
-
-<p align="center"><a href="https://readom.app"><img src="docs/img/hero.jpg" alt="Readom's home screen on a Kindle Paperwhite 3" width="340"></a></p>
-
-<br>
-
-<p align="center">The demo, the download and an illustrated install guide are on the website: <b><a href="https://readom.app">readom.app</a></b><br>For now it runs on the Kindle Paperwhite 3 (7th generation) only, and the Kindle's own system stays. <a href="#other-models">Other models</a> depend on the community.</p>
-
-<br>
-
-## Latest progress
-
-<!-- Update with every release: the version, the release date, what it brought. On release day, replace "not yet released" with the date. -->
-
-| Release | Date | What it brought |
-|---|---|---|
-| v0.1.0 | 2026‑11‑04 | The first public release: Android 8.1 on the Kindle Paperwhite 3, with WeRead in one tap, the EinkBro browser, the pinyin keyboard and the sleep screen, installed and upgraded on the Kindle itself |
-
-What each release changed, and how far it was verified on the device, is in full in [CHANGELOG.en.md](CHANGELOG.en.md); the website's [changelog](https://readom.app/#log) and [GitHub Releases](https://github.com/hbyxabc/readom/releases) are written from it.
-
-## What Readom is
-
-<img src="docs/img/why.webp" alt="The unicorn blows the dust off an old e-reader in a drawer, and its screen lights up" width="100%">
-
-Readom is an Android system made for the Kindle. It brings Android 8.1 (AOSP) to the Kindle Paperwhite 3, with the refresh, the interface, the keyboard and the way it installs all redone for the e-ink screen and this device's hardware. With it, a Kindle browses the web, installs Android apps and reads in the official e-ink edition of WeRead; the Kindle's own system is still there, a switch away.
-
-The name is Read and Freedom put together: what you read, which app you read it in, and on which device, is up to you.
-
-It started because I wanted to read WeRead, legitimately, on my Kindle, without importing books one by one and without pirated ones. After jailbreaking I tried KOReader with a WeRead plugin, and it was miserable; Tencent makes an e-ink edition, but it needs Android 7.0 or later, and every Android for the Kindle was too old.
-
-So one person, with a few weeks' worth of tokens, brought a full Android system up on a Kindle. I believe that in the age of AI, old devices gathering dust can be useful again, and Readom starts with this Kindle.
-
-## What Readom does
-
-<!-- These three were taken on the device in one run on 2026-11-02, in the same batch as the
-     website's ten (the raw PNGs live in readom-site, _lab/shots/reshoot-2026-10-28/). All three
-     were converted to the 16 grey levels the panel really shows, with Luma.h and Tone.cpp from
-     device/amazon/pw3/epdc/ (readom-site/website/tools/panelise.py), and the two icons in the
-     top-left of the status bar that only appear over a cable (download, adb) were blanked.
-     To reshoot, follow the shot list on the website side. -->
-
-<p align="center">
-  <img src="docs/img/shot-home.webp" width="32%" alt="The Readom home screen: a search box and five icons -- WeRead, Browser, Files, Settings, All apps">
-  <img src="docs/img/shot-browser.webp" width="32%" alt="WeRead's web home page open in the browser">
-  <img src="docs/img/shot-reader.webp" width="32%" alt="A page of the Analects, chapter Wei Zheng, in WeRead">
-</p>
-
-<sub>The WeRead interface and content in these screenshots belong to Tencent and are shown only to demonstrate how it runs on Readom.</sub>
-
-### Features
-
-- **WeRead in one tap**<br>
-  once Wi-Fi is on, the system downloads the e-ink edition from Tencent's own address, checks Tencent's signature, and installs it, with no computer involved.
-
-- **A newer way to browse the web**<br>
-  EinkBro, an open-source browser made for e-ink, comes installed, and the web engine went from the Chromium 61 that Android 8.1 ships (2017) to Chromium 128 (2024). AOSP later published official builds that still support Android 8, up to Chromium 138 (2025); this release stays on 128.
-
-- **Better first guesses in pinyin**<br>
-  rime-ice took the dictionary from 65,000 entries to more than 140,000, and on the same set of 110 test inputs the first candidate went from right 84 times to right 97 times; the layout is redrawn for e-ink.
-
-- **Made for the Kindle's own hardware**<br>
-  front light, power key, battery, Wi-Fi and USB file transfer all work; close a magnetic cover and it sleeps, open it and it wakes.
-
-- **Back to the Kindle any time**<br>
-  hold the power key and choose "Restart to Kindle"; if the system keeps failing, it goes back to the Kindle on its own, without wiping your data.
-
-- **Sleep screen**<br>
-  when the screen turns off, it shows a unicorn reading. It is there first because it is nice to look at, so you'd want to pick the Kindle up every time; it also covers what you were reading, since an e-ink screen keeps its last image with the power off. The theme comes from a line I love: "Reading knows no forbidden zones".
-
-<p align="center"><img src="docs/img/sleep-en.webp" width="300" alt="Sleep screen: a unicorn reading on top of the globe, with books flying around it, under the line &quot;Reading knows no forbidden zones&quot;"></p>
-
-### Performance
-
-- **Apps install over ten times faster**<br>
-  apps are compiled differently, and installing a large one like WeRead went from more than twenty minutes to about a minute and a half.
-
-- **Slimmed for 512 MB of memory**<br>
-  it starts from AOSP's smallest product configuration with Android Go's low-memory mode on, carries no phone or camera apps, and drops the settings for hardware the device does not have; only Chinese and English fonts are kept, from 173 files and 43 MB down to 37 files and 33 MB, so the font families loaded at every start went from 116 to 15.
-
-- **Upgrades in five minutes**<br>
-  an upgrade replaces only the system image, and installed apps and data stay as they are; the first install takes about 15 minutes, each upgrade after it about 5.
-
-### Interface
-
-- **Redrawn for e-ink**<br>
-  thin black lines instead of shadows and gradients, no dimming behind dialogs, no animations at all.
-
-- **Pages turn without a black flash**<br>
-  pages turn with a refresh that does not flash, and the whole screen is cleared of ghosting only every 20 pages.
-
-- **Whiter, cleaner pages**<br>
-  grey levels were set again from reading research and measurements of this panel, and on 11 everyday pages pure white now covers 92% to 100%.
-
-- **What you use is close at hand**<br>
-  one home screen holds it, swipe up for all apps, the search box searches the web; one pull down and the front light slider is there.
-
-## Installing Readom
-
-| Requirement | Where to check |
-|---|---|
-| Kindle Paperwhite 3 (7th generation, 2015) | Settings → Device Options → Device Info |
-| Firmware 5.16.2.1.1 | Same place. On an older version, update first as the install guide explains |
-| Jailbroken, with a library that can show `.sh` scriptlets | Follow the guide at [kindlemodding.org](https://kindlemodding.org/jailbreaking/); on 5.16.2.1.1, WinterBreak2 first. If it is jailbroken but the library cannot show or run `.sh` items, how to confirm that and where to turn are in the [install guide](docs/install.en.md#does-the-jailbreak-include-sh_integration). Jailbreaking is not part of this project; the risk is yours to judge |
-| 2.6 GB free, battery above 40% | Connect it to a computer and look at the Kindle drive |
-
-On the wrong model or firmware, the installer shows E101 and stops without changing any file.
-
-1. Download `Readom.sh` (about 8 MB): the website, [readom.app](https://readom.app/#pick), and [GitHub Releases](https://github.com/hbyxabc/readom/releases) have the same file.
-
-2. Connect the Kindle with a cable, copy the file into the `documents` folder on the Kindle drive, eject, unplug.
-
-3. Tap "Readom" in the Kindle library.
-
-4. Checking, downloading, verifying and writing all happen on the Kindle. A first install takes about 15 minutes, then Android starts on its own.
-
-The installer carries both download addresses, the website's and GitHub's, and tries them in turn. If neither delivers, download the offline package on the computer as well (both places have it) and copy it in with `Readom.sh`.
-
-The website has an illustrated install guide, and a way to have an AI walk you through it: [readom.app/#guide](https://readom.app/#guide). Upgrades, the offline package and error codes are in the [install guide](docs/install.en.md); if "Readom" does not appear in the library after copying, or KUAL stopped working after the install, look there first too: [If Readom is not in the library](docs/install.en.md#if-readom-is-not-in-the-library) and [If KUAL stopped working after the install](docs/install.en.md#if-kual-stopped-working-after-the-install).
-
-### Back to the Kindle, and uninstalling
-
-- **Back to the Kindle**<br>
-  hold the power key and choose "Restart to Kindle". To go back to Android, tap "Readom" in the library.
-
-- **If it is stuck**<br>
-  hold the power key down until the screen changes (at most about 40 seconds) and you are back on the Kindle, with nothing lost.
-
-- **Uninstall**<br>
-  delete the `android` folder and `documents/Readom.sh` from the Kindle drive. The Kindle's system and your books are untouched.
-
-## Other models
-
-Readom has been verified on the Kindle Paperwhite 3 only. The maintainer has only that one, so every other model depends on people who have the device. How far each is from the PW3, going by the kernel source Amazon publishes:
-
-| Model | Where it stands |
-|---|---|
-| Voyage, Oasis 1 | The same kernel version as the PW3, so the closest: both kernels already build, and the Oasis 1 still lacks a Wi-Fi driver |
-| PW4, Oasis 2, Oasis 3, Kindle 10 | One newer kernel (4.1.15) shared by all four. The kernel patches and the handover have to be redone on it, and doing that once serves all four, on better hardware. Nobody has taken it on yet |
-| Kindle 8 | Another kernel (3.10.53), and a 600×800 screen the interface has to be laid out again for |
-| PW5, PW6, Kindle 11 (2022), Colorsoft, Scribe | MediaTek chips: the display layer has to be rewritten against their driver, which is a new build rather than a port, and not something for the near term |
-| PW1, PW2, Kindle 7 | 256 MB of memory or a kernel too old for this Android; not planned |
-
-A few things to say up front:
-
-- **No model has a date.** The number of requests decides which model we look at first, but without a device and someone willing to test on it for the long run, none of them moves.
-
-- **A merged model has a maintainer.** That person has the device, and installs and starts every release on it before it goes out; a release nobody has verified on a model ships no installer for it.
-
-- **Support comes in two tiers.** The PW3 is verified on a device by the project's maintainer; any other model says "community-maintained" and who verifies it on a device.
-
-If you have one of these and are willing to test on it for the long run, open a ["Port" issue](https://github.com/hbyxabc/readom/issues/new?template=port.yml); to bring the work back into this repository, read "Porting to another model" in [CONTRIBUTING](CONTRIBUTING.en.md) first. If you only want to say a model matters to you, a comment on [#3](https://github.com/hbyxabc/readom/issues/3) is enough.
-
-## Building and porting
-
-### How it is built
-
-Readom does not flash anything. The whole system is made of these pieces:
-
-- **Started from the stock system**<br>
-  after jailbreaking, the library has a "Readom" entry. Tapping it has the stock kernel load our handover module, which puts the Readom kernel and its boot parameters in memory and jumps to it. No partition is written and the bootloader is untouched, so the stock system is always one restart away.
-
-- **The kernel**<br>
-  Amazon's published Kindle GPL source (Linux 3.0.35) with patches that add what Android 8.1 needs -- binder, ashmem, SELinux and more -- and fix the USB, power and display drivers.
-
-- **The system is two image files**<br>
-  `system.img` and `data.img` sit on the Kindle drive, and Readom's own start program finds, checks and mounts them at boot.
-
-- **Android 8.1 (AOSP)**<br>
-  one device directory, `device/amazon/pw3/`, and a patch series for each AOSP project it changes.
-
-- **The e-ink display**<br>
-  there is no GPU, so the interface is composed on the CPU; our own display code decides which area to refresh, with which waveform, and how 16 grey levels map, and drives the i.MX EPDC display controller directly.
-
-- **No device-specific data in the package**<br>
-  the panel waveforms, Wi-Fi calibration, MAC and everything else that differs from one device to the next are read from this device's stock system at every start.
-
-- **Installed on the Kindle**<br>
-  the installer checks the model and the space, downloads, verifies against SHA-256 and writes the images, and carries on after a power loss.
-
-The build environment and steps are in [CONTRIBUTING.en.md](CONTRIBUTING.en.md), and the design record of each part in [docs/README.en.md](docs/README.en.md).
-
-### Porting to other Kindles
-
-<img src="docs/img/porting.webp" alt="The unicorn lights up a row of e-readers from different years with its horn; the ones further along are still dusty" width="100%">
-
-Readom runs on the PW3 only for now, but most of it does not depend on the model: about two in three kernel patches never touch hardware code, most of the AOSP changes carry over as they are, and the boot handover takes one configuration per model and firmware. Moving to another Kindle means redoing the kernel patches that touch hardware, one boot configuration and one device directory, then measuring everything again on the real device.
-
-How far each model is from the PW3 is under [Other models](#other-models) above; what exactly it takes is in [porting to other models](docs/design/porting-to-other-models.en.md); the rules for bringing a model back into this repository are in "Porting to another model" in [CONTRIBUTING](CONTRIBUTING.en.md).
-
-## Licence
-
-- This project's code and documentation: Apache-2.0; the full text is at the root, in [LICENSE](LICENSE).
-
-- The kernel, its patches, and the whole handover boot chain under `boot/` together with the kernel configuration (`config/android-core.config`): GPL-2.0-only. That is the overview; a few files under `boot/` say otherwise (`boot/handoff/sha256.c`, for one, is public domain).
-
-- File by file, what governs is that file's own SPDX tag and `REUSE.toml` (this repository follows [REUSE](https://reuse.software/); the licence texts are in `LICENSES/`).
-
-- Bundled third-party components (EinkBro, Chromium WebView, the pinyin dictionary and others) keep their own licences, listed in [THIRD_PARTY.en.md](THIRD_PARTY.en.md).
-
-- Neither the repository nor a release contains Amazon's private files (panel waveforms, Wi-Fi calibration, stock private modules). They are read and used only on your own device.
-
-<!-- At release: the SHA-256 fingerprint of the release certificate goes here, for readers to check against. -->
-
-The Readom name and logo belong to this project. Readom is an unofficial project, not affiliated with Amazon, Google or Tencent.
-
-### Thanks
-
-Readom stands on the work of these projects and communities:
-
-- **The system**: [AOSP](https://source.android.com/), Amazon's published Kindle GPL source
-
-- **Browsing and typing**: [EinkBro](https://github.com/plateaukao/einkbro), [Chromium](https://www.chromium.org/), [rime-ice](https://github.com/iDvel/rime-ice) (the pinyin dictionary)
-
-- **Icons and fonts**: [Material Symbols](https://github.com/google/material-design-icons) (the home screen icons), [Noto Emoji](https://github.com/googlefonts/noto-emoji), [LXGW WenKai](https://github.com/lxgw/LxgwWenKai) (the title on the sleep screen)
-
-- **The community**: the [Contributor Covenant](https://www.contributor-covenant.org/), [KindleModding](https://kindlemodding.org/) and the whole Kindle jailbreak community
-
-## Wake up the Kindles gathering dust
-
-<img src="docs/img/star.webp" alt="The unicorn pushes a golden star into a Star button" width="100%">
-
-If Readom made your Kindle useful again, please give it a Star, and tell a friend who has a Kindle.
-
-If you want to join in, here is where to start:
-
-- **Something went wrong while using it**<br>
-  check the [known issues](docs/known-issues.en.md) first; if it is not there, open an [Issue](https://github.com/hbyxabc/readom/issues) and include the line from "Settings > About tablet > Build number".
-
-- **An idea or a question**<br>
-  bring it to [Discussions](https://github.com/hbyxabc/readom/discussions).
-
-- **You want to change the code**<br>
-  pick something from the [Issues](https://github.com/hbyxabc/readom/issues) -- the ones marked `good first issue` are a good start -- read [CONTRIBUTING.en.md](CONTRIBUTING.en.md), and send a Pull Request.
-
-- **You have a different Kindle**<br>
-  fork this repository, port it to your device following the [porting notes](docs/design/porting-to-other-models.en.md) and release your own build; once it is stable, you are welcome to bring it back here so more people can use it.
-
-- **Security issues**<br>
-  see [SECURITY.en.md](SECURITY.en.md).
-
-Talking and contributing here means following the [code of conduct](CODE_OF_CONDUCT.en.md).
+> [!IMPORTANT]
+> **Pre-release development. No Ooonana Kindle installation package is approved or published.**
+> Only Phases 1–3 are active. Development progresses through software-ready milestones; physical Kindle testing is deferred until the integrated PW3 candidate is ready and separately authorized.
+
+## Vision
+
+Ooonana Kindle builds on [Readom](https://github.com/hbyxabc/readom) to make Android on Kindle more accessible, customizable and comfortable for English-speaking users. Our priorities are an E Ink-friendly interface, flexible reading and app choices, refresh controls, performance, safety and reliable offline installation.
+
+The original Kindle operating system and recovery path must remain intact. This independent derivative is not an official Amazon, Google or Readom release. Upstream features and hardware measurements are not independently verified Ooonana features.
+
+## Target specifications
+
+| Component | Initial target |
+| --- | --- |
+| Device | Kindle Paperwhite 3 (7th generation, 2015) |
+| Stock firmware | 5.16.2.1.1 |
+| Android | AOSP 8.1.0_r81, API 27 |
+| Architecture | ARMv7-A / 32-bit ARM, Cortex-A9 |
+| Kernel | Amazon Linux 3.0.35 with Readom patches |
+| Device memory | 512 MiB; lightweight software-rendered UI |
+| Language | English first |
+| Installation | Offline, from Kindle library |
+| Stock Kindle OS | Preserved; no planned repartitioning or bootloader replacement |
+| Root | Optional development access; production protections preserved |
+| Google services | Not included by default |
+| Future device | Paperwhite 4; Voyage and Oasis 1 also research candidates |
+| Development | GitHub only (private repository and Actions), strict $0 budget |
+
+## Current status
+
+**HQ snapshot: 2026-11-26.** Teams have submitted work on separate branches. Their draft PRs are not integrated into main.
+
+| Workstream | Status and evidence |
+| --- | --- |
+| Foundation | Private repository verified; [diagnostics](https://github.com/Ooonana/ooonana-kindle/actions/runs/45836504770) and [initial host CI](https://github.com/Ooonana/ooonana-kindle/actions/runs/45836504738) passed |
+| Research | Initial inventory of 955 tracked files; targeted baseline, storage and security audit submitted; Team 1 reports 9/9 metadata checks and 9/9 negative tests passed; standalone CLI CI and comprehensive security review pending |
+| Infrastructure | [Static checks](https://github.com/Ooonana/ooonana-kindle/actions/runs/45840284646) and [host tests](https://github.com/Ooonana/ooonana-kindle/actions/runs/45840284571) passed; 52 host suites passed, 21 skipped in reported baseline; [standalone ARM unpacker CI](https://github.com/Ooonana/ooonana-kindle/actions/runs/45842181247) passed: independently compiled ARM unpacker, 13/13 tests, QEMU decompression of the reference image and read-only ext4 check |
+| Baseline | [Reference bytes and image lab CI](https://github.com/Ooonana/ooonana-kindle/actions/runs/45840035255) passed: upstream installer and system SHA-256, 512 MiB ext4 image, Android 8.1/API 27/user build; disposable image mutation passed (not installable) |
+| Offline package | Deterministic byte-identical upstream packaging implemented on Team 3 branch; [package CI](https://github.com/Ooonana/ooonana-kindle/actions/runs/45842075128) passed: deterministic 198,662,244-byte archive, SHA-256 `6dee173f841b5542a023b65b7d211ffbcd27de7cefd228a8594c829de7141077`; not retained or released |
+| Kernel / complete AOSP | Independent kernel build blocked by exact historical compiler archive and quota approval; full AOSP deferred |
+| Hardware | No independent Ooonana installation or boot verified |
+| Branding / localization / E Ink | Planned for later phases; not authorized now |
+
+Latest team delivery links: [Team 1 audit](https://github.com/Ooonana/ooonana-kindle/commit/15e8af5fb72cf45ac2aa66b5f63b104d3cb11909), [Team 2 standalone ARM unpacker infrastructure](https://github.com/Ooonana/ooonana-kindle/commit/a47ed10d7cdc9ce210fd46e7f63974351b75b9d7), [Team 3 reference packager](https://github.com/Ooonana/ooonana-kindle/commit/26651c091cd5c08c658149d0d0b26877cd0b38e0).
+
+### Zero-budget build strategy
+
+Our measured standard private GitHub runner has 2 vCPU, 7.7 GiB RAM and roughly 13 GiB free storage before cleanup. Upstream allocates 160 GiB to its build VM; that is not a measured minimum. Full AOSP compilation is not yet feasible on our verified resources.
+
+1. Pin Readom v0.1.0 reference assets and verify the exact bytes.
+2. Compile the kernel, ARM unpacker and other components independently where possible.
+3. Establish byte-identical, reproducible offline packaging of the original upstream baseline.
+4. Verify package integrity and establish a reproducible software baseline before Ooonana-specific modifications. Defer physical device testing until the integrated candidate is ready.
+5. Develop individual components and safely regenerate package metadata for future modifications.
+6. Return to complete AOSP source compilation when sufficient free resources become available.
+
+A reference package is not an independently compiled OS. Never fabricate upstream build receipts, assume upstream private signing keys are available, or bypass integrity checks. Preserve binary provenance and licensing.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    A["Stock Kindle OS / library scriptlet"] --> B["Compatibility and integrity checks"]
+    B --> C["Kernel handoff"]
+    C --> D["Patched Linux 3.0.35"]
+    D --> E["Verified system.img and data.img mappings"]
+    E --> F["Android 8.1 / PW3 device layer"]
+    F --> G["E Ink rendering, hardware services, apps"]
+    F --> H["Restart to stock Kindle OS"]
+```
+
+| Source path | Purpose |
+| --- | --- |
+| [boot/](boot/) | Boot entry, handoff, initramfs |
+| [config/](config/) | Kernel configuration and pinned AOSP manifest |
+| [device/amazon/pw3/](device/amazon/pw3/) | Device implementation, display pipeline, hardware and product settings |
+| [patches/](patches/) | Linux and AOSP patch series |
+| [installer/](installer/) | Offline payload, installer and unpacker |
+| [tools/](tools/) | Build, verification and testing utilities |
+| [source-lock.json](source-lock.json) | Pinned external build inputs |
+| [docs/](docs/) | Upstream technical and user documentation |
+
+The inherited design reads device-specific proprietary waveform/calibration data from the owner's own device; such data must not be bundled or published.
+
+## Development roadmap
+
+The original eleven-phase roadmap remains authoritative. A checked item denotes a verified milestone, not merely work written. Unchecked items may have partial implementations or research already submitted. Detailed task breakdowns are planning targets. Only Phases 1–3 are active; Phase 4 and later implementation require HQ approval of the preceding software-ready milestone, not physical acceptance. Automated checks and safety/integrity design gates remain active throughout. Physical tests remain unchecked until actually performed.
+
+<details open>
+<summary><strong>Phase 0 — Project foundation</strong> — Mostly complete</summary>
+
+- [x] Create private GitHub repository
+- [x] Import Readom with upstream history
+- [x] Verify GitHub connector permissions
+- [x] Create cloud diagnostic workflow
+- [x] Verify first GitHub Actions execution
+- [ ] Establish development and release branch policy (team branches exist)
+- [ ] Complete upstream attribution and licensing review
+
+</details>
+
+<details open>
+<summary><strong>Phase 1 — Source audit</strong> — Initial audit submitted; final review pending</summary>
+
+- [ ] Audit kernel and kernel handoff
+- [ ] Audit Android framework patches
+- [ ] Audit installation and update mechanisms
+- [ ] Audit E Ink driver and display pipeline
+- [ ] Audit Wi-Fi, battery, USB and sleep drivers
+- [ ] Review security and permissions
+- [ ] Investigate upstream issues and community fixes
+- [ ] Identify every Readom-specific dependency
+
+</details>
+
+<details open>
+<summary><strong>Phase 2 — Cloud build infrastructure</strong> — Active</summary>
+
+- [x] Measure runner disk, RAM and CPU
+- [ ] Validate native x86-64 Linux build adaptations
+- [ ] Prepare pinned toolchains and dependencies
+- [ ] Optimize AOSP synchronization and measure disk reclamation
+- [ ] Verify kernel build workflow
+- [ ] Establish Android system build workflow (full build deferred)
+- [ ] Establish application build workflow
+- [ ] Verify installer and unpacker build workflow (standalone ARM unpacker passed; complete installer build pending)
+- [ ] Validate caching and artifact reuse
+- [ ] Implement private offline release packaging and provenance
+- [ ] Establish independent release signing keys securely
+- [ ] Verify complete cloud-only source build (long-term)
+
+</details>
+
+<details open>
+<summary><strong>Phase 3 — Reproduce the upstream system</strong> — Active</summary>
+
+- [x] Pin baseline inputs and independently verify upstream release bytes
+- [ ] Independently compile and verify kernel and installer components
+- [ ] Establish reproducible system image path; distinguish reference reuse from source reproduction
+- [x] Verify byte-identical upstream offline package
+- [ ] Verify package integrity, boot bindings and signing compatibility
+- [ ] Test installation, Android boot, return to stock and recovery on PW3
+- [ ] Record baseline hardware behavior and performance
+
+</details>
+
+<details>
+<summary><strong>Phase 4 — Ooonana Kindle branding and English</strong> — v0.1.0 Alpha</summary>
+
+- [ ] Make English the default language
+- [ ] Translate remaining visible Chinese strings
+- [ ] Define Ooonana name, icons and visual identity
+- [ ] Update product-facing names without breaking device compatibility
+- [ ] Create boot artwork and sleep screens
+- [ ] Provide English keyboard and language options
+- [ ] Review China-specific app defaults and dependencies
+- [ ] Localize launcher, settings and search defaults
+- [ ] Update installer names and matching metadata
+- [ ] Test localization, signatures and upgrade behavior
+
+</details>
+
+<details>
+<summary><strong>Phase 5 — E Ink control center</strong> — v0.2.0 Alpha; deferred</summary>
+
+- [ ] Audit runtime display controls and authorization
+- [ ] Create E Ink Center app with monochrome UI
+- [ ] Provide Quality, Balanced, Fast and eligible A2 presets
+- [ ] Provide manual full-screen refresh and Quick Settings shortcut
+- [ ] Expose ghosting cleanup interval and automatic cleanup
+- [ ] Expose contrast, grayscale and dithering settings
+- [ ] Integrate frontlight controls
+- [ ] Implement automatic scrolling acceleration where supported
+- [ ] Implement per-app display profiles
+- [ ] Validate waveforms, ghosting, latency, persistence and safe reset on hardware
+
+</details>
+
+<details>
+<summary><strong>Phase 6 — Android interface and apps</strong> — v0.3.0 Alpha</summary>
+
+- [ ] Improve lightweight launcher and home screen
+- [ ] Customize navigation and app drawer
+- [ ] Improve E Ink-friendly reading experience
+- [ ] Review browser and file manager
+- [ ] Establish app compatibility list and optional installation flow
+- [ ] Improve keyboard and text entry
+- [ ] Improve notification and Quick Settings usability
+- [ ] Add accessible monochrome themes and font controls
+- [ ] Add customizable wallpaper and sleep screens
+- [ ] Evaluate safe access to stock Kindle documents
+- [ ] Test app startup, memory and responsiveness
+
+</details>
+
+<details>
+<summary><strong>Phase 7 — Performance, stability and security</strong> — v0.4.0 Beta</summary>
+
+- [ ] Establish boot and app launch benchmarks
+- [ ] Optimize memory and background processes
+- [ ] Evaluate ART compilation/storage tradeoffs
+- [ ] Improve Wi-Fi stability
+- [ ] Optimize sleep, wake and standby battery drain
+- [ ] Validate frontlight, cover and power management
+- [ ] Improve display responsiveness without excess ghosting
+- [ ] Audit kernel and Android security backports
+- [ ] Review WebView and app security compatibility
+- [ ] Verify SELinux, USB debugging, signing and data isolation
+- [ ] Run regression and long-duration hardware tests
+
+</details>
+
+<details>
+<summary><strong>Phase 8 — Installer, updates and recovery</strong> — Beta/stable</summary>
+
+- [ ] Finish branded offline installer
+- [ ] Validate model, firmware, battery and space checks
+- [ ] Validate SHA-256, boot bindings and package metadata
+- [ ] Improve fragmentation diagnostics and safe failure handling
+- [ ] Test interrupted installation recovery
+- [ ] Verify data-preserving upgrades
+- [ ] Verify migration from Readom and signing compatibility
+- [ ] Document backup, rollback and Android reset
+- [ ] Verify stock return, uninstallation and jailbreak preservation
+- [ ] Validate release artifacts and recovery on real hardware
+
+</details>
+
+<details>
+<summary><strong>Phase 9 — Additional Kindle models</strong> — Future</summary>
+
+- [ ] Separate common and model-specific code
+- [ ] Investigate Voyage and Oasis 1 community work
+- [ ] Investigate Paperwhite 4 kernel and handoff
+- [ ] Audit each target's display, touch, frontlight and power drivers
+- [ ] Implement model-specific firmware checks and boot profiles
+- [ ] Build and verify model-specific artifacts
+- [ ] Obtain physical testing and a maintainer for each device
+- [ ] Publish evidence-based device support matrix
+
+</details>
+
+<details>
+<summary><strong>Phase 10 — Releases and maintenance</strong> — Ongoing</summary>
+
+- [ ] Establish release tags, changelogs and version policy
+- [ ] Publish verified private artifacts and checksums
+- [ ] Preserve source, licensing and corresponding-source obligations
+- [ ] Document supported devices, known issues and installation
+- [ ] Maintain regression tests and CI
+- [ ] Triage bugs and upstream changes
+- [ ] Maintain security advisories and signing-key lifecycle
+- [ ] Retest each supported device before stable releases
+
+</details>
+
+### E Ink Center (future)
+
+Phase 5 will build upon Readom's existing `debug.pw3.epdc.*` runtime display properties. Quality/balanced/fast profiles, A2 where eligible, contrast, dithering, frontlight, ghosting management and per-app settings are goals. Authorized USB ADB is a promising testing method, but production shell/app permissions and compositor-coordinated full refresh still require verification. Maintain SELinux and USB authentication. See [deferred issue #5](https://github.com/Ooonana/ooonana-kindle/issues/5).
+
+### Development and testing gates
+
+**Owner direction (2026-11-26): GitHub-only development and deferred physical testing.** All development, compilation, automated verification, integration and packaging must use the private repository and GitHub Actions within the included $0 budget. No Local Coder, local compilation or external cloud workers. Continue the original roadmap sequentially: HQ may accept a software-ready baseline and authorize the next phase without physical testing; preserve separate reproducible milestone candidates and run automated tests throughout. Physical Kindle installation, boot, display, power, recovery and migration tests are deferred until the integrated initial PW3 feature set and test packages are ready, and require separate owner authorization. No hardware-dependent claim, stable release or device compatibility approval before actual acceptance. Investigate hardware-dependent unknowns now; report any blockers that cannot be resolved without a device or a full source build. Do not bypass integrity or security checks. Full AOSP reproduction remains a long-term objective subject to resource feasibility. Issue #5 remains Phase 5 backlog until HQ authorizes it. Keep Phase 9 other models as a separate future track, subject to access to hardware.
+
+## Release plan
+
+Version numbers are provisional. No Ooonana release is approved yet.
+
+| Version | Goal | Status |
+| --- | --- | --- |
+| v0.0.1 | Software-ready unchanged Readom-based baseline, allowing verified upstream binary reuse; hardware acceptance deferred | In progress |
+| v0.1.0 Alpha | English, Ooonana branding, offline installation | Planned |
+| v0.2.0 Alpha | Advanced E Ink controls | Planned |
+| v0.3.0 Alpha | Launcher, apps and customization | Planned |
+| v0.4.0 Beta | Performance, battery, stability and recovery | Planned |
+| v1.0.0 | First stable PW3 release | Planned |
+| v1.x | Additional Kindle models, including future PW4 work | Planned |
+
+Full source reproduction was the original v0.0.1 goal. It is deferred, not abandoned. Any reference-derived baseline must be explicitly identified as such.
+
+## Installation and recovery
+
+**These are upstream-based requirements and the planned Ooonana flow, not instructions to install a nonexistent Ooonana release.** Only PW3 with matching firmware is in scope. PW4 is not supported.
+
+| Requirement | Upstream reference |
+| --- | --- |
+| Device | Paperwhite 3, 7th generation |
+| Firmware | 5.16.2.1.1 |
+| Jailbreak | Required; working library scriptlets via sh_integration |
+| Kindle free storage | At least 2.6 GB |
+| Battery | Above 40% or on charger |
+| USB cable | Initial file transfer |
+| Kindle internet | Not required for offline install |
+
+For original Readom, see [installation instructions](docs/install.en.md), [known issues](docs/known-issues.en.md), the [official upstream release](https://github.com/hbyxabc/readom/releases/tag/v0.1.0) and [KindleModding jailbreak guidance](https://kindlemodding.org/jailbreaking/). Back up personal documents and jailbreak-related files before experimenting.
+
+### Current baseline packaging target
+
+```text
+Readom-v0.1.0-upstream-reference-offline.zip
+  documents/
+    Readom.sh
+    readom-system-v0.1.0.img.zst
+  SHA256SUMS
+  PROVENANCE.json
+  README.txt
+```
+
+The two original installation files total 198,660,161 bytes (about 199 MB). Preserve exact filenames and bytes; recompressing the payload breaks the original launcher's expected hash. Archive reproducibility passed in CI (198,662,244 bytes); retention and hardware acceptance remain pending.
+
+### Future branded package (proposed)
+
+- `Ooonana-Kindle.sh` — installer and boot entry.
+- `ooonana-kindle-system-v0.1.0.img.zst` — matching compressed system.
+- `SHA256SUMS`, release notes, provenance and licensing materials.
+
+These names are proposed, not existing assets. Private GitHub releases require authentication; offline installation is the default. Never embed GitHub tokens in the launcher.
+
+Once an approved matching package exists, verify checksums, copy launcher and payload to the Kindle's `documents/` folder, safely eject and unplug, launch from the library, allow verification/extraction to complete, and start Android. Upstream reports approximately 15–18 minutes for initial installation, 3 minutes for starting Android and 5 minutes for updates. Ooonana has not measured these.
+
+### Recovery
+
+Keep the stock OS, bootloader, partition layout and library intact. The upstream restart-to-Kindle option and forced restart for a frozen device are documented in the installation guide. Preserve compatible user data during upgrades; never silently delete personal data. Removing the Android data image removes Android applications and their data. Readom-to-Ooonana migration must be tested separately because signing identity may differ.
+
+### Hardware acceptance checklist
+
+No Ooonana physical hardware tests are confirmed as passed. The owner wants one integrated physical testing campaign after the initial PW3 distribution, features, installer, update and recovery packages are prepared. Test the preserved baseline first, then progressively test later candidates. Do not declare a stable release until hardware acceptance succeeds.
+
+- [ ] Install from stock Kindle OS
+- [ ] Return to stock Kindle OS
+- [ ] Android cold boot
+- [ ] Touchscreen accuracy
+- [ ] Frontlight adjustment
+- [ ] Baseline E Ink refresh behavior (new modes in Phase 5)
+- [ ] Ghosting after repeated page turns
+- [ ] Wi-Fi connection and reconnection
+- [ ] USB file transfer and authorized debugging
+- [ ] APK installation and removal
+- [ ] Sleep and wake
+- [ ] Magnetic cover detection
+- [ ] Overnight battery drain
+- [ ] Low-battery shutdown
+- [ ] Interrupted installation recovery
+- [ ] Data-preserving system upgrade
+- [ ] Uninstallation
+- [ ] Stock Kindle reading and jailbreak still working
+
+## Development teams
+
+| Team | Responsibility | Branch / review |
+| --- | --- | --- |
+| HQ | Roadmap, coordination, review, acceptance, integration | main · [HQ issue #3](https://github.com/Ooonana/ooonana-kindle/issues/3) |
+| Team 1 — Research | Source audit, dependencies, baseline safety, hardware/security research | [team/source-audit](https://github.com/Ooonana/ooonana-kindle/tree/team/source-audit) · [docs](https://github.com/Ooonana/ooonana-kindle/tree/team/source-audit/docs/ooonana/research) · [PR #2](https://github.com/Ooonana/ooonana-kindle/pull/2) |
+| Team 2 — Infrastructure | Pinned build tools, bounded CI, component compilation, packaging | [team/cloud-build](https://github.com/Ooonana/ooonana-kindle/tree/team/cloud-build) · [docs](https://github.com/Ooonana/ooonana-kindle/tree/team/cloud-build/docs/ooonana/infrastructure) · [PR #4](https://github.com/Ooonana/ooonana-kindle/pull/4) |
+| Team 3 — Engineering | Reference package, verification, hardware acceptance; later localization/features | [team/baseline](https://github.com/Ooonana/ooonana-kindle/tree/team/baseline) · [docs](https://github.com/Ooonana/ooonana-kindle/tree/team/baseline/docs/ooonana/baseline) · [PR #1](https://github.com/Ooonana/ooonana-kindle/pull/1) |
+
+Current instructions are in [issue #3](https://github.com/Ooonana/ooonana-kindle/issues/3). E Ink development is deferred in [issue #5](https://github.com/Ooonana/ooonana-kindle/issues/5). Three teams are sufficient until scope changes.
+
+### Development rules
+
+- Strict $0 budget. No paid resources, payment methods or assumed student benefits.
+- Keep repository private. All development and compilation use GitHub and GitHub Actions only. No external workers, Local Coder or local compilation. The owner may separately authorize final physical testing and package transfer.
+- Expensive builds require explicit authorization and confirmed spending protection. Minimize redundant CI and artifact storage.
+- Separate branches, no unauthorized team merges to main.
+- Preserve baseline behavior until software acceptance; follow the phase order. Retain distinct versioned candidates and evidence. Hardware acceptance remains a separate final gate.
+- Report commits, PASS/FAIL/SKIP, provenance and blockers; no claims of unverified builds.
+- Do not commit keys, tokens, personal files or proprietary device-specific assets.
+- Preserve integrity checks, stock storage protections, authenticated USB debugging, SELinux and recovery.
+- Preserve history, attribution and licensing. Never label unverified builds stable.
+
+## Resources and attribution
+
+| Resource | Link |
+| --- | --- |
+| Original Readom project | [hbyxabc/readom](https://github.com/hbyxabc/readom) · [readom.app](https://readom.app/) |
+| Original upstream README | [English snapshot](https://github.com/Ooonana/ooonana-kindle/blob/1ff87b990ee4fbd4f5606364b552996f0c27d910/README.en.md) · [中文 snapshot](https://github.com/Ooonana/ooonana-kindle/blob/1ff87b990ee4fbd4f5606364b552996f0c27d910/README.md) |
+| Build and contribution guide | [CONTRIBUTING.en.md](CONTRIBUTING.en.md) |
+| Installation | [docs/install.en.md](docs/install.en.md) |
+| Design records | [docs/](docs/) |
+| Changelog (upstream) | [CHANGELOG.en.md](CHANGELOG.en.md) |
+| Security | [SECURITY.en.md](SECURITY.en.md) |
+| Project tracking | [Issues](https://github.com/Ooonana/ooonana-kindle/issues) · [Pull requests](https://github.com/Ooonana/ooonana-kindle/pulls) · [Actions](https://github.com/Ooonana/ooonana-kindle/actions) · [Releases](https://github.com/Ooonana/ooonana-kindle/releases) |
+
+Imported upstream revision: `1ff87b990ee4fbd4f5606364b552996f0c27d910`. Reference Readom v0.1.0 commit: `3d22a5f2f200cfe7c35f076b2438802a4f86f727`. Pin the exact commit and asset hashes rather than trusting a mutable tag.
+
+## License and credits
+
+Ooonana Kindle is a derivative of Readom by [hbyxabc](https://github.com/hbyxabc) and contributors. Full credit to the Readom, AOSP, Linux, EinkBro, Chromium, KindleModding and other upstream communities. The original Readom documentation and history are retained, and existing branding/artwork remains upstream material until the dedicated branding phase.
+
+Project code and documentation generally use Apache-2.0; Linux kernel, kernel patches and much of the boot chain use GPL-2.0-only. Individual files and third-party components retain their respective licenses. Consult [LICENSE](LICENSE), [LICENSES/](LICENSES/), [REUSE.toml](REUSE.toml) and [THIRD_PARTY.md](THIRD_PARTY.md) for authoritative per-file information and obligations. Keep required notices and corresponding source with distributions. A private repository does not remove licensing responsibilities.
+
+Android 8.1 and Linux 3.0.35 are legacy software. Existing security backports do not establish modern security support. This project is experimental and unaffiliated with Amazon, Google or Tencent.
+<!-- English-first project: README.en.md mirrors README.md. Keep both in sync; original Readom READMEs are linked in Resources and preserved in Git history. -->

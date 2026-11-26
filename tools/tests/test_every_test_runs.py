@@ -37,6 +37,9 @@ SKIP_DIRS = {'.git', 'out', 'work', 'private', '__pycache__'}
 # compiled *into* another test's run belongs here, not in the suite: running it
 # on the host would prove nothing about the machine it is written for.
 ELSEWHERE = {
+    'apps/eink-center/tests/test_adb_policy.py':
+        'E Ink host job in .github/workflows/eink-host.yml runs apps/eink-center/tests/run-host.sh, '
+        'which runs Python unittest discovery and Java host tests.',
     'installer/install/test_driver.c':
         'the driver installer/install/test_install.py compiles against the installer, which the '
         'suite runs as installer.',

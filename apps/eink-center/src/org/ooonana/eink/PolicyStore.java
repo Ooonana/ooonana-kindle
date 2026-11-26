@@ -17,15 +17,22 @@ final class PolicyStore {
         try {
             String raw=prefs.getString("state",null);
             if(raw==null) return defaults(false);
-            String[] pair=raw.split(":",-1);
-            if(pair.length!=2) throw new IllegalArgumentException("format");
-            Policy.Profile p=Policy.Profile.valueOf(pair[0]); Policy v=Policy.parse(pair[1]);
-            if(p!=Policy.Profile.CUSTOM && !v.equals(Policy.preset(p))) throw new IllegalArgumentException("preset mismatch");
-            return new State(p,v,false);
+            StateCodec.State decoded=StateCodec.decode(raw);
+            return new State(decoded.profile,decoded.policy,false);
         } catch(IllegalArgumentException | ClassCastException e) { return defaults(true); }
     }
     static State defaults(boolean recovered) { return new State(Policy.Profile.BALANCED,Policy.preset(Policy.Profile.BALANCED),recovered); }
+    boolean saveApp(String name,Policy.Profile p,Policy v) {
+        return prefs.edit().putString("app:"+StateCodec.packageKey(name),StateCodec.encode(p,v)).commit();
+    }
+    StateCodec.State loadApp(String name) {
+        String raw=prefs.getString("app:"+StateCodec.packageKey(name),null);
+        return raw==null?null:StateCodec.decode(raw);
+    }
+    boolean removeApp(String name) {
+        return prefs.edit().remove("app:"+StateCodec.packageKey(name)).commit();
+    }
     boolean save(Policy.Profile p,Policy v) {
-        return prefs.edit().putString("state",p.name()+":"+v.serialize()).commit();
+        return prefs.edit().putString("state",StateCodec.encode(p,v)).commit();
     }
 }

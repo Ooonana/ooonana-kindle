@@ -1,0 +1,9 @@
+<!-- SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
+     SPDX-License-Identifier: Apache-2.0 -->
+# Ooonana E Ink Center (experimental)
+
+Standalone Java app for Android 8.1, API 27. No dependency downloads, Google services, network permissions, root or device nodes. The app saves desired settings locally; the display backend intentionally refuses writes. The Quick Settings tile opens the app. Frontlight preview requests Android activity-window brightness only; hardware response is unverified.
+
+Build with Team 2's approved SDK (platform 27, build-tools 34.0.0 proposed), JDK 8-compatible javac and zip: `bash apps/eink-center/build-apk.sh`. Output is unsigned, never an installable release. No automatic signing, installation or SDK download. Host tests: `bash apps/eink-center/tests/run-host.sh` (JDK + Python 3; no device). Existing upstream panel suite: `python3 tools/run-tests.py --filter panel`.
+
+The optional USB shell trial tool must only run in an owner-approved physical testing campaign; no root or network ADB. See the engineering contract in docs/ooonana/eink/.

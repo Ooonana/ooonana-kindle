@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "applicationId": "org.ooonana.eink",
+  "minSdk": 27,
+  "targetSdk": 27,
+  "version": "0.1.0-alpha",
+  "source": "apps/eink-center",
+  "artifact": "build/eink-center-unsigned.apk",
+  "runtimePropertyWriter": false,
+  "privilegedInstall": false,
+  "hardwareVerified": false,
+  "phase4Integration": false,
+  "signing": "pending Team 2 and HQ approval"
+}

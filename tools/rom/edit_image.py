@@ -79,7 +79,7 @@ def layout(image, data):
     need(re.search(r"Type:\s+regular\b", stat) is not None, "target not regular")
     need(re.search(r"Links:\s+1\b", stat) is not None, "target hardlinked")
     flags = re.search(r"Flags:\s+0x([0-9a-fA-F]+)", stat)
-    need(flags and int(flags.group(1), 16) in (0, 0x80000), "unsupported inode flags")
+    need(flags and int(flags.group(1), 16) in (0, 0x80000), "unsupported inode flags: " + (flags.group(1) if flags else "missing"))
     size = re.search(r"\bSize:\s+(\d+)", stat)
     need(size and int(size.group(1)) == len(data) and 0 < len(data) <= 65536, "target size")
     need(re.search(r"Mode:\s+0?644\b", stat) is not None, "unexpected mode")

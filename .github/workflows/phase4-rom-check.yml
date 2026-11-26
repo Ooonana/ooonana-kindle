@@ -30,14 +30,14 @@ jobs:
       - name: Synthetic ROM fixtures
         timeout-minutes: 1
         run: python3 tools/rom/test_edit_image.py
-      # One bounded reference experiment on opening the private team PR only.
-      # No upload, cache or scheduled build. Subsequent syncs run fixtures only.
+      # One bounded diagnostic retry following the initial failed inode-flags gate.
+      # No upload, cache or scheduled build; exact prior head limits retry.
       - name: Real reference locale experiment (not installable)
-        if: github.event.action == 'opened' && github.head_ref == 'team/phase4-rom' && github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event.action == 'synchronize' && github.event.before == '042a2008d05cd6a36526fe47ac188807b104f18e' && github.head_ref == 'team/phase4-rom' && github.event.pull_request.head.repo.full_name == github.repository
         timeout-minutes: 4
         run: |
           set -euo pipefail
           lab=$(mktemp -d "$RUNNER_TEMP/phase4-rom.XXXXXX")
           trap 'rm -rf "$lab"' EXIT
           curl --fail --silent --show-error --location --connect-timeout 15 --max-time 90 --proto '=https' --proto-redir '=https' -o "$lab/readom-system-v0.1.0.img.zst" https://github.com/hbyxabc/readom/releases/download/v0.1.0/readom-system-v0.1.0.img.zst
-          python3 tools/rom/test_edit_image.py --reference "$lab/readom-system-v0.1.0.img.zst" --asset-commit "$GITHUB_SHA"
+          python3 tools/rom/test_edit_image.py --reference "$lab/readom-system-v0.1.0.img.zst" --manifest tools/rom/manifests/english-first.json

@@ -85,25 +85,28 @@ def synthetic(work):
     repeat(raw, m, work, raw.stat().st_size, h)
     print("ROM FIXTURES PASS: 15 negative cases; multi-block edit, xattrs, exact image diff, reproducibility", flush=True)
 
-def reference(work, packed, asset_commit):
+def reference(work, packed, manifest_path):
     rom.need(shutil.disk_usage(work).free >= 3 * (1 << 30), "need 3 GiB scratch")
     raw = work / "reference.raw"
     rom.make_reference_raw(packed, raw)
     data = rom.read_file(raw, work)
-    m = manifest(data, rom.RAW_SHA, asset_commit)
+    m = rom.read_manifest(manifest_path)
+    rom.plan(data, m, rom.RAW_SHA)
+    print("REFERENCE INODE", rom.debug(raw, "stat /build.prop"), flush=True)
+    print("REFERENCE XATTRS", rom.debug(raw, "ea_list /build.prop"), flush=True)
     print("REFERENCE LOCALE EXPERIMENT", json.dumps(m, sort_keys=True), flush=True)
     repeat(raw, m, work, rom.SYSTEM, rom.RAW_SHA)
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--reference", type=Path)
-    p.add_argument("--asset-commit")
+    p.add_argument("--manifest", type=Path)
     a = p.parse_args()
     with tempfile.TemporaryDirectory(prefix="rom-test-") as d:
         work = Path(d)
         if a.reference:
-            rom.need(a.asset_commit is not None, "asset commit required")
-            reference(work, a.reference.resolve(), a.asset_commit)
+            rom.need(a.manifest is not None, "reviewed manifest required")
+            reference(work, a.reference.resolve(), a.manifest)
         else:
             synthetic(work)
 

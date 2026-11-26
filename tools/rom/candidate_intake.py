@@ -21,6 +21,14 @@ APPS = {"org.ooonana.inputmethod.english": "android.permission.BIND_INPUT_METHOD
         "org.ooonana.eink": "android.permission.BIND_QUICK_SETTINGS_TILE"}
 ROOT = rom.ROOT
 
+def require_review(lane,manifest):
+    # Reviewed in-tree exact input approval, not caller-provided assertion.
+    # Empty lists intentionally block actual writes until HQ reviews final bytes.
+    approvals=rom.read_manifest(ROOT/"tools/rom/manifests/integration-approvals.json")
+    rom.need(set(approvals)=={"schema","system_apks","sleep_assets"} and approvals["schema"]==1,"approval schema")
+    rom.need(lane in ("system_apks","sleep_assets") and isinstance(approvals[lane],list) and
+             manifest in approvals[lane],"no exact reviewed integration approval")
+
 def require_ancestor(commit):
     rom.need(isinstance(commit, str) and re.fullmatch("[0-9a-f]{40}", commit), "exact commit required")
     rom.command("git", "-C", str(ROOT), "merge-base", "--is-ancestor", commit, "HEAD")
@@ -194,7 +202,8 @@ def main():
     v=p.parse_args()
     if v.operation=="alpha-compat": result=check_alpha(v.raw,v.candidate)
     elif v.operation=="sleep-experiment":
-        m=rom.read_manifest(v.manifest);require_ancestor(m["asset_commit"])
+        m=rom.read_manifest(v.manifest);require_review("sleep_assets",m);require_ancestor(m["asset_commit"])
+        rom.need(m["before_sha256"]=="d705a0bb0a95936f8177b55c9e11489550266cbbfbabd8252e9e9b0411ce8627","original sleep asset digest")
         result=_replace_asset(v.raw,v.asset,m,v.output,ALPHA,rom.SYSTEM)
     else: result=inspect_apk(v.apk,rom.read_manifest(v.manifest),v.aapt,v.apksigner)
     print(json.dumps(result,sort_keys=True))

@@ -27,6 +27,8 @@ def main(work):
     reject(lambda:s.collision_gate(inv,pkg,"b"*64))
     reject(lambda:s.collision_gate(dict(inv,complete=False),pkg,"c"*64))
     reject(lambda:s.new_paths("com.android.settings"))
+    reject(lambda:s.intake.require_review("system_apks",{"package":pkg}))
+    reject(lambda:s.intake.require_review("sleep_assets",{"target":s.intake.SLEEP}))
     root=work/"root";(root/"app/Original").mkdir(parents=True)
     (root/"app/Original/Original.apk").write_bytes(b"original fixture")
     raw=work/"fixture.raw"

@@ -22,6 +22,7 @@ RESERVE=8<<20
 ROOT=rom.ROOT
 
 def snapshot(image,h):
+    rom.need(os.environ.get("GITHUB_ACTIONS")=="true","GitHub runner only")
     return json.loads(rom.command("sudo","-n","env","GITHUB_ACTIONS=true","python3",
         str(ROOT/"tools/rom/image_snapshot.py"),str(image),h))
 
@@ -99,8 +100,9 @@ def inventory(image,h,aapt,apksigner,work,entries=None):
         finally:dest.unlink()
     rom.need(records and policy_signers,"APK/policy inventory incomplete")
     for rec in records:
-        parent=rec["path"].rsplit("/",1)[0]+"/"
-        rec["associated_art"]=[x for x in art if x["path"].startswith(parent) and "/oat/" in x["path"]]
+        parent=rec["path"].rsplit("/",1)[0]+"/oat/"
+        stem=Path(rec["path"]).stem
+        rec["associated_art"]=[x for x in art if x["path"].startswith(parent) and Path(x["path"]).stem==stem]
     return {"raw_sha256":h,"entries":len(entries),"capacity":capacity(image),"apks":records,"art":art,
         "policy_cert_sha256":sorted(policy_signers),"complete":True,"runtime_verified":False}
 
@@ -169,6 +171,7 @@ def _allocate(image,apk,pkg,output,h,size,before=None):
 
 def inspect_and_add(image,apk,m,output,aapt,apksigner):
     rom.checked(image,rom.SYSTEM,intake.ALPHA)
+    intake.require_review("system_apks",m)
     signed=intake.inspect_apk(apk,m,aapt,apksigner)
     with tempfile.TemporaryDirectory(prefix="apk-inventory-") as d:
         before=snapshot(image,intake.ALPHA)

@@ -37,19 +37,3 @@ jobs:
       - name: Nonprivileged system APK allocation fixtures
         timeout-minutes: 2
         run: python3 tools/rom/test_system_apk.py
-      # One bounded read-only image inventory, no APK compilation or upload.
-      - name: Actual Alpha APK ART and capacity inventory
-        if: github.event.action == 'synchronize' && github.event.before == '8582b5d23b13eb177b11024e169fb15c36a179cc' && github.head_ref == 'team/phase4-rom-next' && github.event.pull_request.head.repo.full_name == github.repository
-        timeout-minutes: 4
-        run: |
-          set -euo pipefail
-          lab=$(mktemp -d "$RUNNER_TEMP/rom-inventory.XXXXXX")
-          trap 'rm -rf "$lab"' EXIT
-          sdk="${ANDROID_HOME:?}/build-tools/34.0.0"
-          test -x "$sdk/aapt" && test -x "$sdk/apksigner"
-          sha256sum "$sdk/aapt" "$sdk/apksigner"
-          "$sdk/aapt" version
-          "$sdk/apksigner" version
-          curl --fail --silent --show-error --location --connect-timeout 15 --max-time 90 --proto '=https' --proto-redir '=https' -o "$lab/reference.zst" https://github.com/hbyxabc/readom/releases/download/v0.1.0/readom-system-v0.1.0.img.zst
-          PYTHONPATH=tools/rom python3 -c 'import edit_image as r; import sys; from pathlib import Path; d=Path(sys.argv[1]); raw=d/"original.raw"; r.make_reference_raw(d/"reference.zst",raw); r.edit_image(raw,r.read_manifest(r.ROOT/"tools/rom/manifests/alpha-001.json"),d/"alpha.raw",r.RAW_SHA,r.SYSTEM)' "$lab"
-          python3 tools/rom/system_apk.py inventory "$lab/alpha.raw" "$sdk/aapt" "$sdk/apksigner"

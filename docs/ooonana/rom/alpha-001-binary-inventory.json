@@ -1,0 +1,2422 @@
+{
+  "apks": [
+    {
+      "associated_art": [
+        {
+          "bytes": 49632,
+          "path": "/app/CaptivePortalLogin/oat/arm/CaptivePortalLogin.odex",
+          "sha256": "cdd97cda4802e6a1d701656249cb4d855dbc2b36b3bed3b4b39827f437354fb3"
+        },
+        {
+          "bytes": 21198,
+          "path": "/app/CaptivePortalLogin/oat/arm/CaptivePortalLogin.vdex",
+          "sha256": "9fff7bc728c451d895e31bc76377428678887057a65a37e545d9b556ba2ddb65"
+        }
+      ],
+      "bytes": 9696,
+      "certificate_sha256": [
+        "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.captiveportallogin",
+      "path": "/app/CaptivePortalLogin/CaptivePortalLogin.apk",
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.CONNECTIVITY_INTERNAL"
+      ],
+      "sha256": "e4732d97a579798803dc39d98b92dd6c32bd501ebd5c0d34ea494d314430e2d8",
+      "shared_uid": [],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 78304,
+          "path": "/app/CertInstaller/oat/arm/CertInstaller.odex",
+          "sha256": "40b8ca01178722b5ef9fc6808b66f5b5ab74a6b5828c86aa75eb1d1f72e646b4"
+        },
+        {
+          "bytes": 40676,
+          "path": "/app/CertInstaller/oat/arm/CertInstaller.vdex",
+          "sha256": "9f807e8dc0b3fa2ded32dbd5ca030ef069659ed369db8d376094b7d567e5e3ab"
+        }
+      ],
+      "bytes": 19359,
+      "certificate_sha256": [
+        "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.certinstaller",
+      "path": "/app/CertInstaller/CertInstaller.apk",
+      "permissions": [
+        "android.permission.CHANGE_WIFI_STATE",
+        "android.permission.ACCESS_WIFI_STATE",
+        "android.permission.MANAGE_USERS",
+        "android.permission.ACCESS_ALL_DOWNLOADS",
+        "android.permission.HIDE_NON_SYSTEM_OVERLAY_WINDOWS"
+      ],
+      "sha256": "8a6b412806b43139d7de606af2f865698a4ec7a91a00b3e32fb1313ced8e81e3",
+      "shared_uid": [],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 37344,
+          "path": "/app/DownloadProviderUi/oat/arm/DownloadProviderUi.odex",
+          "sha256": "ca50963cd62447fee5532d566e6e09f8f55b530197b57e4a0e585db00a609a2c"
+        },
+        {
+          "bytes": 12728,
+          "path": "/app/DownloadProviderUi/oat/arm/DownloadProviderUi.vdex",
+          "sha256": "cef64bfac3ce5a04ac645a639d9d0dbfcb1e3627ee45fa8b0f9278d09c6250c8"
+        }
+      ],
+      "bytes": 47727,
+      "certificate_sha256": [
+        "fbced1b08e069059a241485cf2e958c9ddd857293af24cd799489348200cd5c6"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.providers.downloads.ui",
+      "path": "/app/DownloadProviderUi/DownloadProviderUi.apk",
+      "permissions": [
+        "android.permission.SEND_DOWNLOAD_COMPLETED_INTENTS",
+        "android.permission.ACCESS_ALL_DOWNLOADS"
+      ],
+      "sha256": "694c281e46fdd2b491fb4a3ecd58b33646fe2960f8be8e2d4578210236664198",
+      "shared_uid": [
+        "android.media"
+      ],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 21799392,
+          "path": "/app/EinkBro/oat/arm/EinkBro.odex",
+          "sha256": "524b7fb77e90d8236d7398becb0cf0f3d9d7c0639edb99aa53dc5af0f50dd0f2"
+        },
+        {
+          "bytes": 4717076,
+          "path": "/app/EinkBro/oat/arm/EinkBro.vdex",
+          "sha256": "f23a3cc3ced96c7e162f78fda39b3ed60b1808495201631589112660567b2c1c"
+        }
+      ],
+      "bytes": 4025123,
+      "certificate_sha256": [
+        "85ca929ba5b709f910b7513fd5be1045f0cebf1ad091ab7123ede3380905ba65"
+      ],
+      "dex": [
+        "classes.dex"
+      ],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [
+        "armeabi-v7a"
+      ],
+      "package": "info.plateaukao.einkbro",
+      "path": "/app/EinkBro/EinkBro.apk",
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "com.android.launcher.permission.INSTALL_SHORTCUT",
+        "android.permission.REQUEST_INSTALL_PACKAGES",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.AUDIO_CAPTURE",
+        "info.plateaukao.einkbro.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+      ],
+      "sha256": "4bf5a7245141022c0bc29434afc81e7665ea3d55af718aefe3e9e12417d673b6",
+      "shared_uid": [],
+      "uid": 0,
+      "version_code": "160701",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 20960,
+          "path": "/app/ExtShared/oat/arm/ExtShared.odex",
+          "sha256": "4c3c7d38aca4f47eeba5fe99a1e953dcba421d02a073ae90e9481136372a0282"
+        },
+        {
+          "bytes": 1540,
+          "path": "/app/ExtShared/oat/arm/ExtShared.vdex",
+          "sha256": "9c628e4b0c047a568a2b412dc2f594f2da92c05115087f314c33635c6bf3557f"
+        }
+      ],
+      "bytes": 4916,
+      "certificate_sha256": [
+        "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "android.ext.shared",
+      "path": "/app/ExtShared/ExtShared.apk",
+      "permissions": [],
+      "sha256": "f58b854c26e0ff2bc802950f8dd036a729e996f627056fedc2e1adbfcbb07d22",
+      "shared_uid": [],
+      "uid": 0,
+      "version_code": "1",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 29152,
+          "path": "/app/HTMLViewer/oat/arm/HTMLViewer.odex",
+          "sha256": "924c6528c60093fec11a450f2cde13350ed2777bdec4c875fa60d70cef579c0d"
+        },
+        {
+          "bytes": 7886,
+          "path": "/app/HTMLViewer/oat/arm/HTMLViewer.vdex",
+          "sha256": "0eb60e766e2db3717143f4359849d2b66eb015ffbc0abfbc9a889f752ee81d48"
+        }
+      ],
+      "bytes": 6619,
+      "certificate_sha256": [
+        "0f6183017de517b7e74ebd8d9003f2a7644e809e1685dd552d8d6dac4ecf8cc0"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.htmlviewer",
+      "path": "/app/HTMLViewer/HTMLViewer.apk",
+      "permissions": [
+        "android.permission.READ_EXTERNAL_STORAGE"
+      ],
+      "sha256": "bbfc31fcaa67a4dd6b69c978582eea32e70443e2a43a346f1ec3b50c62f27da0",
+      "shared_uid": [],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 74208,
+          "path": "/app/KeyChain/oat/arm/KeyChain.odex",
+          "sha256": "0a411b3482c4eab39c5d0fef48808e604ef03f96ed88b27af116fed4d62bc3e2"
+        },
+        {
+          "bytes": 33392,
+          "path": "/app/KeyChain/oat/arm/KeyChain.vdex",
+          "sha256": "87c6713eb0d213ff35678e139eff9db8a8596076ff91722722c89b31dbd65977"
+        }
+      ],
+      "bytes": 10788,
+      "certificate_sha256": [
+        "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.keychain",
+      "path": "/app/KeyChain/KeyChain.apk",
+      "permissions": [],
+      "sha256": "f16fe848213df63748972c335f3e914404693f430ecf34138579859f4229708d",
+      "shared_uid": [
+        "android.uid.system"
+      ],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 213472,
+          "path": "/app/PinyinIME/oat/arm/PinyinIME.odex",
+          "sha256": "93160a2a2d8d069b08756fdbd2bedf281d7049ed0ac3cbfbec3b8c6aecebef4c"
+        },
+        {
+          "bytes": 117138,
+          "path": "/app/PinyinIME/oat/arm/PinyinIME.vdex",
+          "sha256": "a30b951f48f3990e8bd7f97ca84b4bda899e7a38d5811f24075d450ab31972b9"
+        }
+      ],
+      "bytes": 2802303,
+      "certificate_sha256": [
+        "fa6ab57abbcf8ad36a28dfa663b3b0d4737591d7476a91a6b5671a772d8f8075"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.inputmethod.pinyin",
+      "path": "/app/PinyinIME/PinyinIME.apk",
+      "permissions": [],
+      "sha256": "ec929a6fa109fb6726a9370cb8dcd0bb6730f33adce70687f21f70decb5738aa",
+      "shared_uid": [],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 7176672,
+          "path": "/app/SystemWebView/oat/arm/SystemWebView.odex",
+          "sha256": "bbccfd998524971bb5c94ce998e59ab80f1bc8568b0a8e167646ed2fcc433e9f"
+        },
+        {
+          "bytes": 2289766,
+          "path": "/app/SystemWebView/oat/arm/SystemWebView.vdex",
+          "sha256": "72242541974b2abb8b794577ff3a4608d6a6019ef430515e4991f7c3de65bc8f"
+        }
+      ],
+      "bytes": 85767231,
+      "certificate_sha256": [
+        "0f6183017de517b7e74ebd8d9003f2a7644e809e1685dd552d8d6dac4ecf8cc0"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [
+        "armeabi-v7a"
+      ],
+      "package": "com.android.webview",
+      "path": "/app/SystemWebView/SystemWebView.apk",
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
+        "android.permission.POST_NOTIFICATIONS"
+      ],
+      "sha256": "7293c8c37d5a80927d918b3d16d2084d00cbce7f1a8e20e43dad3c2644444eef",
+      "shared_uid": [],
+      "uid": 0,
+      "version_code": "661308800",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 45536,
+          "path": "/app/UserDictionaryProvider/oat/arm/UserDictionaryProvider.odex",
+          "sha256": "8337f5464e4f563847ca53d9179bd8a42f1a776f104090f56f03c6d90eb27591"
+        },
+        {
+          "bytes": 17376,
+          "path": "/app/UserDictionaryProvider/oat/arm/UserDictionaryProvider.vdex",
+          "sha256": "03b136fbf1ac48ee2220234d3c92168b5804a275a48d2884cb63e14adba19e93"
+        }
+      ],
+      "bytes": 5192,
+      "certificate_sha256": [
+        "fa6ab57abbcf8ad36a28dfa663b3b0d4737591d7476a91a6b5671a772d8f8075"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.providers.userdictionary",
+      "path": "/app/UserDictionaryProvider/UserDictionaryProvider.apk",
+      "permissions": [],
+      "sha256": "0600eb204cb9fdfe48f8954dab19050bdfce6bedb992568d06599c3b1b84efe1",
+      "shared_uid": [
+        "android.uid.shared"
+      ],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [],
+      "bytes": 9544946,
+      "certificate_sha256": [
+        "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "android",
+      "path": "/framework/framework-res.apk",
+      "permissions": [
+        "android.permission.LOCATION_HARDWARE",
+        "android.permission.GET_ACCOUNTS",
+        "android.permission.BIND_JOB_SERVICE",
+        "android.permission.TRIGGER_TIME_ZONE_RULES_CHECK",
+        "android.permission.BIND_NETWORK_RECOMMENDATION_SERVICE",
+        "android.permission.CONTROL_VPN",
+        "android.permission.PACKAGE_USAGE_STATS",
+        "android.intent.category.MASTER_CLEAR.permission.C2D_MESSAGE",
+        "android.permission.CONFIRM_FULL_BACKUP"
+      ],
+      "sha256": "663b5abb84133819018830162bf48b30fd4b20c5e1b302d04653982102cc634f",
+      "shared_uid": [
+        "android.uid.system"
+      ],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 29152,
+          "path": "/priv-app/BackupRestoreConfirmation/oat/arm/BackupRestoreConfirmation.odex",
+          "sha256": "c60bb82a43ed284c4c136386e652baaebd147eeddabcab373d8f30a0401f57cf"
+        },
+        {
+          "bytes": 9132,
+          "path": "/priv-app/BackupRestoreConfirmation/oat/arm/BackupRestoreConfirmation.vdex",
+          "sha256": "3b0857c8f8d1d2e62deab4c56ce834d07a218f232328ce7c9325d0dc18fcb161"
+        }
+      ],
+      "bytes": 11886,
+      "certificate_sha256": [
+        "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.backupconfirm",
+      "path": "/priv-app/BackupRestoreConfirmation/BackupRestoreConfirmation.apk",
+      "permissions": [
+        "android.permission.BACKUP",
+        "android.permission.CRYPT_KEEPER"
+      ],
+      "sha256": "956a2c4aa82914bc8b6802f9e4627e54d1d961a43c7bfc8f135c0cecd359f129",
+      "shared_uid": [],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 1970656,
+          "path": "/priv-app/ContactsProvider/oat/arm/ContactsProvider.odex",
+          "sha256": "67dee92019b6c4104eac131c4156926f6183c4506763f8f13b456a14bc35f90a"
+        },
+        {
+          "bytes": 1037854,
+          "path": "/priv-app/ContactsProvider/oat/arm/ContactsProvider.vdex",
+          "sha256": "e78427f9595dfc0182053b2f4cd274e4d22039bf850bac1c6dbdd1be03941bee"
+        }
+      ],
+      "bytes": 15324,
+      "certificate_sha256": [
+        "fa6ab57abbcf8ad36a28dfa663b3b0d4737591d7476a91a6b5671a772d8f8075"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.providers.contacts",
+      "path": "/priv-app/ContactsProvider/ContactsProvider.apk",
+      "permissions": [
+        "android.permission.BIND_DIRECTORY_SEARCH",
+        "android.permission.GET_ACCOUNTS",
+        "android.permission.GET_ACCOUNTS_PRIVILEGED",
+        "android.permission.INTERACT_ACROSS_USERS",
+        "android.permission.MANAGE_USERS",
+        "android.permission.PROCESS_PHONE_ACCOUNT_REGISTRATION",
+        "android.permission.READ_CONTACTS",
+        "android.permission.READ_PHONE_STATE",
+        "android.permission.READ_SYNC_SETTINGS",
+        "android.permission.SEND_CALL_LOG_CHANGE",
+        "android.permission.UPDATE_APP_OPS_STATS",
+        "android.permission.WRITE_CONTACTS"
+      ],
+      "sha256": "3184ec13ab78c55aae4bf95c7d27212cf0d4e206f873444afcfd923518e77331",
+      "shared_uid": [
+        "android.uid.shared"
+      ],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 33248,
+          "path": "/priv-app/DefaultContainerService/oat/arm/DefaultContainerService.odex",
+          "sha256": "3c49d9f9b6ccdd57c1ab075f04fb132def0bef8fd325b0daa84a4269aa77fe68"
+        },
+        {
+          "bytes": 11476,
+          "path": "/priv-app/DefaultContainerService/oat/arm/DefaultContainerService.vdex",
+          "sha256": "8a2ad365b2e391991d20407a4d0d6399ddbfa74e085719b6875ba6ae6a91d20b"
+        }
+      ],
+      "bytes": 5475,
+      "certificate_sha256": [
+        "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.defcontainer",
+      "path": "/priv-app/DefaultContainerService/DefaultContainerService.apk",
+      "permissions": [
+        "android.permission.ALLOCATE_AGGRESSIVE",
+        "android.permission.ASEC_ACCESS",
+        "android.permission.ASEC_CREATE",
+        "android.permission.ASEC_DESTROY",
+        "android.permission.ASEC_MOUNT_UNMOUNT",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.WRITE_MEDIA_STORAGE",
+        "android.permission.ACCESS_CACHE_FILESYSTEM",
+        "android.permission.INTERACT_ACROSS_USERS",
+        "android.permission.READ_EXTERNAL_STORAGE"
+      ],
+      "sha256": "97e5e0d7604fe441283378d97651cde95a09c5835ef81fb010e5bcee867f43cc",
+      "shared_uid": [],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 3973600,
+          "path": "/priv-app/DocumentsUI/oat/arm/DocumentsUI.odex",
+          "sha256": "463b0dbd40a63f9c4af7681cd651de943d75f97ab877a21e0ff1e5beb54ffdad"
+        },
+        {
+          "bytes": 2124630,
+          "path": "/priv-app/DocumentsUI/oat/arm/DocumentsUI.vdex",
+          "sha256": "838042abbc4e536b6c83535a9252ca0448979d7e075b5b99e0237bbe40ede6c0"
+        }
+      ],
+      "bytes": 541300,
+      "certificate_sha256": [
+        "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.documentsui",
+      "path": "/priv-app/DocumentsUI/DocumentsUI.apk",
+      "permissions": [
+        "android.permission.GET_APP_GRANTED_URI_PERMISSIONS",
+        "android.permission.MANAGE_DOCUMENTS",
+        "android.permission.REMOVE_TASKS",
+        "android.permission.WAKE_LOCK",
+        "android.permission.CACHE_CONTENT",
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.SET_PREFERRED_APPLICATIONS"
+      ],
+      "sha256": "4cc933f330c1f4bbc1b641dba62afe9a95a5c395d6e6863cfbee43cd175bde7d",
+      "shared_uid": [],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 807392,
+          "path": "/priv-app/DownloadProvider/oat/arm/DownloadProvider.odex",
+          "sha256": "6c52fa879ec2fa120197aee328d465f6329e1038073c32a62bcc3ce2ec0e46d6"
+        },
+        {
+          "bytes": 451308,
+          "path": "/priv-app/DownloadProvider/oat/arm/DownloadProvider.vdex",
+          "sha256": "9519f45314c7dd0e07c2c02513c811e3a9091f49d7034c4b449005c328ce348d"
+        }
+      ],
+      "bytes": 52057,
+      "certificate_sha256": [
+        "fbced1b08e069059a241485cf2e958c9ddd857293af24cd799489348200cd5c6"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.providers.downloads",
+      "path": "/priv-app/DownloadProvider/DownloadProvider.apk",
+      "permissions": [
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.ACCESS_DOWNLOAD_MANAGER",
+        "android.permission.ACCESS_CACHE_FILESYSTEM",
+        "android.permission.SEND_DOWNLOAD_COMPLETED_INTENTS",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.INTERNET",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.ACCESS_ALL_DOWNLOADS",
+        "android.permission.UPDATE_DEVICE_STATS",
+        "android.permission.CONNECTIVITY_INTERNAL",
+        "android.permission.CLEAR_APP_CACHE",
+        "android.permission.WAKE_LOCK",
+        "android.permission.UPDATE_APP_OPS_STATS",
+        "android.permission.READ_EXTERNAL_STORAGE"
+      ],
+      "sha256": "ce694405041a03ee9ceb2d9f210d99752e6e223b9a014b0c89a36f3b9995d617",
+      "shared_uid": [
+        "android.media"
+      ],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 37344,
+          "path": "/priv-app/ExtServices/oat/arm/ExtServices.odex",
+          "sha256": "e3a325e070624f9f40820b0eec6f86b1679829f44fa906ff8f9540d399babf65"
+        },
+        {
+          "bytes": 14424,
+          "path": "/priv-app/ExtServices/oat/arm/ExtServices.vdex",
+          "sha256": "47cc979bff41752944f7ad9cf29521b8ac2b24827d2ab2fb92223f0f4f7d2344"
+        }
+      ],
+      "bytes": 5309,
+      "certificate_sha256": [
+        "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "android.ext.services",
+      "path": "/priv-app/ExtServices/ExtServices.apk",
+      "permissions": [
+        "android.permission.PROVIDE_RESOLVER_RANKER_SERVICE"
+      ],
+      "sha256": "d4462564280905b9698a045f289c6a6a4efceb89ba7736a88c0da46aafc1bec1",
+      "shared_uid": [],
+      "uid": 0,
+      "version_code": "1",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 53728,
+          "path": "/priv-app/ExternalStorageProvider/oat/arm/ExternalStorageProvider.odex",
+          "sha256": "86949bc26ef560091cfd53cd9d6ff4175ac1e3b41ab90c71dd6a50bb1cae5d95"
+        },
+        {
+          "bytes": 25982,
+          "path": "/priv-app/ExternalStorageProvider/oat/arm/ExternalStorageProvider.vdex",
+          "sha256": "3fdfed056b22edf503b65a39cb1cb208040ef210997803cdc8cb7df0bfc0a37a"
+        }
+      ],
+      "bytes": 5837,
+      "certificate_sha256": [
+        "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.externalstorage",
+      "path": "/priv-app/ExternalStorageProvider/ExternalStorageProvider.apk",
+      "permissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.WRITE_MEDIA_STORAGE",
+        "android.permission.MOUNT_UNMOUNT_FILESYSTEMS"
+      ],
+      "sha256": "300d99b8b248cdd603010ead8c8b6b6f8514c83d7898ef4ab40d027b162a607e",
+      "shared_uid": [],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 33248,
+          "path": "/priv-app/FusedLocation/oat/arm/FusedLocation.odex",
+          "sha256": "49cf2b338a00a557ddb93ecb4ab48628893fffe9688d824885e5a86a022561bc"
+        },
+        {
+          "bytes": 11308,
+          "path": "/priv-app/FusedLocation/oat/arm/FusedLocation.vdex",
+          "sha256": "747a9d1efa474cebb877c7859c953d733dd5ddef7430ef14497fc4f53929136b"
+        }
+      ],
+      "bytes": 5554,
+      "certificate_sha256": [
+        "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.location.fused",
+      "path": "/priv-app/FusedLocation/FusedLocation.apk",
+      "permissions": [
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.INSTALL_LOCATION_PROVIDER",
+        "android.permission.INTERACT_ACROSS_USERS_FULL"
+      ],
+      "sha256": "cba75993bd7e9f7a945051789773ffb9e7951ff6798e830bdd71ad5f1deee551",
+      "shared_uid": [
+        "android.uid.system"
+      ],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 20960,
+          "path": "/priv-app/InputDevices/oat/arm/InputDevices.odex",
+          "sha256": "967273a7f36958486282be9cb002967be2c5c609dbd8dee248e7eb6d85f36b4b"
+        },
+        {
+          "bytes": 772,
+          "path": "/priv-app/InputDevices/oat/arm/InputDevices.vdex",
+          "sha256": "24d7bb731d3e8d4e9c85063c2fe13f2fd7c705fef83d1c0aef21416aaeedf4ed"
+        }
+      ],
+      "bytes": 72657,
+      "certificate_sha256": [
+        "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.inputdevices",
+      "path": "/priv-app/InputDevices/InputDevices.apk",
+      "permissions": [],
+      "sha256": "de4259585f0d0a5cd2787249f4f541f56ec8bbe0586bf70807c61d496871fa5d",
+      "shared_uid": [
+        "android.uid.system"
+      ],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 2994656,
+          "path": "/priv-app/Launcher3Go/oat/arm/Launcher3Go.odex",
+          "sha256": "cdd01aa79df123cff4046f9242630ef4492b16db6a7f330da25cd1cc20a52f2c"
+        },
+        {
+          "bytes": 1573604,
+          "path": "/priv-app/Launcher3Go/oat/arm/Launcher3Go.vdex",
+          "sha256": "37d65315527f0bce8650efe6c2299afd79be0780b9a796e139dc58b3528ea49b"
+        }
+      ],
+      "bytes": 166977,
+      "certificate_sha256": [
+        "0f6183017de517b7e74ebd8d9003f2a7644e809e1685dd552d8d6dac4ecf8cc0"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.launcher3",
+      "path": "/priv-app/Launcher3Go/Launcher3Go.apk",
+      "permissions": [
+        "com.android.launcher.permission.READ_SETTINGS",
+        "com.android.launcher.permission.WRITE_SETTINGS",
+        "com.android.launcher3.permission.READ_SETTINGS",
+        "com.android.launcher3.permission.WRITE_SETTINGS",
+        "android.permission.CALL_PHONE",
+        "android.permission.SET_WALLPAPER",
+        "android.permission.SET_WALLPAPER_HINTS",
+        "android.permission.BIND_APPWIDGET",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.RECEIVE_BOOT_COMPLETED"
+      ],
+      "sha256": "b12d96bf23c675d2e81783f56d1d3ff960f34af559b52c12476ecfd3fc317795",
+      "shared_uid": [],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [
+        "res/xml/default_workspace_pw3.xml"
+      ],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 365024,
+          "path": "/priv-app/MediaProvider/oat/arm/MediaProvider.odex",
+          "sha256": "07036e037e3bf42578d5e3a510dc31dee8de87af20c60f590277db7381fd905e"
+        },
+        {
+          "bytes": 166326,
+          "path": "/priv-app/MediaProvider/oat/arm/MediaProvider.vdex",
+          "sha256": "5918d65cb336f954ce64f334304c61b2a97f12fff02e716341ed134b86a01ed0"
+        }
+      ],
+      "bytes": 41031,
+      "certificate_sha256": [
+        "fbced1b08e069059a241485cf2e958c9ddd857293af24cd799489348200cd5c6"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.providers.media",
+      "path": "/priv-app/MediaProvider/MediaProvider.apk",
+      "permissions": [
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.WRITE_SETTINGS",
+        "android.permission.WAKE_LOCK",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.WRITE_MEDIA_STORAGE",
+        "android.permission.ACCESS_MTP",
+        "android.permission.MANAGE_USERS",
+        "android.permission.INTERACT_ACROSS_USERS",
+        "android.permission.READ_EXTERNAL_STORAGE"
+      ],
+      "sha256": "2b1292644de5c007bb929802d6c749b2aa9ff3dc3a8f0de50566c4aae2365495",
+      "shared_uid": [
+        "android.media"
+      ],
+      "uid": 0,
+      "version_code": "800",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 3584480,
+          "path": "/priv-app/PackageInstaller/oat/arm/PackageInstaller.odex",
+          "sha256": "5be8c9efc3b5c93b702f3fe029d60d91e6ede488c9e9275584b7e6f1bc9629b9"
+        },
+        {
+          "bytes": 1975792,
+          "path": "/priv-app/PackageInstaller/oat/arm/PackageInstaller.vdex",
+          "sha256": "20d8bb1306038135d6020fbce2cca9c8159b96c630801d231e0ee34a97ba5d47"
+        }
+      ],
+      "bytes": 672099,
+      "certificate_sha256": [
+        "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.packageinstaller",
+      "path": "/priv-app/PackageInstaller/PackageInstaller.apk",
+      "permissions": [
+        "android.permission.INSTALL_PACKAGES",
+        "android.permission.DELETE_PACKAGES",
+        "android.permission.CLEAR_APP_CACHE",
+        "android.permission.CLEAR_APP_USER_DATA",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.MANAGE_USERS",
+        "android.permission.GRANT_RUNTIME_PERMISSIONS",
+        "android.permission.REVOKE_RUNTIME_PERMISSIONS",
+        "android.permission.INSTALL_GRANT_RUNTIME_PERMISSIONS",
+        "android.permission.INTERACT_ACROSS_USERS_FULL",
+        "android.permission.OBSERVE_GRANT_REVOKE_PERMISSIONS",
+        "android.permission.READ_INSTALL_SESSIONS",
+        "android.permission.UPDATE_APP_OPS_STATS",
+        "android.permission.WAKE_LOCK",
+        "android.permission.KILL_UID",
+        "android.permission.MANAGE_APP_OPS_RESTRICTIONS",
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.HIDE_NON_SYSTEM_OVERLAY_WINDOWS",
+        "com.google.android.permission.INSTALL_WEARABLE_PACKAGES",
+        "android.permission.ACCESS_INSTANT_APPS"
+      ],
+      "sha256": "114e1138686df2eea25b228611dfbbecda986bb83f1f1554b6c6aa9929562a72",
+      "shared_uid": [],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 20960,
+          "path": "/priv-app/Provision/oat/arm/Provision.odex",
+          "sha256": "401648962720d741a2a61bcc05010ba7d58e24a9752956d22a89b62cf160ae9d"
+        },
+        {
+          "bytes": 1548,
+          "path": "/priv-app/Provision/oat/arm/Provision.vdex",
+          "sha256": "3056e81e941bd0465de2b6958077738cd46799a65b362c34911687398118e223"
+        }
+      ],
+      "bytes": 4324,
+      "certificate_sha256": [
+        "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.provision",
+      "path": "/priv-app/Provision/Provision.apk",
+      "permissions": [
+        "android.permission.WRITE_SETTINGS",
+        "android.permission.WRITE_SECURE_SETTINGS"
+      ],
+      "sha256": "103836ec37c1eb028c4477bd2af86b02e81a0d68d2f9b7f487abf8607d6318e8",
+      "shared_uid": [],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 33248,
+          "path": "/priv-app/ProxyHandler/oat/arm/ProxyHandler.odex",
+          "sha256": "2e1d7c8a6a5b8c49db6578110d4a65608debb5a387ec3c0ca580fe1a489981f3"
+        },
+        {
+          "bytes": 11360,
+          "path": "/priv-app/ProxyHandler/oat/arm/ProxyHandler.vdex",
+          "sha256": "28d158235bd18daedaeae08593181491879bdd8259f88398e2df5091e1a16b54"
+        }
+      ],
+      "bytes": 5013,
+      "certificate_sha256": [
+        "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.proxyhandler",
+      "path": "/priv-app/ProxyHandler/ProxyHandler.apk",
+      "permissions": [
+        "android.permission.INTERNET"
+      ],
+      "sha256": "ef8feb2316275a24c3bd4af9b6508f89fe6d6597c91a74a48af3017d8adf6b9d",
+      "shared_uid": [],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 8995296,
+          "path": "/priv-app/Settings/oat/arm/Settings.odex",
+          "sha256": "b1883aed39de2d2925621e3779d687a1a824176f84c76f03e92e0678b1d0e44e"
+        },
+        {
+          "bytes": 4637406,
+          "path": "/priv-app/Settings/oat/arm/Settings.vdex",
+          "sha256": "d57519c613faae5f202071eb7181405460a54dc0b181794adad6ad06e02d964b"
+        }
+      ],
+      "bytes": 4165230,
+      "certificate_sha256": [
+        "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.settings",
+      "path": "/priv-app/Settings/Settings.apk",
+      "permissions": [
+        "android.permission.REQUEST_NETWORK_SCORES",
+        "android.permission.WRITE_MEDIA_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_SETTINGS",
+        "android.permission.WRITE_SECURE_SETTINGS",
+        "android.permission.DEVICE_POWER",
+        "android.permission.CHANGE_CONFIGURATION",
+        "android.permission.MOUNT_UNMOUNT_FILESYSTEMS",
+        "android.permission.VIBRATE",
+        "android.permission.BLUETOOTH",
+        "android.permission.BLUETOOTH_ADMIN",
+        "android.permission.BLUETOOTH_PRIVILEGED",
+        "android.permission.NFC",
+        "android.permission.HARDWARE_TEST",
+        "android.permission.CALL_PHONE",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.MASTER_CLEAR",
+        "com.google.android.googleapps.permission.GOOGLE_AUTH",
+        "android.permission.ACCESS_DOWNLOAD_MANAGER",
+        "android.permission.READ_CONTACTS",
+        "android.permission.WRITE_CONTACTS",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.ACCESS_WIMAX_STATE",
+        "android.permission.CHANGE_WIMAX_STATE",
+        "android.permission.ACCESS_WIFI_STATE",
+        "com.android.certinstaller.INSTALL_AS_USER",
+        "android.permission.CHANGE_WIFI_STATE",
+        "android.permission.TETHER_PRIVILEGED",
+        "android.permission.INTERNET",
+        "android.permission.CLEAR_APP_USER_DATA",
+        "android.permission.READ_PHONE_STATE",
+        "android.permission.MODIFY_PHONE_STATE",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.WRITE_APN_SETTINGS",
+        "android.permission.ACCESS_CHECKIN_PROPERTIES",
+        "android.permission.READ_USER_DICTIONARY",
+        "android.permission.WRITE_USER_DICTIONARY",
+        "android.permission.FORCE_STOP_PACKAGES",
+        "android.permission.PACKAGE_USAGE_STATS",
+        "android.permission.BATTERY_STATS",
+        "com.android.launcher.permission.READ_SETTINGS",
+        "com.android.launcher.permission.WRITE_SETTINGS",
+        "android.permission.MOVE_PACKAGE",
+        "android.permission.USE_CREDENTIALS",
+        "android.permission.BACKUP",
+        "android.permission.READ_SYNC_STATS",
+        "android.permission.READ_SYNC_SETTINGS",
+        "android.permission.WRITE_SYNC_SETTINGS",
+        "android.permission.STATUS_BAR",
+        "android.permission.MANAGE_USB",
+        "android.permission.SET_POINTER_SPEED",
+        "android.permission.SET_KEYBOARD_LAYOUT",
+        "android.permission.INTERACT_ACROSS_USERS_FULL",
+        "android.permission.COPY_PROTECTED_DATA",
+        "android.permission.MANAGE_USERS",
+        "android.permission.MANAGE_PROFILE_AND_DEVICE_OWNERS",
+        "android.permission.READ_PROFILE",
+        "android.permission.CONFIGURE_WIFI_DISPLAY",
+        "android.permission.CONFIGURE_DISPLAY_COLOR_MODE",
+        "android.permission.SET_TIME",
+        "android.permission.ACCESS_NOTIFICATIONS",
+        "android.permission.REBOOT",
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.MANAGE_DEVICE_ADMINS",
+        "android.permission.READ_SEARCH_INDEXABLES",
+        "android.permission.OEM_UNLOCK_STATE",
+        "android.permission.MANAGE_USER_OEM_UNLOCK_STATE",
+        "android.permission.OVERRIDE_WIFI_CONFIG",
+        "android.permission.USE_FINGERPRINT",
+        "android.permission.MANAGE_FINGERPRINT",
+        "android.permission.USER_ACTIVITY",
+        "android.permission.CHANGE_APP_IDLE_STATE",
+        "android.permission.PEERS_MAC_ADDRESS",
+        "android.permission.MANAGE_NOTIFICATIONS",
+        "android.permission.DELETE_PACKAGES",
+        "android.permission.MANAGE_APP_OPS_RESTRICTIONS",
+        "android.permission.HIDE_NON_SYSTEM_OVERLAY_WINDOWS",
+        "android.permission.READ_PRINT_SERVICES",
+        "android.permission.NETWORK_SETTINGS"
+      ],
+      "sha256": "5e5dc6b37018f8897ef7f0741fb4c8d66d353bf2443953e7f8a8b87c025c7994",
+      "shared_uid": [
+        "android.uid.system"
+      ],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 377312,
+          "path": "/priv-app/SettingsProvider/oat/arm/SettingsProvider.odex",
+          "sha256": "23d3d24ac1d29251e33097b339b6e80229974d87a3b62e2e9b9c3e3aca78c486"
+        },
+        {
+          "bytes": 181812,
+          "path": "/priv-app/SettingsProvider/oat/arm/SettingsProvider.vdex",
+          "sha256": "d82d5a5463e40ba91f5c78e7497fe0cd40ad872b9e25df379b4571e59aa0e312"
+        }
+      ],
+      "bytes": 84825,
+      "certificate_sha256": [
+        "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.providers.settings",
+      "path": "/priv-app/SettingsProvider/SettingsProvider.apk",
+      "permissions": [],
+      "sha256": "8c900bb6cdb93a7f8e5fe8407031a7b7bf24742f6e4d225e6d97e9b4a81efb66",
+      "shared_uid": [
+        "android.uid.system"
+      ],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 315872,
+          "path": "/priv-app/Shell/oat/arm/Shell.odex",
+          "sha256": "480bf616172841a65204b9a733e0f04d526ba22645e99d076630562adbb2c83d"
+        },
+        {
+          "bytes": 179426,
+          "path": "/priv-app/Shell/oat/arm/Shell.vdex",
+          "sha256": "b6286e69b1b8a33615ac428e8ca316c0068e6a3981c6356420dff659890e2d8a"
+        }
+      ],
+      "bytes": 15833,
+      "certificate_sha256": [
+        "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.shell",
+      "path": "/priv-app/Shell/Shell.apk",
+      "permissions": [
+        "android.permission.SEND_SMS",
+        "android.permission.CALL_PHONE",
+        "android.permission.READ_PHONE_STATE",
+        "android.permission.READ_CONTACTS",
+        "android.permission.WRITE_CONTACTS",
+        "android.permission.READ_CALENDAR",
+        "android.permission.WRITE_CALENDAR",
+        "android.permission.READ_USER_DICTIONARY",
+        "android.permission.WRITE_USER_DICTIONARY",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_LOCATION_EXTRA_COMMANDS",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.ACCESS_WIFI_STATE",
+        "android.permission.BLUETOOTH",
+        "android.permission.LOCAL_MAC_ADDRESS",
+        "android.permission.EXPAND_STATUS_BAR",
+        "android.permission.DISABLE_KEYGUARD",
+        "android.permission.MANAGE_NETWORK_POLICY",
+        "android.permission.MANAGE_USB",
+        "android.permission.REAL_GET_TASKS",
+        "android.permission.CHANGE_CONFIGURATION",
+        "android.permission.REORDER_TASKS",
+        "android.permission.SET_ANIMATION_SCALE",
+        "android.permission.SET_PREFERRED_APPLICATIONS",
+        "android.permission.WRITE_SETTINGS",
+        "android.permission.WRITE_SECURE_SETTINGS",
+        "android.permission.BROADCAST_STICKY",
+        "android.permission.SET_DEBUG_APP",
+        "android.permission.SET_PROCESS_LIMIT",
+        "android.permission.SET_ALWAYS_FINISH",
+        "android.permission.DUMP",
+        "android.permission.SIGNAL_PERSISTENT_PROCESSES",
+        "android.permission.KILL_BACKGROUND_PROCESSES",
+        "android.permission.FORCE_BACK",
+        "android.permission.BATTERY_STATS",
+        "android.permission.PACKAGE_USAGE_STATS",
+        "android.permission.INTERNAL_SYSTEM_WINDOW",
+        "android.permission.INJECT_EVENTS",
+        "android.permission.RETRIEVE_WINDOW_CONTENT",
+        "android.permission.SET_ACTIVITY_WATCHER",
+        "android.permission.READ_INPUT_STATE",
+        "android.permission.SET_ORIENTATION",
+        "android.permission.INSTALL_PACKAGES",
+        "android.permission.MOVE_PACKAGE",
+        "android.permission.CLEAR_APP_USER_DATA",
+        "android.permission.CLEAR_APP_CACHE",
+        "android.permission.DELETE_CACHE_FILES",
+        "android.permission.DELETE_PACKAGES",
+        "android.permission.ACCESS_SURFACE_FLINGER",
+        "android.permission.READ_FRAME_BUFFER",
+        "android.permission.DEVICE_POWER",
+        "android.permission.INSTALL_LOCATION_PROVIDER",
+        "android.permission.BACKUP",
+        "android.permission.FORCE_STOP_PACKAGES",
+        "android.permission.STOP_APP_SWITCHES",
+        "android.permission.ACCESS_CONTENT_PROVIDERS_EXTERNALLY",
+        "android.permission.GRANT_RUNTIME_PERMISSIONS",
+        "android.permission.REVOKE_RUNTIME_PERMISSIONS",
+        "android.permission.INSTALL_GRANT_RUNTIME_PERMISSIONS",
+        "android.permission.SET_KEYBOARD_LAYOUT",
+        "android.permission.GET_DETAILED_TASKS",
+        "android.permission.SET_SCREEN_COMPATIBILITY",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.WRITE_MEDIA_STORAGE",
+        "android.permission.INTERACT_ACROSS_USERS",
+        "android.permission.INTERACT_ACROSS_USERS_FULL",
+        "android.permission.CREATE_USERS",
+        "android.permission.MANAGE_DEVICE_ADMINS",
+        "android.permission.BLUETOOTH_STACK",
+        "android.permission.GET_ACCOUNTS",
+        "android.permission.RETRIEVE_WINDOW_TOKEN",
+        "android.permission.FRAME_STATS",
+        "android.permission.BIND_APPWIDGET",
+        "android.permission.UPDATE_APP_OPS_STATS",
+        "android.permission.MODIFY_APPWIDGET_BIND_PERMISSIONS",
+        "android.permission.INSTALL_GRANT_RUNTIME_PERMISSIONS",
+        "android.permission.CHANGE_APP_IDLE_STATE",
+        "android.permission.CHANGE_DEVICE_IDLE_TEMP_WHITELIST",
+        "android.permission.MOUNT_UNMOUNT_FILESYSTEMS",
+        "android.permission.MOUNT_FORMAT_FILESYSTEMS",
+        "android.permission.MODIFY_PHONE_STATE",
+        "android.permission.REGISTER_CALL_PROVIDER",
+        "android.permission.REGISTER_CONNECTION_MANAGER",
+        "android.permission.REGISTER_SIM_SUBSCRIPTION",
+        "android.permission.GET_APP_OPS_STATS",
+        "android.permission.VIBRATE",
+        "android.permission.MANAGE_ACTIVITY_STACKS",
+        "android.permission.ACTIVITY_EMBEDDING",
+        "android.permission.CONNECTIVITY_INTERNAL",
+        "android.permission.CHANGE_COMPONENT_ENABLED_STATE",
+        "android.permission.MANAGE_AUTO_FILL",
+        "android.permission.NETWORK_SETTINGS",
+        "android.permission.CHANGE_WIFI_STATE",
+        "android.permission.SUBSTITUTE_NOTIFICATION_APP_NAME",
+        "android.permission.WAKE_LOCK",
+        "android.permission.CHANGE_OVERLAY_PACKAGES",
+        "android.permission.RESTRICTED_VR_ACCESS"
+      ],
+      "sha256": "d9c3704e6bc9cca5fafc3bd8e969142a8252ac3c2ab740fbaba2e32a84af698e",
+      "shared_uid": [
+        "android.uid.shell"
+      ],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 131552,
+          "path": "/priv-app/StatementService/oat/arm/StatementService.odex",
+          "sha256": "9c03af9eba095352692896cab3d2556ad9b59c6162c6f75115feac8f697d5187"
+        },
+        {
+          "bytes": 66776,
+          "path": "/priv-app/StatementService/oat/arm/StatementService.vdex",
+          "sha256": "ee60124b281e2070ca0005aea7f93401b6c3aed8e9414110535a5bf37b75208e"
+        }
+      ],
+      "bytes": 5389,
+      "certificate_sha256": [
+        "0f6183017de517b7e74ebd8d9003f2a7644e809e1685dd552d8d6dac4ecf8cc0"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.statementservice",
+      "path": "/priv-app/StatementService/StatementService.apk",
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.INTENT_FILTER_VERIFICATION_AGENT"
+      ],
+      "sha256": "97e86be4e2e875f8b40c2f21c84040e981c6faf46cfab01afa8ea32d7855530c",
+      "shared_uid": [],
+      "uid": 0,
+      "version_code": "1",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 9302496,
+          "path": "/priv-app/SystemUI/oat/arm/SystemUI.odex",
+          "sha256": "023f8fb89983968f792b26d47813b8c191f4aa3b6e07d106ffe9f3409bcbc425"
+        },
+        {
+          "bytes": 5289600,
+          "path": "/priv-app/SystemUI/oat/arm/SystemUI.vdex",
+          "sha256": "799ab3ba715eacddf425271470172f2a28a2b285c21b39df89622d106d16aa6c"
+        }
+      ],
+      "bytes": 1997416,
+      "certificate_sha256": [
+        "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.systemui",
+      "path": "/priv-app/SystemUI/SystemUI.apk",
+      "permissions": [
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.WRITE_MEDIA_STORAGE",
+        "android.permission.WAKE_LOCK",
+        "android.permission.INJECT_EVENTS",
+        "android.permission.DUMP",
+        "android.permission.WRITE_SETTINGS",
+        "android.permission.STATUS_BAR_SERVICE",
+        "android.permission.STATUS_BAR",
+        "android.permission.EXPAND_STATUS_BAR",
+        "android.permission.REMOTE_AUDIO_PLAYBACK",
+        "android.permission.MANAGE_USERS",
+        "android.permission.READ_PROFILE",
+        "android.permission.READ_CONTACTS",
+        "android.permission.CONFIGURE_WIFI_DISPLAY",
+        "android.permission.WRITE_SECURE_SETTINGS",
+        "android.permission.GET_APP_OPS_STATS",
+        "android.permission.BLUETOOTH",
+        "android.permission.BLUETOOTH_ADMIN",
+        "android.permission.BLUETOOTH_PRIVILEGED",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.CHANGE_NETWORK_STATE",
+        "android.permission.READ_PRIVILEGED_PHONE_STATE",
+        "android.permission.ACCESS_WIFI_STATE",
+        "android.permission.CHANGE_WIFI_STATE",
+        "android.permission.OVERRIDE_WIFI_CONFIG",
+        "android.permission.MANAGE_NETWORK_POLICY",
+        "android.permission.CONNECTIVITY_INTERNAL",
+        "android.permission.NETWORK_SETTINGS",
+        "android.permission.TETHER_PRIVILEGED",
+        "android.permission.READ_NETWORK_USAGE_HISTORY",
+        "android.permission.REQUEST_NETWORK_SCORES",
+        "android.permission.CONTROL_VPN",
+        "android.permission.PEERS_MAC_ADDRESS",
+        "android.permission.MANAGE_USB",
+        "android.permission.DEVICE_POWER",
+        "android.permission.MOUNT_UNMOUNT_FILESYSTEMS",
+        "android.permission.MASTER_CLEAR",
+        "android.permission.VIBRATE",
+        "android.permission.REAL_GET_TASKS",
+        "android.permission.GET_DETAILED_TASKS",
+        "android.permission.REORDER_TASKS",
+        "android.permission.REMOVE_TASKS",
+        "android.permission.STOP_APP_SWITCHES",
+        "android.permission.SET_SCREEN_COMPATIBILITY",
+        "android.permission.START_ANY_ACTIVITY",
+        "android.permission.INTERACT_ACROSS_USERS",
+        "android.permission.INTERACT_ACROSS_USERS_FULL",
+        "android.permission.GET_TOP_ACTIVITY_INFO",
+        "android.permission.MANAGE_ACTIVITY_STACKS",
+        "android.permission.START_TASKS_FROM_RECENTS",
+        "android.permission.GET_INTENT_SENDER_INTENT",
+        "android.permission.INTERNAL_SYSTEM_WINDOW",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_FRAME_BUFFER",
+        "android.permission.MANAGE_APP_TOKENS",
+        "android.permission.REGISTER_WINDOW_MANAGER_LISTENERS",
+        "android.permission.SET_ORIENTATION",
+        "android.permission.DISABLE_KEYGUARD",
+        "android.permission.READ_DREAM_STATE",
+        "android.permission.WRITE_DREAM_STATE",
+        "com.android.alarm.permission.SET_ALARM",
+        "com.android.permission.WRITE_EMBEDDED_SUBSCRIPTIONS",
+        "android.permission.CONTROL_KEYGUARD",
+        "android.permission.MODIFY_PHONE_STATE",
+        "android.permission.GET_ACCOUNTS",
+        "android.permission.MANAGE_ACCOUNTS",
+        "android.permission.BIND_DEVICE_ADMIN",
+        "android.permission.CHANGE_COMPONENT_ENABLED_STATE",
+        "android.permission.MEDIA_CONTENT_CONTROL",
+        "android.permission.ACCESS_KEYGUARD_SECURE_STORAGE",
+        "android.permission.TRUST_LISTENER",
+        "android.permission.USE_FINGERPRINT",
+        "android.permission.RESET_FINGERPRINT_LOCKOUT",
+        "android.permission.SET_WALLPAPER",
+        "android.permission.BIND_APPWIDGET",
+        "android.permission.CONFIGURE_WIFI_DISPLAY",
+        "android.permission.CAMERA",
+        "android.permission.MANAGE_MEDIA_PROJECTION",
+        "android.permission.ACCESS_VOICE_INTERACTION_SERVICE",
+        "android.permission.CHANGE_DEVICE_IDLE_TEMP_WHITELIST",
+        "android.permission.TABLET_MODE",
+        "com.android.systemui.permission.SELF",
+        "android.permission.BIND_QUICK_SETTINGS_TILE",
+        "android.permission.UPDATE_APP_OPS_STATS",
+        "android.permission.BATTERY_STATS",
+        "android.permission.MANAGE_PROFILE_AND_DEVICE_OWNERS",
+        "android.permission.RECEIVE_MEDIA_RESOURCE_USAGE",
+        "android.permission.MANAGE_NOTIFICATIONS",
+        "android.permission.ACCESS_VR_MANAGER",
+        "android.car.permission.CAR_CONTROL_AUDIO_VOLUME",
+        "android.permission.SUBSTITUTE_NOTIFICATION_APP_NAME",
+        "android.permission.RESET_SHORTCUT_MANAGER_THROTTLING",
+        "android.permission.MODIFY_THEME_OVERLAY",
+        "android.permission.MODIFY_ACCESSIBILITY_DATA",
+        "android.permission.CHANGE_ACCESSIBILITY_VOLUME",
+        "android.permission.BIND_RESOLVER_RANKER_SERVICE",
+        "android.permission.ACCESS_INSTANT_APPS",
+        "android.permission.CHANGE_OVERLAY_PACKAGES",
+        "android.permission.HIDE_NON_SYSTEM_OVERLAY_WINDOWS"
+      ],
+      "sha256": "3e959c05486b86d865a5f5e3c1b075e1ccd363bd4ef6eeec8be40308dd50a898",
+      "shared_uid": [
+        "android.uid.systemui"
+      ],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 483808,
+          "path": "/priv-app/TelephonyProvider/oat/arm/TelephonyProvider.odex",
+          "sha256": "a8440927916d3a723c6c0e8e4432f093347170651ca4a54d97cb5015e881258f"
+        },
+        {
+          "bytes": 225736,
+          "path": "/priv-app/TelephonyProvider/oat/arm/TelephonyProvider.vdex",
+          "sha256": "92efc2abfb5a4d7043e27b8ebd51810285ddcca7c8f477e5dce90d178ab36087"
+        }
+      ],
+      "bytes": 113455,
+      "certificate_sha256": [
+        "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "com.android.providers.telephony",
+      "path": "/priv-app/TelephonyProvider/TelephonyProvider.apk",
+      "permissions": [
+        "android.permission.RECEIVE_SMS",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.INTERACT_ACROSS_USERS",
+        "android.permission.INTERACT_ACROSS_USERS_FULL",
+        "android.permission.MODIFY_PHONE_STATE",
+        "android.permission.READ_EXTERNAL_STORAGE"
+      ],
+      "sha256": "4523fe313cbf5b01d270b08d8d481f908ed706796b31d3988f5a3432ffe63c92",
+      "shared_uid": [
+        "android.uid.phone"
+      ],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [
+        {
+          "bytes": 78304,
+          "path": "/priv-app/WeReadInstaller/oat/arm/WeReadInstaller.odex",
+          "sha256": "787fb7399b633c222395689daa04ff22d840b3e31eade2246b1bd3c0a780dae3"
+        },
+        {
+          "bytes": 36876,
+          "path": "/priv-app/WeReadInstaller/oat/arm/WeReadInstaller.vdex",
+          "sha256": "6a295552d0e140ec0cd221f1f9b4efafb90ed3e3a003a44793e2f3d2deaa43ca"
+        }
+      ],
+      "bytes": 14048,
+      "certificate_sha256": [
+        "0f6183017de517b7e74ebd8d9003f2a7644e809e1685dd552d8d6dac4ecf8cc0"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "org.readom.wereadinstaller",
+      "path": "/priv-app/WeReadInstaller/WeReadInstaller.apk",
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.INSTALL_PACKAGES",
+        "com.android.launcher3.permission.READ_SETTINGS",
+        "com.android.launcher3.permission.WRITE_SETTINGS"
+      ],
+      "sha256": "72b170782845d12a7b92cf75f2ef6e392a6b0359c4a238194d455c8cd260cfe8",
+      "shared_uid": [],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a73797374656d5f66696c653a733000"
+      }
+    },
+    {
+      "associated_art": [],
+      "bytes": 7896,
+      "certificate_sha256": [
+        "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e"
+      ],
+      "dex": [],
+      "gid": 0,
+      "mode": "0o100644",
+      "native_abis": [],
+      "package": "org.readom.browsername",
+      "path": "/vendor/overlay/PW3BrowserName.apk",
+      "permissions": [],
+      "sha256": "be5823155c501250b68aa22fcfde2ad8f2809cf0986ca21e94e8480077dc9790",
+      "shared_uid": [],
+      "uid": 0,
+      "version_code": "27",
+      "weread_workspace_refs": [],
+      "xattrs": {
+        "security.selinux": "753a6f626a6563745f723a76656e646f725f6f7665726c61795f66696c653a733000"
+      }
+    }
+  ],
+  "art": [
+    {
+      "bytes": 49632,
+      "path": "/app/CaptivePortalLogin/oat/arm/CaptivePortalLogin.odex",
+      "sha256": "cdd97cda4802e6a1d701656249cb4d855dbc2b36b3bed3b4b39827f437354fb3"
+    },
+    {
+      "bytes": 21198,
+      "path": "/app/CaptivePortalLogin/oat/arm/CaptivePortalLogin.vdex",
+      "sha256": "9fff7bc728c451d895e31bc76377428678887057a65a37e545d9b556ba2ddb65"
+    },
+    {
+      "bytes": 78304,
+      "path": "/app/CertInstaller/oat/arm/CertInstaller.odex",
+      "sha256": "40b8ca01178722b5ef9fc6808b66f5b5ab74a6b5828c86aa75eb1d1f72e646b4"
+    },
+    {
+      "bytes": 40676,
+      "path": "/app/CertInstaller/oat/arm/CertInstaller.vdex",
+      "sha256": "9f807e8dc0b3fa2ded32dbd5ca030ef069659ed369db8d376094b7d567e5e3ab"
+    },
+    {
+      "bytes": 37344,
+      "path": "/app/DownloadProviderUi/oat/arm/DownloadProviderUi.odex",
+      "sha256": "ca50963cd62447fee5532d566e6e09f8f55b530197b57e4a0e585db00a609a2c"
+    },
+    {
+      "bytes": 12728,
+      "path": "/app/DownloadProviderUi/oat/arm/DownloadProviderUi.vdex",
+      "sha256": "cef64bfac3ce5a04ac645a639d9d0dbfcb1e3627ee45fa8b0f9278d09c6250c8"
+    },
+    {
+      "bytes": 21799392,
+      "path": "/app/EinkBro/oat/arm/EinkBro.odex",
+      "sha256": "524b7fb77e90d8236d7398becb0cf0f3d9d7c0639edb99aa53dc5af0f50dd0f2"
+    },
+    {
+      "bytes": 4717076,
+      "path": "/app/EinkBro/oat/arm/EinkBro.vdex",
+      "sha256": "f23a3cc3ced96c7e162f78fda39b3ed60b1808495201631589112660567b2c1c"
+    },
+    {
+      "bytes": 20960,
+      "path": "/app/ExtShared/oat/arm/ExtShared.odex",
+      "sha256": "4c3c7d38aca4f47eeba5fe99a1e953dcba421d02a073ae90e9481136372a0282"
+    },
+    {
+      "bytes": 1540,
+      "path": "/app/ExtShared/oat/arm/ExtShared.vdex",
+      "sha256": "9c628e4b0c047a568a2b412dc2f594f2da92c05115087f314c33635c6bf3557f"
+    },
+    {
+      "bytes": 29152,
+      "path": "/app/HTMLViewer/oat/arm/HTMLViewer.odex",
+      "sha256": "924c6528c60093fec11a450f2cde13350ed2777bdec4c875fa60d70cef579c0d"
+    },
+    {
+      "bytes": 7886,
+      "path": "/app/HTMLViewer/oat/arm/HTMLViewer.vdex",
+      "sha256": "0eb60e766e2db3717143f4359849d2b66eb015ffbc0abfbc9a889f752ee81d48"
+    },
+    {
+      "bytes": 74208,
+      "path": "/app/KeyChain/oat/arm/KeyChain.odex",
+      "sha256": "0a411b3482c4eab39c5d0fef48808e604ef03f96ed88b27af116fed4d62bc3e2"
+    },
+    {
+      "bytes": 33392,
+      "path": "/app/KeyChain/oat/arm/KeyChain.vdex",
+      "sha256": "87c6713eb0d213ff35678e139eff9db8a8596076ff91722722c89b31dbd65977"
+    },
+    {
+      "bytes": 213472,
+      "path": "/app/PinyinIME/oat/arm/PinyinIME.odex",
+      "sha256": "93160a2a2d8d069b08756fdbd2bedf281d7049ed0ac3cbfbec3b8c6aecebef4c"
+    },
+    {
+      "bytes": 117138,
+      "path": "/app/PinyinIME/oat/arm/PinyinIME.vdex",
+      "sha256": "a30b951f48f3990e8bd7f97ca84b4bda899e7a38d5811f24075d450ab31972b9"
+    },
+    {
+      "bytes": 7176672,
+      "path": "/app/SystemWebView/oat/arm/SystemWebView.odex",
+      "sha256": "bbccfd998524971bb5c94ce998e59ab80f1bc8568b0a8e167646ed2fcc433e9f"
+    },
+    {
+      "bytes": 2289766,
+      "path": "/app/SystemWebView/oat/arm/SystemWebView.vdex",
+      "sha256": "72242541974b2abb8b794577ff3a4608d6a6019ef430515e4991f7c3de65bc8f"
+    },
+    {
+      "bytes": 45536,
+      "path": "/app/UserDictionaryProvider/oat/arm/UserDictionaryProvider.odex",
+      "sha256": "8337f5464e4f563847ca53d9179bd8a42f1a776f104090f56f03c6d90eb27591"
+    },
+    {
+      "bytes": 17376,
+      "path": "/app/UserDictionaryProvider/oat/arm/UserDictionaryProvider.vdex",
+      "sha256": "03b136fbf1ac48ee2220234d3c92168b5804a275a48d2884cb63e14adba19e93"
+    },
+    {
+      "bytes": 8192,
+      "path": "/framework/arm/boot-android.hidl.base-V1.0-java.art",
+      "sha256": "8a26ee193fc340dacfa4518394a9e12ab60c8deaaff283a1a99bc6f3b54d528a"
+    },
+    {
+      "bytes": 25420,
+      "path": "/framework/arm/boot-android.hidl.base-V1.0-java.oat",
+      "sha256": "93a1e46b824168ce8f61c57827491caa79832d66cbd41d0a8c9eb8cbe1cfc3a2"
+    },
+    {
+      "bytes": 11660,
+      "path": "/framework/arm/boot-android.hidl.base-V1.0-java.vdex",
+      "sha256": "393731edb2736e35a96239a48e2781495d5ff8ce3f546aef3f764f2aa24e4c07"
+    },
+    {
+      "bytes": 16384,
+      "path": "/framework/arm/boot-android.hidl.manager-V1.0-java.art",
+      "sha256": "d81290bef9447fee2b858df644c4a137cc75cfb656771dd7c68a077f80c69a1d"
+    },
+    {
+      "bytes": 25976,
+      "path": "/framework/arm/boot-android.hidl.manager-V1.0-java.oat",
+      "sha256": "e1e5faf296ac11647c91c7d84037fdbbc80088eb6c094c61ceed9789590d5d52"
+    },
+    {
+      "bytes": 23480,
+      "path": "/framework/arm/boot-android.hidl.manager-V1.0-java.vdex",
+      "sha256": "9d17e21182ca597d428620d8f962d1759aedc2c9e8a8e65f73ce6a8756b98cb7"
+    },
+    {
+      "bytes": 286720,
+      "path": "/framework/arm/boot-apache-xml.art",
+      "sha256": "11c963a9377c8173419929bb2f5bc45dfdd1280402d60a991f874171de54eff3"
+    },
+    {
+      "bytes": 37708,
+      "path": "/framework/arm/boot-apache-xml.oat",
+      "sha256": "6623425121119865d235003997d66d8e28ffd7626ae2bcb7d61f805f3ad5874c"
+    },
+    {
+      "bytes": 1355012,
+      "path": "/framework/arm/boot-apache-xml.vdex",
+      "sha256": "171e0b8406021925e37062803fb6d91ccc1812f7408c44b66ef9fb8fe0226466"
+    },
+    {
+      "bytes": 262144,
+      "path": "/framework/arm/boot-bouncycastle.art",
+      "sha256": "f078ac8394438990a7d0468d017ec6dde29043e330d09a6807ce0ba705f0c68d"
+    },
+    {
+      "bytes": 191500,
+      "path": "/framework/arm/boot-bouncycastle.oat",
+      "sha256": "8e58ac2f102c32ab4905b47a4e978c7202b0d11fd127cc357b404f22c647892d"
+    },
+    {
+      "bytes": 1455566,
+      "path": "/framework/arm/boot-bouncycastle.vdex",
+      "sha256": "90e2120af6393d242af72006a70ae3a3907a695ac473d36a58ed5c473b66de44"
+    },
+    {
+      "bytes": 270336,
+      "path": "/framework/arm/boot-conscrypt.art",
+      "sha256": "4a7e495a1d036bae13951b1968efb833813ff8455fba94d7251dec2762883c22"
+    },
+    {
+      "bytes": 249620,
+      "path": "/framework/arm/boot-conscrypt.oat",
+      "sha256": "e0aa2a50d12dba9ff9a73979dc20ce18767411c906b89f1816371568a1303261"
+    },
+    {
+      "bytes": 401568,
+      "path": "/framework/arm/boot-conscrypt.vdex",
+      "sha256": "15fb9f87fabe4d2beef4238240eaa268bf01d900aeea83a16f5ed2646778851f"
+    },
+    {
+      "bytes": 724992,
+      "path": "/framework/arm/boot-core-libart.art",
+      "sha256": "ed4ced400fc07c3a692228ae472b6b392d6e7c9335267821f52c323e2085079a"
+    },
+    {
+      "bytes": 1417260,
+      "path": "/framework/arm/boot-core-libart.oat",
+      "sha256": "7a69f46ef5bc838eb08e8277d8cefb52523125697fcd7dc78f7e8d0e164bd5cc"
+    },
+    {
+      "bytes": 3177690,
+      "path": "/framework/arm/boot-core-libart.vdex",
+      "sha256": "09efb00d594276117482fbef2efae6d86445a3f6561c6bff0046a1bb309db08d"
+    },
+    {
+      "bytes": 233472,
+      "path": "/framework/arm/boot-ext.art",
+      "sha256": "b69d5f16950f648e4d6c3e9cf27450dda8a5413646b3b6924d05d30ba398e074"
+    },
+    {
+      "bytes": 153692,
+      "path": "/framework/arm/boot-ext.oat",
+      "sha256": "5f0338bc50e22276c4bb0795a740d4811632e61b5df009c24aad953959351e9e"
+    },
+    {
+      "bytes": 1066596,
+      "path": "/framework/arm/boot-ext.vdex",
+      "sha256": "b092e5c9d64b3ec4f03430ee7e458f9c1879d6c60a003475c70e59a5b298f77c"
+    },
+    {
+      "bytes": 5042176,
+      "path": "/framework/arm/boot-framework.art",
+      "sha256": "6da0a4a0b02976aa75c7582514b0a5b20dfe5efff0e8f522644a28528df0d6c3"
+    },
+    {
+      "bytes": 11458072,
+      "path": "/framework/arm/boot-framework.oat",
+      "sha256": "de22e8f05ecb80b43db81d4e45a3cbb6915ea2f92e92f01ba4620f428d3aec2a"
+    },
+    {
+      "bytes": 20263210,
+      "path": "/framework/arm/boot-framework.vdex",
+      "sha256": "d2fe0f7954e6a7536c1c62a4e7dd733857cde9b5c766c8ec76c30226989abca3"
+    },
+    {
+      "bytes": 53248,
+      "path": "/framework/arm/boot-ims-common.art",
+      "sha256": "6bcf7aa4ef6366174036f22008e53c9dc79025ec3836c4155e41bd1de60a6d4a"
+    },
+    {
+      "bytes": 43268,
+      "path": "/framework/arm/boot-ims-common.oat",
+      "sha256": "08be09134d76cc26b27a638f8a5b1bb1a1c670797d370f94a881e0ef90f28af2"
+    },
+    {
+      "bytes": 138256,
+      "path": "/framework/arm/boot-ims-common.vdex",
+      "sha256": "47d37b5497c6dda175ade54039a4bc173dd21541171c461b47b1f40b6d076fbd"
+    },
+    {
+      "bytes": 20480,
+      "path": "/framework/arm/boot-legacy-test.art",
+      "sha256": "cc7a6b4d7730a63013ebdd145032be108b27488617b05929acfbec9be28ee68e"
+    },
+    {
+      "bytes": 38712,
+      "path": "/framework/arm/boot-legacy-test.oat",
+      "sha256": "924e515c4a45609f408f9d7036dda0e1e86eab68e43eac8b29c101c94378114a"
+    },
+    {
+      "bytes": 35322,
+      "path": "/framework/arm/boot-legacy-test.vdex",
+      "sha256": "433ef9dd2ad694be041e1a45deb57ddfd15552b8353db7e159710ffd7803de4f"
+    },
+    {
+      "bytes": 155648,
+      "path": "/framework/arm/boot-okhttp.art",
+      "sha256": "8a4a9b35562ba6c85be6a4598a78674d0cf2aa1b3b0cfce0ac546c9291bed49b"
+    },
+    {
+      "bytes": 349604,
+      "path": "/framework/arm/boot-okhttp.oat",
+      "sha256": "c896a051b8c4c86d2cfe8616cae496c4f555fe26a83717e02a97fae2589b0754"
+    },
+    {
+      "bytes": 427128,
+      "path": "/framework/arm/boot-okhttp.vdex",
+      "sha256": "9e2418b9a66fd798431e4ac2e2c8c5ee4525a8a91aa14fc2c2f6b200cb072e8f"
+    },
+    {
+      "bytes": 147456,
+      "path": "/framework/arm/boot-org.apache.http.legacy.boot.art",
+      "sha256": "e1b4e956e536f46997a217c2995ef636450a69cbfd4b2fd54f5509ce6cbff23a"
+    },
+    {
+      "bytes": 315572,
+      "path": "/framework/arm/boot-org.apache.http.legacy.boot.oat",
+      "sha256": "9aa38a2a80d9e3efc4fe87d8bd7d0cf17522b1e7d2eb9969cf8382ed0ce69fd6"
+    },
+    {
+      "bytes": 525400,
+      "path": "/framework/arm/boot-org.apache.http.legacy.boot.vdex",
+      "sha256": "140dd6880dc719397079ef8975f44132dbfff82cf9c30f6936c5941306b605e4"
+    },
+    {
+      "bytes": 376832,
+      "path": "/framework/arm/boot-telephony-common.art",
+      "sha256": "994dfe84b43eccf715ead062fdd3335fd33d37bc9c58859b2cbe9f31e7a5a23a"
+    },
+    {
+      "bytes": 879740,
+      "path": "/framework/arm/boot-telephony-common.oat",
+      "sha256": "55021f069a0b9f9e6b22256569f7f123e081bbd2660a6dbcdc56f6113167f733"
+    },
+    {
+      "bytes": 2745318,
+      "path": "/framework/arm/boot-telephony-common.vdex",
+      "sha256": "683b84d6b876b221c49ecaffeda4ef6c36f7f09ad020a694c9bb6fead0ab6054"
+    },
+    {
+      "bytes": 49152,
+      "path": "/framework/arm/boot-voip-common.art",
+      "sha256": "8cedad7eb52e3979d0ed47a5e8df46c6d645817dad5f55229ed5a813f59fbac5"
+    },
+    {
+      "bytes": 30512,
+      "path": "/framework/arm/boot-voip-common.oat",
+      "sha256": "534ccfba81a0865a9ee46aa803a9ecafb8c3ac575e9da0138327db533bcb74ea"
+    },
+    {
+      "bytes": 167450,
+      "path": "/framework/arm/boot-voip-common.vdex",
+      "sha256": "6299a1b14d8b7f37162aa9010746e946810d1bc21380dccf533e0ca7110d2634"
+    },
+    {
+      "bytes": 1875968,
+      "path": "/framework/arm/boot.art",
+      "sha256": "ca4444da2f9c5d567687a1e99635c10cd3847a9e857929ca14bae3edcbcd452d"
+    },
+    {
+      "bytes": 3332124,
+      "path": "/framework/arm/boot.oat",
+      "sha256": "b492d98d5b6a3c790072128000c38d0b78d07a3eeca405fdd774b4a0ffb14761"
+    },
+    {
+      "bytes": 5326146,
+      "path": "/framework/arm/boot.vdex",
+      "sha256": "5d9ac4c5d93710b7894330e679ab5a8dc0d90fc6a4545730cee09ce0772ece71"
+    },
+    {
+      "bytes": 41440,
+      "path": "/framework/oat/arm/am.odex",
+      "sha256": "1c862740b22f33c682faba95887721bdfd5cfa2a6dbef458f5ed3f40fee99912"
+    },
+    {
+      "bytes": 18604,
+      "path": "/framework/oat/arm/am.vdex",
+      "sha256": "1884217adf52aeabc7d545c0e1d14aef36d86628c9bd71e0dca913b33523f851"
+    },
+    {
+      "bytes": 33248,
+      "path": "/framework/oat/arm/android.test.mock.odex",
+      "sha256": "6fa6f6c4ad380a75b18940da28c762d3f29ad0d33869829aea2ddbd78de4f816"
+    },
+    {
+      "bytes": 52548,
+      "path": "/framework/oat/arm/android.test.mock.vdex",
+      "sha256": "0fee985f2093cbe4250347b571d5f1061ecdbc5d3dea7b499ddd9bb038fe52dc"
+    },
+    {
+      "bytes": 209376,
+      "path": "/framework/oat/arm/android.test.runner.odex",
+      "sha256": "c9b1790ffceb4dae22e99943f5c5cb69349a120d37a8b971ce88221915aaff01"
+    },
+    {
+      "bytes": 113046,
+      "path": "/framework/oat/arm/android.test.runner.vdex",
+      "sha256": "7732a92c138dfff25c16520df3a543c00ae47242d4a69e43ed707128774956e6"
+    },
+    {
+      "bytes": 25056,
+      "path": "/framework/oat/arm/appwidget.odex",
+      "sha256": "f372f3ba5dd352dbeebc2a110ee475a915d9bb5c73840ff55dd6a9af5982d461"
+    },
+    {
+      "bytes": 5540,
+      "path": "/framework/oat/arm/appwidget.vdex",
+      "sha256": "4da3fc2f5d4d21004a7b8d0169657c351c001adf21728838ae2a795b4e2d200e"
+    },
+    {
+      "bytes": 53728,
+      "path": "/framework/oat/arm/bmgr.odex",
+      "sha256": "2e791fb9c2960617cb1996a8e8b919f50dbfadddc14ad02c455d88fd209c5e76"
+    },
+    {
+      "bytes": 24018,
+      "path": "/framework/oat/arm/bmgr.vdex",
+      "sha256": "90b3df8dd2d540f5e2dcfd264db5486573a3316f4cc6995b62598154fc6e8021"
+    },
+    {
+      "bytes": 29152,
+      "path": "/framework/oat/arm/bu.odex",
+      "sha256": "eef50d922f9eebff11f8438b6936de024f24d37d5cb03913e7aeb42a54ff55b9"
+    },
+    {
+      "bytes": 6092,
+      "path": "/framework/oat/arm/bu.vdex",
+      "sha256": "c0e849cc5580b95f121acf176ba7901e57b7dfbbd8474d7bd396ec91d3ea1efb"
+    },
+    {
+      "bytes": 25056,
+      "path": "/framework/oat/arm/com.android.future.usb.accessory.odex",
+      "sha256": "1708559ea307dd3116772fee3e1861810e6ca10b6cb45235ec025130eec350a8"
+    },
+    {
+      "bytes": 5236,
+      "path": "/framework/oat/arm/com.android.future.usb.accessory.vdex",
+      "sha256": "7b88b5322ef552b86a1507115b52edaa6963cdba6054850907d637e8c9a33f7c"
+    },
+    {
+      "bytes": 16864,
+      "path": "/framework/oat/arm/com.android.location.provider.odex",
+      "sha256": "ef77b91f9b1a922d5124e53226aaa12f5b4bf6fbfdacf5a4b5059bdb9564bd25"
+    },
+    {
+      "bytes": 31340,
+      "path": "/framework/oat/arm/com.android.location.provider.vdex",
+      "sha256": "2fbf5da677a72a3a16b6b5ef5c59040c9c82defe7ffc2023a63c544f164aa268"
+    },
+    {
+      "bytes": 29152,
+      "path": "/framework/oat/arm/com.android.media.remotedisplay.odex",
+      "sha256": "a102756140f7ae8ee4b7f969a9f5865288d968e5ec206e493473e156a4593ea6"
+    },
+    {
+      "bytes": 9140,
+      "path": "/framework/oat/arm/com.android.media.remotedisplay.vdex",
+      "sha256": "6e497eae1f3509a8ed442d7f1eb4ab820f0f308cb566180db8e036618f3c7291"
+    },
+    {
+      "bytes": 20960,
+      "path": "/framework/oat/arm/com.android.mediadrm.signer.odex",
+      "sha256": "0665011eb4938b1709458c9d60d61788d5d8ee76601f60b0875c0aeec0555f6e"
+    },
+    {
+      "bytes": 2664,
+      "path": "/framework/oat/arm/com.android.mediadrm.signer.vdex",
+      "sha256": "eca58fd662bdbf6cd203ddd9c263c66a37ca55a2217179b25a25f8da1b9c975a"
+    },
+    {
+      "bytes": 49632,
+      "path": "/framework/oat/arm/content.odex",
+      "sha256": "9cb6ec54a638c93b63ed39608cbed113acabdfb5f5c3613da9f8b72e7e8fc8ba"
+    },
+    {
+      "bytes": 19360,
+      "path": "/framework/oat/arm/content.vdex",
+      "sha256": "675975129254ec1a4ce155c78392d0dcfb1e19a93e132dcd7af82b42f6d21443"
+    },
+    {
+      "bytes": 25056,
+      "path": "/framework/oat/arm/dpm.odex",
+      "sha256": "c0f823eaa1868809d75d70fcb8eca821c9ee186cc94822a3eb8dba465a5b8e00"
+    },
+    {
+      "bytes": 6884,
+      "path": "/framework/oat/arm/dpm.vdex",
+      "sha256": "f745c64c391aa1b28cb3d6248624a1879a16cbe4d7035502015dbd1b678ec93c"
+    },
+    {
+      "bytes": 16864,
+      "path": "/framework/oat/arm/ethernet-service.odex",
+      "sha256": "d823f701ea7529393c9b892f3f2d55e9e7255848c1371f5acf36754ff77ba780"
+    },
+    {
+      "bytes": 24848,
+      "path": "/framework/oat/arm/ethernet-service.vdex",
+      "sha256": "698a2ac29a05c9d5382b28c2ae98d26267b29ec39e6035d10022a20123e3c1b3"
+    },
+    {
+      "bytes": 41440,
+      "path": "/framework/oat/arm/hid.odex",
+      "sha256": "8b5c42538c1558086b2b30bce6aa443267c8e4029c5b8d9cb66a4b19f83251fe"
+    },
+    {
+      "bytes": 15176,
+      "path": "/framework/oat/arm/hid.vdex",
+      "sha256": "61a14df7f599e03a131159c4f9547f95be598a5f7e3083ce28796dde0c9d96de"
+    },
+    {
+      "bytes": 33248,
+      "path": "/framework/oat/arm/ime.odex",
+      "sha256": "68abbb9bee65ca5f2a2b45fc0724d738eff1e275c00a57851db9e7d7cbfbd4fa"
+    },
+    {
+      "bytes": 5952,
+      "path": "/framework/oat/arm/ime.vdex",
+      "sha256": "a5e13393887c5f89e25bb5bedcce2f295ee8444903b188acb7ccb2f4dd2fff03"
+    },
+    {
+      "bytes": 33248,
+      "path": "/framework/oat/arm/input.odex",
+      "sha256": "beaa31de4db4729131d8a461ea2afc3216947e668e2e251db7e9253d5a987c3d"
+    },
+    {
+      "bytes": 9744,
+      "path": "/framework/oat/arm/input.vdex",
+      "sha256": "20badc1eee96d24a79dc229bc67c0f37f68f45831659006786d600ff96229508"
+    },
+    {
+      "bytes": 127456,
+      "path": "/framework/oat/arm/javax.obex.odex",
+      "sha256": "5b311a823cac6fa83297ba34b1ab7d664943417a4be164ad01c3146cc95fe267"
+    },
+    {
+      "bytes": 60652,
+      "path": "/framework/oat/arm/javax.obex.vdex",
+      "sha256": "877a454a0ec1310bfebf6864f52eb49b9b96be3156ad2f0ba8c35630827a2bc7"
+    },
+    {
+      "bytes": 20960,
+      "path": "/framework/oat/arm/locksettings.odex",
+      "sha256": "103567b1ba07ebc701b38733f513fd7f918258bc4408421d6077ae36e428bb6c"
+    },
+    {
+      "bytes": 3520,
+      "path": "/framework/oat/arm/locksettings.vdex",
+      "sha256": "5095353633d8b05c3589d19ece89e1239f813549a5776993850df7274af41f25"
+    },
+    {
+      "bytes": 41440,
+      "path": "/framework/oat/arm/media_cmd.odex",
+      "sha256": "efe24bc220fff1d9a9083826b7d7abbe8496e8c25d0eadc953520a1347b70266"
+    },
+    {
+      "bytes": 15412,
+      "path": "/framework/oat/arm/media_cmd.vdex",
+      "sha256": "7e89c939b67f9cbdf04b8617e8009fe30642db3cb207ba61526cf760dab0f37f"
+    },
+    {
+      "bytes": 238048,
+      "path": "/framework/oat/arm/monkey.odex",
+      "sha256": "fa97049d266ec07278611b7cd0c752baefc9e3e251a4db5b43bab5cdd6c63b6b"
+    },
+    {
+      "bytes": 122460,
+      "path": "/framework/oat/arm/monkey.vdex",
+      "sha256": "8aa5bd93313c71387ce1a5479c4d217435c25ea85dd446fffa5e538699cd13f0"
+    },
+    {
+      "bytes": 98784,
+      "path": "/framework/oat/arm/pm.odex",
+      "sha256": "a0bf4866a30df1d3a14607470d666400de314aca3b1e15df140a255420a37c6f"
+    },
+    {
+      "bytes": 42412,
+      "path": "/framework/oat/arm/pm.vdex",
+      "sha256": "c2bb087a52184b88133bb72d3c6d812e257f3f2dd720658548f1870c384099ca"
+    },
+    {
+      "bytes": 37344,
+      "path": "/framework/oat/arm/requestsync.odex",
+      "sha256": "3932265e8d309187d489648bfd2b60007a169da22d20d84e9a007bd79e0ceb28"
+    },
+    {
+      "bytes": 11308,
+      "path": "/framework/oat/arm/requestsync.vdex",
+      "sha256": "330e175d06e15f20e2e551bebd9128e344974e4e8ea5b0c32ebcafadf71e5bec"
+    },
+    {
+      "bytes": 184320,
+      "path": "/framework/oat/arm/services.art",
+      "sha256": "05a4a7dff45a9f208995343e37246b0e1dcae9b263bb79a4e874cb59bf87e25b"
+    },
+    {
+      "bytes": 4416956,
+      "path": "/framework/oat/arm/services.odex",
+      "sha256": "ce4452a8cff335ed0b3c6670c799a0f21ffb6990aecca47a7e17747941d5a8c6"
+    },
+    {
+      "bytes": 9467712,
+      "path": "/framework/oat/arm/services.vdex",
+      "sha256": "b8349e4617ea556d58e13512d1c4bc6f7fa80f99372f048e1e638930e5d6b8cb"
+    },
+    {
+      "bytes": 33248,
+      "path": "/framework/oat/arm/sm.odex",
+      "sha256": "4fe0af11cb967027cf66015f866a519c5853dc9544ddc87057e62b67d043ee55"
+    },
+    {
+      "bytes": 7928,
+      "path": "/framework/oat/arm/sm.vdex",
+      "sha256": "3bee429e498f41d8ee7e333223a4bc000ffc0509d441d84b4be6f17357d379e4"
+    },
+    {
+      "bytes": 37344,
+      "path": "/framework/oat/arm/svc.odex",
+      "sha256": "46bd01b426422c56c72c9379e3bf22f1e45803484a8b7ff52ff11fd137e3d24d"
+    },
+    {
+      "bytes": 10752,
+      "path": "/framework/oat/arm/svc.vdex",
+      "sha256": "65c33618ba2142e5abf32cb1d3f3b35db124b3827c86f785af5eec7a550e6008"
+    },
+    {
+      "bytes": 29152,
+      "path": "/framework/oat/arm/telecom.odex",
+      "sha256": "306e7673a3f4e542db7fff9bbc7429b54aa417befa4b952551b48f02bc24197a"
+    },
+    {
+      "bytes": 8236,
+      "path": "/framework/oat/arm/telecom.vdex",
+      "sha256": "58e6002343751742ed157e564358dfca02b18e89bc9f74848fa32f5b0a2d6596"
+    },
+    {
+      "bytes": 987616,
+      "path": "/framework/oat/arm/uiautomator.odex",
+      "sha256": "48f6626de249e12588511280eb1424086b5ec126cdab321441f11bdd683f0435"
+    },
+    {
+      "bytes": 518200,
+      "path": "/framework/oat/arm/uiautomator.vdex",
+      "sha256": "366ebe071e66aecb09440f31deb64614c9cd3b2019528778de322e898c5ae803"
+    },
+    {
+      "bytes": 20480,
+      "path": "/framework/oat/arm/wifi-service.art",
+      "sha256": "1109334aed0dd4462b35f3c0461ea5419b430d56cd7db0790700daa7b1cc3d28"
+    },
+    {
+      "bytes": 482248,
+      "path": "/framework/oat/arm/wifi-service.odex",
+      "sha256": "68434f9176fee937a3d40432107898b275db30ea6d417cfd79b30e6bb4ee0b6f"
+    },
+    {
+      "bytes": 2050828,
+      "path": "/framework/oat/arm/wifi-service.vdex",
+      "sha256": "181fc3e457c3dff19f7b08e6547ad728a577973be9cea6a946d92c53b2c1642a"
+    },
+    {
+      "bytes": 29152,
+      "path": "/framework/oat/arm/wm.odex",
+      "sha256": "3ccfabd3014590bb39c4251afbfeded49eda0431ac2e3e9e8a93a5dd8c33966a"
+    },
+    {
+      "bytes": 8328,
+      "path": "/framework/oat/arm/wm.vdex",
+      "sha256": "976a0655412e4e35c6a3bcf943b1416cb6a8ce35e3ca032811a6b6a1443e754e"
+    },
+    {
+      "bytes": 29152,
+      "path": "/priv-app/BackupRestoreConfirmation/oat/arm/BackupRestoreConfirmation.odex",
+      "sha256": "c60bb82a43ed284c4c136386e652baaebd147eeddabcab373d8f30a0401f57cf"
+    },
+    {
+      "bytes": 9132,
+      "path": "/priv-app/BackupRestoreConfirmation/oat/arm/BackupRestoreConfirmation.vdex",
+      "sha256": "3b0857c8f8d1d2e62deab4c56ce834d07a218f232328ce7c9325d0dc18fcb161"
+    },
+    {
+      "bytes": 1970656,
+      "path": "/priv-app/ContactsProvider/oat/arm/ContactsProvider.odex",
+      "sha256": "67dee92019b6c4104eac131c4156926f6183c4506763f8f13b456a14bc35f90a"
+    },
+    {
+      "bytes": 1037854,
+      "path": "/priv-app/ContactsProvider/oat/arm/ContactsProvider.vdex",
+      "sha256": "e78427f9595dfc0182053b2f4cd274e4d22039bf850bac1c6dbdd1be03941bee"
+    },
+    {
+      "bytes": 33248,
+      "path": "/priv-app/DefaultContainerService/oat/arm/DefaultContainerService.odex",
+      "sha256": "3c49d9f9b6ccdd57c1ab075f04fb132def0bef8fd325b0daa84a4269aa77fe68"
+    },
+    {
+      "bytes": 11476,
+      "path": "/priv-app/DefaultContainerService/oat/arm/DefaultContainerService.vdex",
+      "sha256": "8a2ad365b2e391991d20407a4d0d6399ddbfa74e085719b6875ba6ae6a91d20b"
+    },
+    {
+      "bytes": 3973600,
+      "path": "/priv-app/DocumentsUI/oat/arm/DocumentsUI.odex",
+      "sha256": "463b0dbd40a63f9c4af7681cd651de943d75f97ab877a21e0ff1e5beb54ffdad"
+    },
+    {
+      "bytes": 2124630,
+      "path": "/priv-app/DocumentsUI/oat/arm/DocumentsUI.vdex",
+      "sha256": "838042abbc4e536b6c83535a9252ca0448979d7e075b5b99e0237bbe40ede6c0"
+    },
+    {
+      "bytes": 807392,
+      "path": "/priv-app/DownloadProvider/oat/arm/DownloadProvider.odex",
+      "sha256": "6c52fa879ec2fa120197aee328d465f6329e1038073c32a62bcc3ce2ec0e46d6"
+    },
+    {
+      "bytes": 451308,
+      "path": "/priv-app/DownloadProvider/oat/arm/DownloadProvider.vdex",
+      "sha256": "9519f45314c7dd0e07c2c02513c811e3a9091f49d7034c4b449005c328ce348d"
+    },
+    {
+      "bytes": 37344,
+      "path": "/priv-app/ExtServices/oat/arm/ExtServices.odex",
+      "sha256": "e3a325e070624f9f40820b0eec6f86b1679829f44fa906ff8f9540d399babf65"
+    },
+    {
+      "bytes": 14424,
+      "path": "/priv-app/ExtServices/oat/arm/ExtServices.vdex",
+      "sha256": "47cc979bff41752944f7ad9cf29521b8ac2b24827d2ab2fb92223f0f4f7d2344"
+    },
+    {
+      "bytes": 53728,
+      "path": "/priv-app/ExternalStorageProvider/oat/arm/ExternalStorageProvider.odex",
+      "sha256": "86949bc26ef560091cfd53cd9d6ff4175ac1e3b41ab90c71dd6a50bb1cae5d95"
+    },
+    {
+      "bytes": 25982,
+      "path": "/priv-app/ExternalStorageProvider/oat/arm/ExternalStorageProvider.vdex",
+      "sha256": "3fdfed056b22edf503b65a39cb1cb208040ef210997803cdc8cb7df0bfc0a37a"
+    },
+    {
+      "bytes": 33248,
+      "path": "/priv-app/FusedLocation/oat/arm/FusedLocation.odex",
+      "sha256": "49cf2b338a00a557ddb93ecb4ab48628893fffe9688d824885e5a86a022561bc"
+    },
+    {
+      "bytes": 11308,
+      "path": "/priv-app/FusedLocation/oat/arm/FusedLocation.vdex",
+      "sha256": "747a9d1efa474cebb877c7859c953d733dd5ddef7430ef14497fc4f53929136b"
+    },
+    {
+      "bytes": 20960,
+      "path": "/priv-app/InputDevices/oat/arm/InputDevices.odex",
+      "sha256": "967273a7f36958486282be9cb002967be2c5c609dbd8dee248e7eb6d85f36b4b"
+    },
+    {
+      "bytes": 772,
+      "path": "/priv-app/InputDevices/oat/arm/InputDevices.vdex",
+      "sha256": "24d7bb731d3e8d4e9c85063c2fe13f2fd7c705fef83d1c0aef21416aaeedf4ed"
+    },
+    {
+      "bytes": 2994656,
+      "path": "/priv-app/Launcher3Go/oat/arm/Launcher3Go.odex",
+      "sha256": "cdd01aa79df123cff4046f9242630ef4492b16db6a7f330da25cd1cc20a52f2c"
+    },
+    {
+      "bytes": 1573604,
+      "path": "/priv-app/Launcher3Go/oat/arm/Launcher3Go.vdex",
+      "sha256": "37d65315527f0bce8650efe6c2299afd79be0780b9a796e139dc58b3528ea49b"
+    },
+    {
+      "bytes": 365024,
+      "path": "/priv-app/MediaProvider/oat/arm/MediaProvider.odex",
+      "sha256": "07036e037e3bf42578d5e3a510dc31dee8de87af20c60f590277db7381fd905e"
+    },
+    {
+      "bytes": 166326,
+      "path": "/priv-app/MediaProvider/oat/arm/MediaProvider.vdex",
+      "sha256": "5918d65cb336f954ce64f334304c61b2a97f12fff02e716341ed134b86a01ed0"
+    },
+    {
+      "bytes": 3584480,
+      "path": "/priv-app/PackageInstaller/oat/arm/PackageInstaller.odex",
+      "sha256": "5be8c9efc3b5c93b702f3fe029d60d91e6ede488c9e9275584b7e6f1bc9629b9"
+    },
+    {
+      "bytes": 1975792,
+      "path": "/priv-app/PackageInstaller/oat/arm/PackageInstaller.vdex",
+      "sha256": "20d8bb1306038135d6020fbce2cca9c8159b96c630801d231e0ee34a97ba5d47"
+    },
+    {
+      "bytes": 20960,
+      "path": "/priv-app/Provision/oat/arm/Provision.odex",
+      "sha256": "401648962720d741a2a61bcc05010ba7d58e24a9752956d22a89b62cf160ae9d"
+    },
+    {
+      "bytes": 1548,
+      "path": "/priv-app/Provision/oat/arm/Provision.vdex",
+      "sha256": "3056e81e941bd0465de2b6958077738cd46799a65b362c34911687398118e223"
+    },
+    {
+      "bytes": 33248,
+      "path": "/priv-app/ProxyHandler/oat/arm/ProxyHandler.odex",
+      "sha256": "2e1d7c8a6a5b8c49db6578110d4a65608debb5a387ec3c0ca580fe1a489981f3"
+    },
+    {
+      "bytes": 11360,
+      "path": "/priv-app/ProxyHandler/oat/arm/ProxyHandler.vdex",
+      "sha256": "28d158235bd18daedaeae08593181491879bdd8259f88398e2df5091e1a16b54"
+    },
+    {
+      "bytes": 8995296,
+      "path": "/priv-app/Settings/oat/arm/Settings.odex",
+      "sha256": "b1883aed39de2d2925621e3779d687a1a824176f84c76f03e92e0678b1d0e44e"
+    },
+    {
+      "bytes": 4637406,
+      "path": "/priv-app/Settings/oat/arm/Settings.vdex",
+      "sha256": "d57519c613faae5f202071eb7181405460a54dc0b181794adad6ad06e02d964b"
+    },
+    {
+      "bytes": 377312,
+      "path": "/priv-app/SettingsProvider/oat/arm/SettingsProvider.odex",
+      "sha256": "23d3d24ac1d29251e33097b339b6e80229974d87a3b62e2e9b9c3e3aca78c486"
+    },
+    {
+      "bytes": 181812,
+      "path": "/priv-app/SettingsProvider/oat/arm/SettingsProvider.vdex",
+      "sha256": "d82d5a5463e40ba91f5c78e7497fe0cd40ad872b9e25df379b4571e59aa0e312"
+    },
+    {
+      "bytes": 315872,
+      "path": "/priv-app/Shell/oat/arm/Shell.odex",
+      "sha256": "480bf616172841a65204b9a733e0f04d526ba22645e99d076630562adbb2c83d"
+    },
+    {
+      "bytes": 179426,
+      "path": "/priv-app/Shell/oat/arm/Shell.vdex",
+      "sha256": "b6286e69b1b8a33615ac428e8ca316c0068e6a3981c6356420dff659890e2d8a"
+    },
+    {
+      "bytes": 131552,
+      "path": "/priv-app/StatementService/oat/arm/StatementService.odex",
+      "sha256": "9c03af9eba095352692896cab3d2556ad9b59c6162c6f75115feac8f697d5187"
+    },
+    {
+      "bytes": 66776,
+      "path": "/priv-app/StatementService/oat/arm/StatementService.vdex",
+      "sha256": "ee60124b281e2070ca0005aea7f93401b6c3aed8e9414110535a5bf37b75208e"
+    },
+    {
+      "bytes": 9302496,
+      "path": "/priv-app/SystemUI/oat/arm/SystemUI.odex",
+      "sha256": "023f8fb89983968f792b26d47813b8c191f4aa3b6e07d106ffe9f3409bcbc425"
+    },
+    {
+      "bytes": 5289600,
+      "path": "/priv-app/SystemUI/oat/arm/SystemUI.vdex",
+      "sha256": "799ab3ba715eacddf425271470172f2a28a2b285c21b39df89622d106d16aa6c"
+    },
+    {
+      "bytes": 483808,
+      "path": "/priv-app/TelephonyProvider/oat/arm/TelephonyProvider.odex",
+      "sha256": "a8440927916d3a723c6c0e8e4432f093347170651ca4a54d97cb5015e881258f"
+    },
+    {
+      "bytes": 225736,
+      "path": "/priv-app/TelephonyProvider/oat/arm/TelephonyProvider.vdex",
+      "sha256": "92efc2abfb5a4d7043e27b8ebd51810285ddcca7c8f477e5dce90d178ab36087"
+    },
+    {
+      "bytes": 78304,
+      "path": "/priv-app/WeReadInstaller/oat/arm/WeReadInstaller.odex",
+      "sha256": "787fb7399b633c222395689daa04ff22d840b3e31eade2246b1bd3c0a780dae3"
+    },
+    {
+      "bytes": 36876,
+      "path": "/priv-app/WeReadInstaller/oat/arm/WeReadInstaller.vdex",
+      "sha256": "6a295552d0e140ec0cd221f1f9b4efafb90ed3e3a003a44793e2f3d2deaa43ca"
+    }
+  ],
+  "capacity": {
+    "available_bytes": 61952000,
+    "block_size": 4096,
+    "free_blocks": 15125,
+    "free_inodes": 31198,
+    "reserved_blocks": 0
+  },
+  "complete": true,
+  "entries": 1561,
+  "policy_cert_sha256": [
+    "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e",
+    "fbced1b08e069059a241485cf2e958c9ddd857293af24cd799489348200cd5c6"
+  ],
+  "raw_sha256": "f84d8ad1a369e2e2478cefd4e84ad75db17cb88ccfc96fe87681c44dc8eab227",
+  "runtime_verified": false,
+  "verified_commit": "eebd6e3b34b9889b5ba31299d313badde730c3e0",
+  "ci_run": 45848691401,
+  "ci_job": 140009009399,
+  "scope": "API 27 verified certificates and actual original paths; ART file hashes not runtime linkage proof",
+  "sdk_aapt_sha256": "add6b9d489325c4bf9d2240cdcf03c86d638780579b18a93d8efc4b499757f74",
+  "sdk_apksigner_script_sha256": "b47549e373b895ce6ca620d0c7887e674d9615ffa837a86ac601dcfd04adb0f0"
+}

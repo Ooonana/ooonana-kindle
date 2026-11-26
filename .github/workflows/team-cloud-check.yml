@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Team 2 infrastructure checks
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tools/cloud/**'
+      - '.github/workflows/team-cloud-*.yml'
+permissions:
+  contents: read
+concurrency:
+  group: team2-check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  static:
+    if: github.head_ref == 'team/cloud-build'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate scripts and manifest plans without downloading AOSP
+        run: |
+          set -e
+          for f in tools/cloud/*.sh tools/build-kernel.sh tools/build-test-libc.sh tools/build-aosp-system.sh tools/start-native-jack.sh tools/provision-native-jack.sh; do
+            bash -n "$f"
+          done
+          python3 -m py_compile tools/cloud/*.py
+          python3 tools/cloud/aosp-plan.py --profile bootstrap
+          python3 tools/cloud/aosp-plan.py --profile trimmed
+          python3 tools/cloud/aosp-plan.py --profile full
+          python3 tools/cloud/check-fixtures.py
+      # Network downloads and ARM compilation now run only via manual dispatch.

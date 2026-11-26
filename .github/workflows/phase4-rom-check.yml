@@ -30,14 +30,3 @@ jobs:
       - name: Synthetic ROM fixtures
         timeout-minutes: 1
         run: python3 tools/rom/test_edit_image.py
-      # One bounded alpha incremental experiment following verified locale-only edit.
-      # No upload, cache or scheduled build; exact prior head limits retry.
-      - name: Real reference Alpha image experiment (not installable)
-        if: github.event.action == 'synchronize' && github.event.before == '63e722e17685a222118512a06d4bae7e208360bd' && github.head_ref == 'team/phase4-rom' && github.event.pull_request.head.repo.full_name == github.repository
-        timeout-minutes: 4
-        run: |
-          set -euo pipefail
-          lab=$(mktemp -d "$RUNNER_TEMP/phase4-rom.XXXXXX")
-          trap 'rm -rf "$lab"' EXIT
-          curl --fail --silent --show-error --location --connect-timeout 15 --max-time 90 --proto '=https' --proto-redir '=https' -o "$lab/readom-system-v0.1.0.img.zst" https://github.com/hbyxabc/readom/releases/download/v0.1.0/readom-system-v0.1.0.img.zst
-          python3 tools/rom/test_edit_image.py --reference "$lab/readom-system-v0.1.0.img.zst" --manifest tools/rom/manifests/english-first.json

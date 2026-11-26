@@ -39,6 +39,8 @@ SKIP_DIRS = {'.git', 'out', 'work', 'private', '__pycache__'}
 ELSEWHERE = {
     'tools/rom/test_candidate_intake.py':
         'the Phase 4 ROM checks workflow runs the candidate-intake synthetic fixtures.',
+    'tools/rom/test_system_apk.py':
+        'the Phase 4 ROM checks workflow runs system APK allocation and negative fixtures.',
     'tools/rom/test_edit_image.py':
         'the Phase 4 ROM checks workflow (.github/workflows/phase4-rom-check.yml) '
         'runs the synthetic ext4 fixtures on ROM pull requests.',

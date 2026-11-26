@@ -24,3 +24,5 @@ Next zero-cost milestones: (1) reference byte/geometry/inventory pass, (2) contr
 ## Roadmap correction
 
 The lab passed in [run 45840035255](https://github.com/Ooonana/ooonana-kindle/actions/runs/45840035255); the original raw hash was 968ca8e2b358107a17757770f80cc4291809d9bda0657753b6b5c3e5de74371a, and scratch hash was e1e2976492138ce35aedeb9dc5d6794ee7241de1418be20561b51fbfff8d4566. Both scratch files were removed. All component modification proposals above are deferred until baseline acceptance and later roadmap phases. The next task is unchanged reference packaging only; see OFFLINE-PACKAGE.md.
+
+Final review: the automatic reference download and scratch edit are no longer part of routine CI. Keep this historical lab as non-installable research only; no functional work authorized.

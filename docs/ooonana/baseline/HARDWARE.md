@@ -17,3 +17,18 @@ Follow docs/install.en.md, docs/known-issues.en.md, docs/open-items.en.md and do
 | Uninstall | Upstream removes android/ and documents/Readom.sh; this destroys Android apps/data/books inside Android. Backup first, only with owner approval; verify Kindle books/OS remain. If boot failure, capture android/logs when available, use upstream diagnostics; avoid blind partition writes or unverified recovery images. |
 
 Report fields: candidate commit, asset SHA-256, signing certificate fingerprint (not private key), anonymized model, firmware, battery/free space, date, gate, pass/fail/not-run, timings, logs reference, deviations and reviewer. No serial numbers, Wi-Fi credentials or account information in repository logs. Treat Android 8.1 as old software; avoid sensitive accounts during tests. Stable status requires every mandatory gate and HQ approval. Physical testing remains NOT RUN.
+
+## Final hardware hold points — reference-only baseline
+
+Package gate is now host-PASS at run 45842075128; physical gates remain NOT RUN. Use only exact unchanged v0.1.0 files (see OFFLINE-PACKAGE.md). The separately compiled QEMU-tested unpacker is a test component, not the installed helper. No devices were connected or tested. Before HQ authorizes a spare device test, review Team 1's fragmentation-regression-plan and security-backport-ledger in PR #2; specifically the 1024-run cap, unknown pre-write FAT mapping that can continue, missing post-allocation extent validation, ambiguous data-state and stock root protections. Agree on whether to accept the unchanged baseline's known limitations for a controlled test; no safety fix is part of this PR. Do not bypass checks or intentionally manufacture a corrupt FAT on a reader. Unknown preflight/backup/root condition means HOLD. Existing data must be backed up and verified; a clean test volume without existing Android data is preferred. Do not deliberately trigger failure on a primary device.
+
+| Stage | Required record | Status |
+|---|---|---|
+| H0 authorization | HQ and device owner consent, known risk acceptance, recovery/backup plan reviewed | HOLD |
+| H1 preflight | exact PW3 firmware, working scriptlets, verified package copies, adequate free space and charge, backup verified; no data cable during install | NOT RUN |
+| H2 clean offline install | wireless disabled, no fetch needed, progress and elapsed time, no unexpected error, do not retry blindly on mapping or state failure | NOT RUN |
+| H3 boot and smoke | upstream Android 8.1/API27/user, normal reboot back to Kindle, original books intact, read-only stock root protections, functional matrix above; authorized adb only | NOT RUN |
+| H4 recovery | capture redacted logs on failure, stop if unknown FAT/state; no forced image deletion, root remount, partition writes or blind retries | NOT RUN |
+| H5 acceptance | evidence and HQ review of remaining skips and risks, separate approved upgrade/uninstall on spare device only | HOLD |
+
+The proposed timing/cycle counts above are acceptance criteria, not hardware measurements. With an identical upstream package, measure reference behavior rather than assert a performance improvement. Read-only and data-preservation guarantees remain test requirements, not established by host fsck. No stable release or Phase 4/5 work authorized by this checklist.

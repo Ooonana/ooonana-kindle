@@ -47,21 +47,6 @@ jobs:
         timeout-minutes: 1
         run: python3 docs/ooonana/baseline/verify.py self-check
 
-      # Temporary bounded offline-package verification, Team 3 PR only.
-      # No binary upload; delete the step before merge or further routine pushes.
-      - name: Team 3 unmodified reference offline package
-        if: github.event_name == 'pull_request' && github.head_ref == 'team/baseline' && github.event.pull_request.head.repo.full_name == github.repository
-        timeout-minutes: 4
-        run: |
-          set -euo pipefail
-          lab=$(mktemp -d "$RUNNER_TEMP/pw3-reference.XXXXXX")
-          trap 'rm -rf "$lab"' EXIT
-          for name in Readom.sh readom-system-v0.1.0.img.zst; do
-            curl --fail --silent --show-error --location --connect-timeout 15 --max-time 90 --proto '=https' --proto-redir '=https' -o "$lab/$name" "https://github.com/hbyxabc/readom/releases/download/v0.1.0/$name"
-          done
-          python3 docs/ooonana/baseline/verify.py reference "$lab"
-          python3 docs/ooonana/baseline/reference_package.py "$lab"
-
       # THIRD_PARTY.md says `reuse lint` passes; this is what keeps that true.
       # tools/tests/test_reuse.py checks REUSE.toml's own properties, but not
       # every SPDX line in every file the way the reference tool does.

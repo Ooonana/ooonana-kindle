@@ -36,6 +36,9 @@ def repeat(raw, m, work, size, h):
     b = rom.edit_image(raw, m, second, h, size)
     rom.need(a == b and rom.sha(first) == rom.sha(second) and a["raw_sha256"] != h, "not reproducible")
     reject(lambda: rom.edit_image(raw, m, first, h, size))
+    v = rom.verify_existing(raw, m, first, h, size)
+    rom.need(v["raw_sha256"] == a["raw_sha256"], "independent verifier digest")
+    reject(lambda: rom.verify_existing(raw, m, raw, h, size))
     # Corrupt an unrelated byte in the tail; exact whole-image gate must reject.
     with second.open("r+b") as f:
         f.seek(-1, 2)
@@ -43,6 +46,7 @@ def repeat(raw, m, work, size, h):
         f.seek(-1, 2)
         f.write(bytes([byte[0] ^ 1]))
     reject(lambda: rom.exact_diff(first, second, []))
+    reject(lambda: rom.verify_existing(raw, m, second, h, size))
     print("ROM EDIT PASS", json.dumps(a, sort_keys=True), flush=True)
     return a
 
@@ -54,10 +58,11 @@ def synthetic(work):
     root.mkdir()
     data = b"# fixture\nro.product.locale=zh-CN\nro.product.device=pw3\n" + b"# padding\n" * 1200
     (root / "build.prop").write_bytes(data)
-    (root / "build.prop").chmod(0o644)
+    (root / "build.prop").chmod(0o600)
     rom.command("mke2fs", "-q", "-F", "-t", "ext4", "-b", "4096", "-d", str(root), str(raw))
     # Runner is unprivileged; explicitly set root ownership and a synthetic SELinux xattr.
     for req in ["set_inode_field /build.prop uid 0", "set_inode_field /build.prop gid 0",
+                "set_inode_field /build.prop flags 0x80080",
                 "ea_set /build.prop security.selinux u:object_r:system_file:s0",
                 "ea_set /build.prop user.fixture preserved"]:
         rom.command("debugfs", "-w", "-R", req, str(raw))
@@ -83,7 +88,7 @@ def synthetic(work):
     reject(lambda: json.loads('{"schema":1,"schema":2}', object_pairs_hook=rom.unique_object))
     reject(lambda: rom.edit_image(raw, m, work / "bad.raw", "0" * 64, raw.stat().st_size))
     repeat(raw, m, work, raw.stat().st_size, h)
-    print("ROM FIXTURES PASS: 15 negative cases; multi-block edit, xattrs, exact image diff, reproducibility", flush=True)
+    print("ROM FIXTURES PASS: 17 negative cases; multi-block edit, xattrs, exact image diff, reproducibility", flush=True)
 
 def reference(work, packed, manifest_path):
     rom.need(shutil.disk_usage(work).free >= 3 * (1 << 30), "need 3 GiB scratch")
@@ -92,6 +97,7 @@ def reference(work, packed, manifest_path):
     data = rom.read_file(raw, work)
     m = rom.read_manifest(manifest_path)
     rom.plan(data, m, rom.RAW_SHA)
+    print("REFERENCE BUILD IDENTITY", [line.decode("ascii") for line in data.splitlines() if line.startswith(b"ro.build.version.incremental=")], flush=True)
     print("REFERENCE INODE", rom.debug(raw, "stat /build.prop"), flush=True)
     print("REFERENCE XATTRS", rom.debug(raw, "ea_list /build.prop"), flush=True)
     print("REFERENCE LOCALE EXPERIMENT", json.dumps(m, sort_keys=True), flush=True)

@@ -79,10 +79,13 @@ def layout(image, data):
     need(re.search(r"Type:\s+regular\b", stat) is not None, "target not regular")
     need(re.search(r"Links:\s+1\b", stat) is not None, "target hardlinked")
     flags = re.search(r"Flags:\s+0x([0-9a-fA-F]+)", stat)
-    need(flags and int(flags.group(1), 16) in (0, 0x80000), "unsupported inode flags: " + (flags.group(1) if flags else "missing"))
+    # e2fsprogs ext2_fs.h: 0x80000 EXT4_EXTENTS_FL, 0x80 EXT2_NOATIME_FL.
+    # No-atime is not immutable, append-only, encrypted, verity or inline-data.
+    # Preserve flags exactly; accept only observed combinations.
+    need(flags and int(flags.group(1), 16) in (0, 0x80000, 0x80080), "unsupported inode flags: " + (flags.group(1) if flags else "missing"))
     size = re.search(r"\bSize:\s+(\d+)", stat)
     need(size and int(size.group(1)) == len(data) and 0 < len(data) <= 65536, "target size")
-    need(re.search(r"Mode:\s+0?644\b", stat) is not None, "unexpected mode")
+    need(re.search(r"Mode:\s+0?(?:600|644)\b", stat) is not None, "unexpected mode")
     need(re.search(r"User:\s+0\b", stat) and re.search(r"Group:\s+0\b", stat), "unexpected uid/gid")
     blocks = []
     for logical in range((len(data) + block_size - 1) // block_size):
@@ -99,7 +102,7 @@ def layout(image, data):
             actual.extend(stream.read(block_size))
     need(bytes(actual[:len(data)]) == data, "physical/logical data mismatch")
     attrs = debug(image, "ea_list " + TARGET)
-    need("security.selinux" in attrs, "missing SELinux label")
+    need(re.search(r'security\.selinux\s+\(\d+\)\s*=\s*"u:object_r:system_file:s0(?:\\000)?"', attrs), "unexpected SELinux label")
     return block_size, blocks, stat, attrs
 
 
@@ -149,6 +152,29 @@ def exact_diff(original, candidate, ranges):
             need(a == b, "unexpected image tail change")
             if not a:
                 break
+
+
+def verify_existing(image, manifest, candidate, expected_sha, expected_size):
+    checked(image, expected_size, expected_sha)
+    need(candidate.is_file() and not candidate.is_symlink() and candidate.stat().st_size == expected_size, "candidate geometry")
+    need(not os.path.samefile(image, candidate), "candidate aliases reference")
+    fsck(image)
+    fsck(candidate)
+    with tempfile.TemporaryDirectory(prefix="rom-verify-") as d:
+        scratch = Path(d)
+        original = read_file(image, scratch)
+        revised = plan(original, manifest, expected_sha)
+        bs, blocks, stat, attrs = layout(image, original)
+        ranges = [(off, revised[i * bs:(i + 1) * bs]) for i, off in enumerate(blocks)]
+        exact_diff(image, candidate, ranges)
+        need(read_file(candidate, scratch) == revised, "candidate readback")
+        need(layout(candidate, revised) == (bs, blocks, stat, attrs), "candidate metadata changed")
+    checked(image, expected_size, expected_sha)
+    return {"raw_sha256": sha(candidate), "base_raw_sha256": expected_sha,
+            "manifest_sha256": digest(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()),
+            "before_sha256": digest(original), "after_sha256": digest(revised),
+            "whole_image_diff_verified": True, "filesystem_metadata_unchanged": True,
+            "apk_bytes_unchanged": True, "installer_bound": False, "installable": False}
 
 
 def edit_image(image, manifest, output, expected_sha, expected_size):
@@ -211,9 +237,11 @@ def main():
     ap.add_argument("raw", type=Path)
     ap.add_argument("manifest", type=Path)
     ap.add_argument("output", type=Path)
+    ap.add_argument("--verify-existing", action="store_true", help="recompute exact expected diff of existing candidate")
     a = ap.parse_args()
-    need(not a.raw.is_symlink() and not a.manifest.is_symlink(), "symlink input")
-    result = edit_image(a.raw.resolve(), read_manifest(a.manifest), a.output.absolute(), RAW_SHA, SYSTEM)
+    need(not a.raw.is_symlink() and not a.manifest.is_symlink() and not a.output.is_symlink(), "symlink input")
+    operation = verify_existing if a.verify_existing else edit_image
+    result = operation(a.raw.resolve(), read_manifest(a.manifest), a.output.absolute(), RAW_SHA, SYSTEM)
     print(json.dumps(result, sort_keys=True))
 
 

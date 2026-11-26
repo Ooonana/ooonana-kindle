@@ -15,7 +15,6 @@ import org.ooonana.eink.EpdcProtocol;
 import org.ooonana.eink.Policy;
 import org.ooonana.eink.PropertyTransaction;
 import java.io.ByteArrayOutputStream;
-import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 
 /** Disabled service candidate. No production permission/domain is presumed.
@@ -62,7 +61,7 @@ public final class EpdcService extends Service {
             String[] before=tx.snapshot();
             if(!journal().edit().putString("before",encode(before)).putString("target",encode(PropertyTransaction.desired(desired))).commit())
                 return "Recovery journal write failed";
-            tx.apply(desired);
+            tx.apply(desired,before);
             return "OK";
         }
         if(op==EpdcProtocol.RESTORE) {
@@ -74,7 +73,7 @@ public final class EpdcService extends Service {
                 int i=f.ordinal(); PropertyTransaction.validateRaw(f,original[i]); PropertyTransaction.validateRaw(f,requested[i]);
                 if(!current[i].equals(original[i])&&!current[i].equals(requested[i])) return "External property change; refusing overwrite";
             }
-            tx.restore(original);
+            tx.restore(original,requested);
             return journal().edit().remove("before").remove("target").commit()?"OK":"Original read back; journal clear failed";
         }
         return "Unsupported operation";

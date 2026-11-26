@@ -29,6 +29,9 @@ final class ServiceBackend implements DisplayBackend {
         public void onServiceDisconnected(ComponentName name) {
             remote=null; state="Service disconnected; no further writes."; changed.run();
         }
+        @Override public void onBindingDied(ComponentName name) {
+            close(); state="Service binding died; reconnect explicitly."; changed.run();
+        }
     };
     ServiceBackend(Context context,Runnable changed) { this.context=context; this.changed=changed; }
     private ComponentName component() { return new ComponentName(EpdcProtocol.PACKAGE,EpdcProtocol.SERVICE); }
@@ -37,7 +40,10 @@ final class ServiceBackend implements DisplayBackend {
         try {
             PackageManager pm=context.getPackageManager();
             ServiceInfo info=pm.getServiceInfo(component(),0);
+            android.content.pm.PermissionInfo permission=pm.getPermissionInfo(EpdcProtocol.PERMISSION,0);
             if(!info.enabled||!info.exported||!EpdcProtocol.PERMISSION.equals(info.permission)||
+               !EpdcProtocol.PACKAGE.equals(permission.packageName)||
+               (permission.protectionLevel & android.content.pm.PermissionInfo.PROTECTION_MASK_BASE)!=android.content.pm.PermissionInfo.PROTECTION_SIGNATURE||
                pm.checkSignatures(context.getPackageName(),EpdcProtocol.PACKAGE)!=PackageManager.SIGNATURE_MATCH||
                pm.checkPermission(EpdcProtocol.PERMISSION,context.getPackageName())!=PackageManager.PERMISSION_GRANTED)
                 throw new SecurityException("Service identity/permission not approved");

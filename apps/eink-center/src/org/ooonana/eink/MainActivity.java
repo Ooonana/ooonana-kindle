@@ -68,6 +68,7 @@ public final class MainActivity extends Activity {
         apply=button("Apply saved profile to panel",()->confirm("Apply saved profile?","Writes all 11 EPDC properties through the approved service; hardware response is unverified.",()->runBackend(false)));
         restorePanel=button("Restore pre-apply panel settings",()->confirm("Restore panel settings?","Requests original raw property values from the service recovery record.",()->runBackend(true)));
         refreshBackend();
+        if(saved.recovered) status.setText(backend.status()+"\nInvalid saved settings; defaults loaded.");
         text("Frontlight — window preview or explicitly authorized global system brightness. Hardware response unverified.",16);
         SeekBar light=new SeekBar(this); light.setMax(100); light.setProgress(50); content.addView(light);
         button("Preview brightness in this window",()->{

@@ -26,9 +26,13 @@ public final class ExtendedTest {
         reject(()->StateCodec.encode(Policy.Profile.QUALITY,balanced));reject(()->StateCodec.decode("broken"));reject(()->StateCodec.packageKey("x;id"));
         check(StateCodec.packageKey("org.example.app").equals("org.example.app"));
         Props props=new Props(); PropertyTransaction tx=new PropertyTransaction(props);String[] before=tx.snapshot();
-        tx.apply(fast);check(Arrays.equals(tx.snapshot(),PropertyTransaction.desired(fast)));tx.restore(before);check(Arrays.equals(tx.snapshot(),before));
+        tx.apply(fast);check(Arrays.equals(tx.snapshot(),PropertyTransaction.desired(fast)));tx.restore(before,PropertyTransaction.desired(fast));check(Arrays.equals(tx.snapshot(),before));
         props.fail=Policy.Field.CONTRAST;reject(()->tx.apply(balanced));check(Arrays.equals(tx.snapshot(),before));
         props.v[0]="true";reject(()->tx.apply(fast));check(props.v[0].equals("true"));
+        Props conflict=new Props(); PropertyTransaction ctx=new PropertyTransaction(conflict);
+        String[] original=ctx.snapshot(); conflict.v[Policy.Field.CONTRAST.ordinal()]="13";
+        reject(()->ctx.apply(fast,original));check(conflict.v[Policy.Field.CONTRAST.ordinal()].equals("13")&&conflict.v[0].isEmpty());
+        reject(()->ctx.restore(original,PropertyTransaction.desired(fast)));check(conflict.v[Policy.Field.CONTRAST.ordinal()].equals("13"));
         Light light=new Light();BrightnessTransaction b=new BrightnessTransaction(light,light);
         light.grant=false;reject(()->b.apply(100));check(light.record==null&&light.level==40);
         light.grant=true;light.manual=false;reject(()->b.apply(100));light.manual=true;

@@ -15,7 +15,10 @@ import sys
 s=sys.stdin.read()
 for token in ("package: name=\x27org.ooonana.eink\x27","sdkVersion:\x2727\x27","targetSdkVersion:\x2727\x27","launchable-activity: name=\x27org.ooonana.eink.MainActivity\x27"):
     if token not in s: raise SystemExit("missing "+token)
-if "android.permission.INTERNET" in s: raise SystemExit("unexpected INTERNET permission")
+import re
+permissions=set(re.findall(r"uses-permission: name=\x27([^\x27]+)\x27",s))
+expected={"android.permission.WRITE_SETTINGS","org.ooonana.eink.backend.CONTROL_EPDC"}
+if permissions!=expected: raise SystemExit("permission mismatch: "+repr(permissions))
 '
 python3 - "$apk" <<'PY'
 import sys, zipfile
@@ -33,7 +36,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 keytool -genkeypair -noprompt -keystore "$tmp/test.p12" -storetype PKCS12 -storepass ephemeral-test-only -keypass ephemeral-test-only -alias proof -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Ooonana ephemeral APK proof"
 "$bt/apksigner" sign --ks "$tmp/test.p12" --ks-pass pass:ephemeral-test-only --key-pass pass:ephemeral-test-only --min-sdk-version 27 --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled false --v4-signing-enabled false --out "$tmp/proof.apk" "$apk"
-"$bt/apksigner" verify --min-sdk-version 27 --max-sdk-version 27 --verbose --print-certs "$tmp/proof.apk"
+"$bt/apksigner" verify --min-sdk-version 27 --max-sdk-version 27 --verbose --print-certs "$tmp/proof.apk" | tee "$tmp/verify.txt"
+grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true" "$tmp/verify.txt"
 "$bt/zipalign" -c 4 "$tmp/proof.apk"
 sha256sum "$tmp/proof.apk"
 echo "API 27 structural/signature proof only; ephemeral signed copy destroyed; no install or production signature."

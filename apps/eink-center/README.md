@@ -2,7 +2,7 @@
      SPDX-License-Identifier: Apache-2.0 -->
 # Ooonana E Ink Center (experimental)
 
-Standalone Java app for Android 8.1, API 27. No dependency downloads, Google services, network permissions, root or device nodes. The app saves desired settings locally; the display backend intentionally refuses writes. The Quick Settings tile opens the app. Frontlight preview requests Android activity-window brightness only; hardware response is unverified.
+Standalone Java app for Android 8.1, API 27. No dependency downloads, Google services, network permissions, root or device nodes. The app saves desired settings locally and can explicitly connect to an approved same-signer service, but that service candidate is disabled and not packaged with the app. The Quick Settings tile opens the app. Window and user-authorized global system brightness requests are supported in source; hardware response is unverified.
 
 Build with Team 2's approved SDK (platform 27, build-tools 34.0.0 proposed), JDK 8-compatible javac and zip: `bash apps/eink-center/build-apk.sh`. Output is unsigned, never an installable release. No automatic signing, installation or SDK download. Host tests: `bash apps/eink-center/tests/run-host.sh` (JDK + Python 3; no device). Existing upstream panel suite: `python3 tools/run-tests.py --filter panel`.
 

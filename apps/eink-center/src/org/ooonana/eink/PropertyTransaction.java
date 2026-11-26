@@ -33,28 +33,45 @@ public final class PropertyTransaction {
         for(Policy.Field f:Policy.Field.values()) values[f.ordinal()]=f.wire(p.get(f));
         return values;
     }
-    private void put(Policy.Field f,String value) throws Exception {
-        if(!value.equals(transport.read(f))) transport.write(f,value);
+    private static void validateSnapshot(String[] values) {
+        if(values==null||values.length!=Policy.Field.values().length) throw new IllegalArgumentException("snapshot");
+        for(Policy.Field f:Policy.Field.values()) validateRaw(f,values[f.ordinal()]);
+    }
+    private void put(Policy.Field f,String expected,String value) throws Exception {
+        String current=transport.read(f);
+        if(!current.equals(expected)) throw new IllegalStateException("concurrent property change: "+f.key);
+        if(!value.equals(current)) transport.write(f,value);
         if(!value.equals(transport.read(f))) throw new IllegalStateException("readback mismatch: "+f.key);
     }
-    public synchronized void restore(String[] before) throws Exception {
-        if(before==null||before.length!=Policy.Field.values().length) throw new IllegalArgumentException("snapshot");
-        for(Policy.Field f:Policy.Field.values()) validateRaw(f,before[f.ordinal()]);
+    public synchronized void restore(String[] before,String[] requested) throws Exception {
+        validateSnapshot(before); validateSnapshot(requested);
+        String[] current=snapshot();
+        for(Policy.Field f:Policy.Field.values()) {
+            int i=f.ordinal();
+            if(!current[i].equals(before[i])&&!current[i].equals(requested[i]))
+                throw new IllegalStateException("external change; no restore attempted: "+f.key);
+        }
         Exception failure=null;
         for(Policy.Field f:Policy.Field.values()) {
-            try { put(f,before[f.ordinal()]); }
+            int i=f.ordinal();
+            try { put(f,current[i],before[i]); }
             catch(Exception e) { if(failure==null) failure=new IllegalStateException("restore incomplete",e); else failure.addSuppressed(e); }
         }
         if(failure!=null) throw failure;
         if(!java.util.Arrays.equals(before,snapshot())) throw new IllegalStateException("restore final mismatch");
     }
-    public synchronized void apply(Policy p) throws Exception {
-        String[] before=snapshot(), target=desired(p);
+    public synchronized void apply(Policy p) throws Exception { apply(p,snapshot()); }
+    /** The before image must be the same one durably journaled by the service. */
+    public synchronized void apply(Policy p,String[] before) throws Exception {
+        validateSnapshot(before);
+        before=before.clone();
+        String[] target=desired(p);
+        if(!java.util.Arrays.equals(before,snapshot())) throw new IllegalStateException("snapshot changed before apply; no writes attempted");
         try {
-            for(Policy.Field f:Policy.Field.values()) put(f,target[f.ordinal()]);
+            for(Policy.Field f:Policy.Field.values()) put(f,before[f.ordinal()],target[f.ordinal()]);
             if(!java.util.Arrays.equals(target,snapshot())) throw new IllegalStateException("final readback mismatch");
         } catch(Exception e) {
-            try { restore(before); } catch(Exception rollback) { e.addSuppressed(rollback); throw new IllegalStateException("apply failed; rollback incomplete",e); }
+            try { restore(before,target); } catch(Exception rollback) { e.addSuppressed(rollback); throw new IllegalStateException("apply failed; rollback incomplete or refused",e); }
             throw new IllegalStateException("apply failed; original values read back",e);
         }
     }

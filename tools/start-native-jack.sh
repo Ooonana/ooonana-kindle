@@ -2,8 +2,21 @@
 # Invoked as the build user inside the project amd64 chroot.
 set -euo pipefail
 cd /src
-test -x /usr/lib/jvm/java-8-openjdk-arm64/bin/java
-export PATH="/usr/lib/jvm/java-8-openjdk-arm64/bin:$PATH"
+# On x86 the bundled JDK executes natively. On ARM retain the proven native JVM.
+case "$(uname -m)" in
+  x86_64)
+    # uname inside an amd64 chroot under ARM QEMU may report x86_64.
+    # The ARM JDK is mounted only by ARM provisioning; select it if present.
+    if [[ -x /usr/lib/jvm/java-8-openjdk-arm64/bin/java ]]; then
+      jdk=/usr/lib/jvm/java-8-openjdk-arm64; expected_arch=aarch64
+    else
+      jdk=/src/prebuilts/jdk/jdk8/linux-x86; expected_arch=amd64
+    fi ;;
+  aarch64) jdk=/usr/lib/jvm/java-8-openjdk-arm64; expected_arch=aarch64 ;;
+  *) exit 2 ;;
+esac
+test -x "$jdk/bin/java"
+export PATH="$jdk/bin:$PATH"
 export JACK_SERVER_VM_ARGUMENTS="-Dfile.encoding=UTF-8 -XX:+TieredCompilation -Xmx3g"
 if [[ ! -d /home/builder/.jack-server ]]; then
   prebuilts/sdk/tools/jack-admin install-server \
@@ -18,7 +31,7 @@ python3 /port/tools/patch-jack-tls.py \
 # A persistent compiler daemon must not retain the enclosing build's lock.
 prebuilts/sdk/tools/jack-admin start-server 9>&-
 prebuilts/sdk/tools/jack-admin server-stat > /build-share/logs/jack-server-stat.txt
-grep -q 'os.arch: aarch64' /build-share/logs/jack-server-stat.txt || {
-  echo 'The existing Jack server is not native ARM64; stop that build service before retrying.' >&2
+grep -q "os.arch: $expected_arch" /build-share/logs/jack-server-stat.txt || {
+  echo 'The existing Jack server is not the expected native JVM; stop that build service before retrying.' >&2
   exit 1
 }

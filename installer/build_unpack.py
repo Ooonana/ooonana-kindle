@@ -27,6 +27,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--zstd-archive', type=Path, required=True)
     ap.add_argument('--output', type=Path, required=True)
+    ap.add_argument('--readelf', default=READELF, help='Host ELF inspector; does not affect linked bytes')
     a = ap.parse_args()
     if platform.node() != 'lima-pw3' or os.geteuid() == 0:
         sys.exit('Run as the builder in the build VM.')
@@ -50,7 +51,7 @@ def main():
                     '-I', str(zstd), '-I', str(ROOT / 'boot/handoff'),
                     str(HERE / 'unpack/unpack.c'), str(HERE / 'unpack/main.c'), str(ROOT / 'boot/handoff/sha256.c'),
                     *objects, '-o', str(binary)], check=True)
-    elf = subprocess.check_output([READELF, '-h', '-lW', str(binary)], text=True)
+    elf = subprocess.check_output([a.readelf, '-h', '-lW', str(binary)], text=True)
     if 'INTERP' in elf or 'ARM' not in elf:
         sys.exit('pw3-unpack is not a static ARM executable')
     result = {'schema': 1, 'binary': binary.name, 'bytes': binary.stat().st_size, 'sha256': sha(binary),

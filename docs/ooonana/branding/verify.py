@@ -101,10 +101,25 @@ class Branding(unittest.TestCase):
             with self.assertRaises(ValueError):
                 prepare(*bad)
 
+    def test_pinned_launcher_removal(self):
+        from prepare_weread_removal import reconstruct_layout, prepare, sha, LAYOUT_SHA, VERSION, PACKAGE
+        layout = reconstruct_layout(ROOT / "patches/aosp-launcher3")
+        self.assertEqual(sha(layout.encode()), LAYOUT_SHA)
+        product = (PW3 / "pw3.mk").read_text()
+        updated, result, config = prepare(product, layout, "<resources>"+VERSION+"</resources>")
+        self.assertNotIn("PRODUCT_PACKAGES += WeReadInstaller", updated)
+        root = ET.fromstring(result)
+        self.assertEqual(len(list(root)), 4)
+        self.assertFalse(any(PACKAGE in value for node in root for value in node.attrib.values()))
+        self.assertIn(">3<", config)
+        self.assertIn("org.readom.action.ALL_APPS", result)
+        self.assertIn("info.plateaukao.einkbro", result)
+        self.assertIn("com.android.documentsui", result)
+        self.assertIn("com.android.settings", result)
+
     def test_runtime_conversion(self):
-        # Host test uses the existing runner only. No external downloads.
-        # Other hosts can still run source tests without ImageMagick unless
-        # they explicitly request the raster check.
+        # CI provisions distro renderer packages explicitly. No CI skip.
+        # Other hosts can opt in with the same installed dependencies.
         if os.environ.get("GITHUB_ACTIONS") != "true" and os.environ.get("OOONANA_RENDER_TEST") != "1":
             self.skipTest("runtime conversion requires GitHub runner or explicit opt-in")
         from render_runtime import render, validate_pgm
@@ -117,11 +132,16 @@ class Branding(unittest.TestCase):
                     f.write("\n## Branding raster conversion receipt (candidate only)\n\n```json\n"
                             + json.dumps(receipt, indent=2, sort_keys=True) + "\n```\n")
             self.assertEqual(set(receipt["files"]), {"icon.png","sleep-en.pgm","boot-preview.pgm"})
+            with tempfile.TemporaryDirectory() as again:
+                repeated = render(Path(again))
+                self.assertEqual(receipt, repeated)
+                for name in receipt["files"]:
+                    self.assertEqual((Path(tmp)/name).read_bytes(),(Path(again)/name).read_bytes())
             with self.assertRaises(ValueError):
                 validate_pgm((Path(tmp) / "sleep-en.pgm").read_bytes()[:-1])
 
     def test_independent_english_ime(self):
-        app = BRAND / "english-ime"
+        app = ROOT / "apps/english-keyboard"
         ns = "{http://schemas.android.com/apk/res/android}"
         manifest = ET.parse(app / "AndroidManifest.xml").getroot()
         self.assertEqual(manifest.get("package"), "org.ooonana.inputmethod.english")
@@ -145,10 +165,7 @@ class Branding(unittest.TestCase):
         for forbidden in ("getTextBeforeCursor", "getTextAfterCursor", "getSelectedText", "android.util.Log", "java.net.", "Settings.Secure.put", "Runtime.getRuntime"):
             self.assertNotIn(forbidden, service_source)
         if os.environ.get("GITHUB_ACTIONS") == "true" or os.environ.get("OOONANA_IME_HOST_TEST") == "1":
-            with tempfile.TemporaryDirectory() as tmp:
-                subprocess.run(["javac","-encoding","UTF-8","-d",tmp,str(source/"KeyLayout.java"),
-                                str(app/"tests"/pkg/"KeyLayoutTest.java")],check=True)
-                subprocess.run(["java","-cp",tmp,"org.ooonana.inputmethod.english.KeyLayoutTest"],check=True)
+            subprocess.run(["bash",str(app/"tests/run-host.sh")],check=True)
 
     def test_integration_manifest(self):
         manifest = json.loads((BRAND / "integration-manifest.json").read_text())
@@ -160,6 +177,8 @@ class Branding(unittest.TestCase):
         self.assertEqual(ops["locale"]["target"], "/build.prop")
         self.assertEqual(ops["keyboard"]["status"], "blocked")
         self.assertEqual(ops["english-ime"]["status"], "standalone-source-only")
+        self.assertEqual(ops["english-ime"]["source"], "apps/english-keyboard/")
+        self.assertEqual(ops["english-ime"]["package"], "org.ooonana.inputmethod.english")
         self.assertIsNone(ops["english-ime"]["signed_apk_sha256"])
         self.assertIsNone(ops["keyboard"]["after_sha256"])
         self.assertIsNone(ops["sleep"]["after_sha256"])

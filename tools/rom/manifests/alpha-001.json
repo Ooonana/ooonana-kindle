@@ -1,0 +1,21 @@
+{
+  "after_sha256": "40a7438cfa50511996e675fbb19216bc4998758f40ad7f2f3bc6623764fb79ba",
+  "asset_commit": "e8573e1ca8bccb236f24366de7a63e08be32ce04",
+  "base_raw_sha256": "968ca8e2b358107a17757770f80cc4291809d9bda0657753b6b5c3e5de74371a",
+  "before_sha256": "a808e23760e43ade72a1fc317a7959f20457ff67e75c4987ee9b3e59852e4aa7",
+  "edits": [
+    {
+      "after": "en-US",
+      "before": "zh-CN",
+      "key": "ro.product.locale"
+    },
+    {
+      "after": "ooonana.alpha.000100.00001",
+      "before": "eng.builde.20261104.042050",
+      "key": "ro.build.version.incremental"
+    }
+  ],
+  "kind": "reference-property-edit",
+  "schema": 1,
+  "target": "/build.prop"
+}

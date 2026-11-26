@@ -18,6 +18,50 @@ VERSION = '<integer name="pw3_workspace_layout_version">2</integer>'
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
+def reconstruct_layout(directory):
+    """Replay only the exact layout hunks from the checked-in patch series."""
+    target = "res/xml/default_workspace_pw3.xml"
+    lines = []
+    found = 0
+    for path in sorted(directory.glob("*.patch")):
+        patch = path.read_text(encoding="utf-8").splitlines()
+        for i, line in enumerate(patch):
+            if line != "+++ b/" + target:
+                continue
+            found += 1
+            index = i + 1
+            offset = 0
+            while index < len(patch):
+                match = re.match(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", patch[index])
+                if not match:
+                    break
+                old_start, old_count, new_start, new_count = (
+                    int(match[1]), int(match[2] or 1), int(match[3]), int(match[4] or 1))
+                index += 1
+                before, after = [], []
+                while len(before) < old_count or len(after) < new_count:
+                    if index >= len(patch) or patch[index][:1] not in (" ", "+", "-"):
+                        raise ValueError("truncated layout hunk: " + path.name)
+                    item = patch[index]
+                    if item[0] in (" ", "-"):
+                        before.append(item[1:])
+                    if item[0] in (" ", "+"):
+                        after.append(item[1:])
+                    index += 1
+                at = (old_start - 1 if old_start else 0) + offset
+                if len(before) != old_count or len(after) != new_count or lines[at:at+old_count] != before:
+                    raise ValueError("layout hunk mismatch: " + path.name)
+                if at != (new_start - 1 if new_start else 0):
+                    raise ValueError("layout target line mismatch: " + path.name)
+                lines[at:at+old_count] = after
+                offset += new_count - old_count
+    if found < 3:
+        raise ValueError("layout patch coverage incomplete")
+    result = "\n".join(lines) + "\n"
+    if sha(result.encode()) != LAYOUT_SHA:
+        raise ValueError("reconstructed layout differs from upstream pinned SHA")
+    return result
+
 def prepare(product, layout, config, expected_layout_sha=LAYOUT_SHA):
     if sha(layout.encode()) != expected_layout_sha:
         raise ValueError("launcher layout hash mismatch")

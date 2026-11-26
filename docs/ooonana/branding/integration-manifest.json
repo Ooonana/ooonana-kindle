@@ -48,7 +48,7 @@
     {
       "id": "english-ime",
       "status": "standalone-source-only",
-      "source": "docs/ooonana/branding/english-ime/",
+      "source": "apps/english-keyboard/",
       "package": "org.ooonana.inputmethod.english",
       "min_sdk": 27,
       "target_sdk": 27,
@@ -60,7 +60,7 @@
       "signing_cert_sha256": null,
       "owner": "Team 2 + Team 3",
       "gates": [
-        "HQ-approved free quota and independent signing key",
+        "HQ-approved bounded trial; reviewed SDK lock and owner dispatch; persistent independent signing key separately gated",
         "pinned SDK API27 and build-tools",
         "aapt and apksigner verification",
         "normal app and original PinyinIME preserved",
@@ -71,7 +71,9 @@
         "com.android.inputmethod.pinyin",
         "existing IME selection",
         "user data"
-      ]
+      ],
+      "build_app": "english-keyboard",
+      "host_test": "apps/english-keyboard/tests/run-host.sh"
     },
     {
       "id": "sleep",

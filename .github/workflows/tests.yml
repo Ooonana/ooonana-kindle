@@ -32,6 +32,26 @@ jobs:
       - name: Install zstd
         run: command -v zstd || { sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd; }
 
+      # Branding raster validation is mandatory when this source is present.
+      # Ubuntu images do not guarantee these packages. Provision once, using
+      # distro-signed packages, with a short timeout; missing tools fail CI.
+      - name: Provision branding renderer and fonts
+        if: ${{ hashFiles('docs/ooonana/branding/render_runtime.py') != '' }}
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          packages=(imagemagick fontconfig fonts-dejavu-core librsvg2-bin)
+          if ! command -v convert >/dev/null || ! command -v fc-match >/dev/null || ! command -v rsvg-convert >/dev/null || ! test -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf || ! test -f /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf; then
+            sudo apt-get -o Acquire::Retries=1 update
+            sudo apt-get -o Acquire::Retries=1 install -y --no-install-recommends "${packages[@]}"
+          fi
+          command -v convert
+          command -v fc-match
+          command -v rsvg-convert
+          test -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+          test -f /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
+          dpkg-query -W "${packages[@]}"
+
       # Not qemu-user-static: with it, run-tests.py would try installer-unpack,
       # which builds with the build VM's ARM toolchain and refuses to run elsewhere.
       - name: Fetch the zstd release pinned in source-lock.json
@@ -42,6 +62,10 @@ jobs:
 
       - name: Run the host tests
         run: python3 tools/run-tests.py --cc gcc --cxx g++ --zstd-archive "$RUNNER_TEMP/zstd.tar.gz"
+
+      - name: Team 3 baseline verifier synthetic checks
+        timeout-minutes: 1
+        run: python3 docs/ooonana/baseline/verify.py self-check
 
       # THIRD_PARTY.md says `reuse lint` passes; this is what keeps that true.
       # tools/tests/test_reuse.py checks REUSE.toml's own properties, but not

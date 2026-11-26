@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Render reviewed SVGs with the runner's installed ImageMagick; no install/network."""
+"""Render reviewed SVGs using explicitly provisioned librsvg, ImageMagick and DejaVu fonts."""
 import argparse
 import hashlib
 import json
@@ -30,13 +30,16 @@ def render(output):
     output.mkdir(parents=True, exist_ok=True)
     magick = shutil.which("magick") or shutil.which("convert")
     fc = shutil.which("fc-match")
-    if not magick or not fc:
-        raise RuntimeError("preinstalled ImageMagick/fontconfig missing; no downloads permitted")
+    rsvg = shutil.which("rsvg-convert")
+    if not magick or not fc or not rsvg:
+        raise RuntimeError("install imagemagick fontconfig fonts-dejavu-core librsvg2-bin (CI provisions them)")
     font = Path(subprocess.check_output([fc, "-f", "%{file}", "DejaVu Sans"], text=True))
     bold = Path(subprocess.check_output([fc, "-f", "%{file}", "DejaVu Sans:style=Bold"], text=True))
-    if not font.is_file() or not bold.is_file():
+    if font.name != "DejaVuSans.ttf" or bold.name != "DejaVuSans-Bold.ttf" or not font.is_file() or not bold.is_file():
         raise RuntimeError("font resolution failed")
     receipt = {"schema": 1, "renderer": subprocess.check_output([magick, "-version"], text=True).strip(),
+               "svg_renderer": subprocess.check_output([rsvg, "--version"], text=True).strip(),
+               "tools_sha256": {Path(x).name: sha(Path(x).read_bytes()) for x in (magick, fc, rsvg)},
                "fonts": {str(x.name): sha(x.read_bytes()) for x in (font, bold)}, "files": {},
                "approval": "candidate only; no runtime installation"}
     with tempfile.TemporaryDirectory() as tmp:
@@ -57,7 +60,10 @@ def render(output):
             # The source is never changed and no font is redistributed.
             svg = Path(tmp) / (name + ".svg")
             svg.write_bytes(data.replace(b'font-family="sans-serif"', b'font-family="DejaVu Sans"'))
-            cmd = [magick, "-background", "white", "-font", str(font), str(svg),
+            raster = Path(tmp) / (name + ".png")
+            subprocess.run([rsvg, "--format=png", "--background-color=white", "--output", str(raster), str(svg)],
+                           check=True, timeout=30)
+            cmd = [magick, "-background", "white", str(raster),
                    "-alpha", "remove", "-alpha", "off", "-colorspace", "Gray", "-depth", "8"]
             raw = subprocess.check_output(cmd + ["gray:-"], timeout=45)
             if len(raw) != w*h or min(raw)>32 or max(raw)!=255:
@@ -71,10 +77,18 @@ def render(output):
                 content = target.read_bytes()
                 if content[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", content[16:24]) != (w,h):
                     raise ValueError("invalid PNG")
+                decoded = subprocess.check_output([magick, str(target), "-depth", "8", "gray:-"], timeout=30)
+                if decoded != raw:
+                    raise ValueError("PNG roundtrip mismatch")
             else:
                 filename = "sleep-en.pgm" if name == "sleep" else "boot-preview.pgm"
                 content = PGM + raw
                 pixels = validate_pgm(content)
+                # Assert both illustration and title/copy were rasterized;
+                # an SVG converter silently omitting text must not pass.
+                for start, end in ((350, 760), (790, 900), (900, 990), (990, 1080)):
+                    if sum(p < 128 for p in pixels[start*W:end*W]) < 50:
+                        raise ValueError("missing artwork/text in expected band")
                 if name == "sleep" and any(p != 255 for p in pixels[:W*100]):
                     raise ValueError("sleep status-line space not reserved")
                 (output / filename).write_bytes(content)

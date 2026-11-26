@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
+# SPDX-License-Identifier: Apache-2.0
+name: Phase 4 ROM checks
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'tools/rom/**'
+      - '.github/workflows/phase4-rom-check.yml'
+permissions:
+  contents: read
+concurrency:
+  group: rom-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  rom:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify tooling
+        run: |
+          command -v debugfs
+          command -v e2fsck
+          command -v mke2fs
+          command -v zstd
+          e2fsck -V
+      - name: Synthetic ROM fixtures
+        timeout-minutes: 1
+        run: python3 tools/rom/test_edit_image.py

@@ -88,13 +88,17 @@ def ext4_check(raw, size, empty=False):
         b.need(n-struct.unpack_from("<I",sb,16)[0] == 11, "nonempty data template")
     run("e2fsck", "-fn", raw, timeout=90)
 
-def emit_manifest(raw, raw_sha, template, data_sha, boot, version, epoch, out):
+def emit_manifest(raw, raw_sha, template, data_sha, boot, version, epoch, out, original_packed=None):
     b.need(re.fullmatch(r"phase4-[a-z0-9-]{1,32}",version), "candidate version")
     out.mkdir()
     packed=out/f"readom-system-{version}.img.zst"
     data=out/f"readom-data-{version}.img.zst"
-    # Single-thread and explicit max window; verify the resulting frame.
-    run("zstd","-q","-19","-T1","--long=23","-o",packed,raw,timeout=240)
+    if original_packed is not None:
+        b.need(raw_sha==b.RAW_SHA and b.file_sha(original_packed)==b.PACKED_SHA,"control packed reference")
+        shutil.copyfile(original_packed,packed)
+    else:
+        # Single-thread and explicit max window; verify the resulting frame.
+        run("zstd","-q","-19","-T1","--long=23","-o",packed,raw,timeout=240)
     listing=subprocess.check_output(["zstd","-lv",str(packed)],text=True,stderr=subprocess.STDOUT)
     match=re.search(r"Window Size: .*\((\d+) B\)",listing)
     b.need(match is not None and int(match.group(1)) <= 8<<20,"zstd window")
@@ -106,6 +110,38 @@ def emit_manifest(raw, raw_sha, template, data_sha, boot, version, epoch, out):
                                "unpacked_bytes":b.DATA_SIZE,"unpacked_sha256":data_sha,"format":"zstd"}}}
     (out/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
     return manifest
+
+ALPHA_MANIFEST="tools/rom/manifests/alpha-001.json"
+ALPHA_MANIFEST_SHA="db0a9c875565a3edd291d5621514a6f07fff4a710caad3408d204656be96534b"
+ALPHA_RAW_SHA="f84d8ad1a369e2e2478cefd4e84ad75db17cb88ccfc96fe87681c44dc8eab227"
+ASSET_COMMIT="e8573e1ca8bccb236f24366de7a63e08be32ce04"
+ALPHA_INCREMENTAL="ooonana.alpha.000100.00001"
+
+def canonical_sha(obj):
+    return b.sha(json.dumps(obj,sort_keys=True,separators=(",",":")).encode())
+
+def build_props(img, dest):
+    dump(img,"/build.prop",dest)
+    props={}
+    for line in dest.read_text().splitlines():
+        if not line.lstrip().startswith("#") and "=" in line:
+            k,v=line.split("=",1)
+            k=k.strip()
+            if k.startswith("ro."):
+                b.need(k not in props or props[k]==v.strip(),"conflicting read-only property: "+k)
+                props[k]=v.strip()
+    return props
+
+def check_alpha_identity(before, after):
+    b.need(before.get("ro.product.locale")=="zh-CN" and after.get("ro.product.locale")=="en-US","locale identity")
+    b.need(before.get("ro.build.version.incremental")=="eng.builde.20261104.042050" and
+           after.get("ro.build.version.incremental")==ALPHA_INCREMENTAL,"incremental identity")
+    b.need(bool(before.get("ro.build.fingerprint")),"missing original fingerprint")
+    allowed={"ro.product.locale","ro.build.version.incremental"}
+    b.need(before.keys()==after.keys() and all(before[k]==after[k] for k in before if k not in allowed),
+           "unapproved build property change")
+    return {"original_incremental":before["ro.build.version.incremental"],"incremental":after["ro.build.version.incremental"],
+            "fingerprint_unchanged":True,"fingerprint":before["ro.build.fingerprint"]}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -121,7 +157,7 @@ def main():
     # The reviewed Team 3 editor must generate and verify the image in this job.
     if a.edit_manifest:
         b.need((ROOT/"tools/rom/edit_image.py").is_file(),"Team 3 verified editor not integrated")
-        b.need(a.edit_manifest.resolve().is_relative_to(ROOT) and not a.edit_manifest.is_symlink(),"manifest must be reviewed in checkout")
+        b.need(a.edit_manifest.resolve()==ROOT/ALPHA_MANIFEST and not a.edit_manifest.is_symlink(),"only reviewed Alpha 001 manifest supported")
     source=a.reference.resolve()
     out=a.output.resolve()
     b.need(re.fullmatch(r"/[A-Za-z0-9_./-]+",str(out)), "scratch path")
@@ -149,16 +185,24 @@ def main():
     ext4_check(data_raw,b.DATA_SIZE,empty=True)
     data_raw.unlink()
     edit_receipt=None
+    independent=None
+    identity=None
     if a.edit_manifest:
         # Import reviewed Team 3 implementation, execute it against the exact pinned source.
         editor=load("rom_editor",ROOT/"tools/rom/edit_image.py")
         reviewed=editor.read_manifest(a.edit_manifest)
         asset=reviewed["asset_commit"]
-        b.need(re.fullmatch("[0-9a-f]{40}",asset),"invalid asset commit")
+        b.need(asset==ASSET_COMMIT and canonical_sha(reviewed)==ALPHA_MANIFEST_SHA,"Alpha 001 exact reviewed manifest/asset pin")
         run("git","-c","safe.directory="+str(ROOT),"-C",ROOT,"merge-base","--is-ancestor",asset,"HEAD")
         candidate=out/"candidate.raw.img"
         edit_receipt=editor.edit_image(raw,reviewed,candidate,b.RAW_SHA,b.RAW_SIZE)
+        independent=editor.verify_existing(raw,reviewed,candidate,b.RAW_SHA,b.RAW_SIZE)
         candidate_sha=b.file_sha(candidate)
+        b.need(candidate_sha==ALPHA_RAW_SHA and independent["raw_sha256"]==candidate_sha and
+               independent["base_raw_sha256"]==b.RAW_SHA and independent["manifest_sha256"]==ALPHA_MANIFEST_SHA and
+               all(independent[k] is True for k in ("whole_image_diff_verified","filesystem_metadata_unchanged","apk_bytes_unchanged")),
+               "independent Alpha 001 verification")
+        identity=check_alpha_identity(build_props(raw,out/"original.prop"),build_props(candidate,out/"candidate.prop"))
         b.need(edit_receipt["kind"]=="reference-derived-image" and edit_receipt["base_raw_sha256"]==b.RAW_SHA and
                edit_receipt["raw_sha256"]==candidate_sha and candidate_sha!=b.RAW_SHA and
                edit_receipt["whole_image_diff_verified"] is True and edit_receipt["filesystem_metadata_unchanged"] is True and
@@ -172,7 +216,8 @@ def main():
         b.need(b.file_sha(raw)==b.RAW_SHA,"reference changed")
         raw,raw_sha=candidate,candidate_sha
     epoch=int(subprocess.check_output(["git","-c","safe.directory="+str(ROOT),"-C",str(ROOT),"show","-s","--format=%ct","HEAD"],text=True))
-    manifest=emit_manifest(raw,raw_sha,template,data_sha,boot,a.version,epoch,out/"payload")
+    manifest=emit_manifest(raw,raw_sha,template,data_sha,boot,a.version,epoch,out/"payload",
+                           original_packed=None if edit_receipt else compressed)
     system=manifest["files"]["system"]
     conf=b.fields(data["pw3-preinit-original.conf"].decode())
     conf["system_sha256"]=raw_sha
@@ -217,16 +262,24 @@ def main():
             "data":{"bytes":b.DATA_SIZE,"sha256":data_sha},
             "boot_image_sha256":boot,"built":epoch}
     b.need(actual==expect,"regenerated release object field mismatch")
-    b.need(system["name"].encode()+b"\0" in helper and confpath.read_bytes()+b"\0" in helper,"regenerated filename/config literal")
+    actual_identity=b.release_identity(helper,release)
+    expected_incremental=launcher.build_incremental(raw,raw_sha)
+    b.need(actual_identity["version"]==a.version and actual_identity["payload_name"]==system["name"] and
+           actual_identity["incremental"]==expected_incremental and actual_identity["urls"]==receipt["installer"]["payload_urls"] and
+           actual_identity["template_sha256"]==manifest["files"]["data"]["sha256"] and
+           actual_identity["ca_sha256"]==b.file_sha(a.ca_bundle),"compiled release pointer bindings")
+    b.need(confpath.read_bytes()+b"\0" in helper,"regenerated config literal")
+    b.need(b.file_sha(out/"system.raw.img")==b.RAW_SHA,"original reference mutated")
     b.need(b.file_sha(raw)==raw_sha,"raw image mutated")
     deliver=out/"delivery";deliver.mkdir()
     provenance={"schema":1,"kind":"reference-derived-edited-repack" if edit_receipt else "reference-derived-control-repack","source_commit":os.environ.get("GITHUB_SHA"),
         "upstream_system_sha256":b.RAW_SHA,"raw_sha256":raw_sha,"kernel_and_initramfs":"verified upstream reused",
         "launcher":"source-compiled","aosp_compiled":False,"kernel_compiled":False,"physical_boot_verified":False,
-        "functional_changes":edit_receipt is not None,"image_edit_receipt":edit_receipt,"kernel_modules":module_digests,"boot_image_sha256":boot,
+        "functional_changes":edit_receipt is not None,"image_edit_receipt":edit_receipt,"independent_image_verification":independent,"identity":identity,
+        "compiled_release_identity":actual_identity,"kernel_modules":module_digests,"boot_image_sha256":boot,
         "reference_bindings":record,"launcher_receipt":receipt,"manifest":manifest}
     metadata=(json.dumps(provenance,indent=2,sort_keys=True)+"\n").encode()
-    archive=deliver/(a.version+("-edited" if edit_receipt else "-control")+"-NOT-A-RELEASE.zip")
+    archive=deliver/(a.version+"-NOT-A-RELEASE.zip")
     members={"documents/Readom.sh":first,"documents/"+system["name"]:out/"payload"/system["name"],
              "manifest.json":out/"payload/manifest.json","pw3-preinit.conf":confpath}
     def info(n):

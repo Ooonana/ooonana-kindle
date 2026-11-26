@@ -97,6 +97,36 @@ def release_fields(blob):
             "data":image(176),"boot_image_sha256":blob[216:248].hex(),
             "built":struct.unpack_from("<q",blob,8)[0]}
 
+def release_identity(elf, blob):
+    """Resolve compiled pointers in the actual static ARM ELF PT_LOAD ranges."""
+    release_fields(blob)
+    phoff=struct.unpack_from("<I",elf,28)[0]
+    phsize,phnum=struct.unpack_from("<HH",elf,42)
+    ranges=[]
+    for i in range(phnum):
+        typ,off,addr,_,filesz,_,_,_=struct.unpack_from("<IIIIIIII",elf,phoff+i*phsize)
+        if typ==1:
+            need(off+filesz<=len(elf),"ELF segment bounds")
+            ranges.append((addr,off,filesz))
+    def pointer(at):
+        return struct.unpack_from("<I",blob,at)[0]
+    def read(addr,size=None):
+        matches=[(off+addr-va,n-(addr-va)) for va,off,n in ranges if va<=addr<va+n]
+        need(len(matches)==1,"release pointer outside/ambiguous load segment")
+        off,available=matches[0]
+        if size is None:
+            body=elf[off:off+min(available,1024)]
+            end=body.find(b"\0")
+            need(end>0,"invalid release string")
+            return body[:end].decode("ascii")
+        need(0<size<=available,"release blob pointer bounds")
+        return elf[off:off+size]
+    n=struct.unpack_from("<i",blob,40)[0]
+    return {"version":read(pointer(0)),"payload_name":read(pointer(20)),
+            "urls":[read(pointer(24+i*4)) for i in range(n)],"incremental":read(pointer(248)),
+            "template_sha256":sha(read(pointer(128),release_fields(blob)["template"]["bytes"])),
+            "ca_sha256":sha(read(pointer(252),pointer(256)))}
+
 def original_helper(path):
     script = path.read_bytes()
     need(len(script) == LAUNCHER_BYTES and sha(script) == LAUNCHER_SHA, "reference launcher pin")
@@ -152,6 +182,9 @@ def extract(path):
     need(b"vermagic="+values["kernel_release"].encode()+b" " in epdc, "EPDC vermagic")
     release = symbols["pw3_release"]
     bound=release_fields(release)
+    identity=release_identity(helper,release)
+    need(identity["payload_name"]=="readom-system-v0.1.0.img.zst" and identity["incremental"]=="eng.builde.20261104.042050", "original installer identity")
+    need(identity["template_sha256"]==bound["template"]["sha256"],"original template pointer")
     need(bound["packed"]=={"bytes":PACKED_SIZE,"sha256":PACKED_SHA} and
          bound["system"]=={"bytes":RAW_SIZE,"sha256":RAW_SHA},"reference release system binding")
     template=data["data-template.img.zst"]
@@ -162,7 +195,7 @@ def extract(path):
     data["epdc.ko"] = epdc
     return data, {"schema": 1, "kind": "verified-upstream-boot-inputs",
                   "upstream_launcher_sha256": LAUNCHER_SHA, "upstream_helper_sha256": HELPER_SHA,
-                  "kernel_release": values["kernel_release"], "module_profile": 1, "release_fields":bound,
+                  "kernel_release": values["kernel_release"], "module_profile": 1, "release_fields":bound, "release_identity":identity,
                   "cmdline": cmd, "contains_device_data": False,
                   "independently_compiled": False,
                   "files": {n: {"bytes": len(v), "sha256": sha(v)} for n,v in sorted(data.items())}}

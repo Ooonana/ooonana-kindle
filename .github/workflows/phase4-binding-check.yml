@@ -2,8 +2,8 @@
 name: Phase 4 binding checks
 on:
   pull_request:
-    branches: [team/cloud-build, main]
-    paths: ['tools/cloud/reference-*.py', 'tools/cloud/test-reference-metadata.py', 'tools/cloud/phase4-hosted.sh', 'boot/build_launcher.py', '.github/workflows/phase4-*.yml']
+    branches: [main]
+    paths: ['tools/cloud/reference-*.py', 'tools/cloud/standalone-apk.py', 'tools/cloud/test-standalone-apk.py', '.github/workflows/standalone-apk.yml', 'tools/cloud/test-reference-metadata.py', 'tools/cloud/phase4-hosted.sh', 'boot/build_launcher.py', '.github/workflows/phase4-*.yml']
 permissions:
   contents: read
 concurrency:
@@ -53,3 +53,4 @@ jobs:
           print("REFERENCE_REBIND_NEGATIVES_PASS five changed boot/config inputs rejected")
           PY
           python3 tools/cloud/test-reference-metadata.py "$RUNNER_TEMP/Readom.sh"
+          python3 tools/cloud/test-standalone-apk.py

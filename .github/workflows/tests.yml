@@ -43,6 +43,10 @@ jobs:
       - name: Run the host tests
         run: python3 tools/run-tests.py --cc gcc --cxx g++ --zstd-archive "$RUNNER_TEMP/zstd.tar.gz"
 
+      - name: Team 3 baseline verifier synthetic checks
+        timeout-minutes: 1
+        run: python3 docs/ooonana/baseline/verify.py self-check
+
       # THIRD_PARTY.md says `reuse lint` passes; this is what keeps that true.
       # tools/tests/test_reuse.py checks REUSE.toml's own properties, but not
       # every SPDX line in every file the way the reference tool does.

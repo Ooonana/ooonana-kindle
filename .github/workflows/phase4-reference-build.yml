@@ -7,38 +7,54 @@ on:
         type: boolean
         default: false
         description: 'Owner confirmed remaining included usage and hard zero overage'
-      edit_manifest:
+      stage:
+        type: choice
+        options: [control, alpha-001]
+        default: control
+      control_run_id:
         type: string
         default: ''
-        description: 'Reviewed repository JSON path (empty = unchanged control; requires Team 3 editor and distinct incremental)'
-      upload_control:
-        type: boolean
-        default: false
-        description: 'Owner separately confirmed storage quota for one-day candidate ZIP'
+        description: 'Alpha only: successful control run on the exact same checkout SHA'
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: phase4-reference-build
   cancel-in-progress: false
 jobs:
-  control:
-    if: inputs.confirm_free_quota && vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true' && (github.ref == 'refs/heads/team/phase4-build' || github.ref == 'refs/heads/main')
+  packaging:
+    name: Reference ${{ inputs.stage }}
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_free_quota && vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true' && (github.ref == 'refs/heads/team/phase4-build' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0 # verify approved asset commit ancestry
-      - name: Rebuild launcher and payload from verified upstream inputs
+          fetch-depth: 0
+      - name: Require verified control on same commit before Alpha
+        if: inputs.stage == 'alpha-001'
         env:
-          PHASE4_EDIT_MANIFEST: ${{ inputs.edit_manifest }}
+          GH_TOKEN: ${{ github.token }}
+          CONTROL_RUN: ${{ inputs.control_run_id }}
+        run: |
+          [[ "$CONTROL_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CONTROL_RUN" > "$RUNNER_TEMP/control-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CONTROL_RUN/jobs" > "$RUNNER_TEMP/control-jobs.json"
+          python3 - "$RUNNER_TEMP/control-run.json" "$RUNNER_TEMP/control-jobs.json" <<'PY'
+          import json,os,sys
+          r=json.load(open(sys.argv[1])); jobs=json.load(open(sys.argv[2]))["jobs"]
+          assert r["event"]=="workflow_dispatch" and r["conclusion"]=="success"
+          assert r["head_sha"]==os.environ["GITHUB_SHA"] and r["head_repository"]["full_name"]==os.environ["GITHUB_REPOSITORY"]
+          assert r["path"].split("@")[0]==".github/workflows/phase4-reference-build.yml"
+          assert len(jobs)==1 and jobs[0]["name"]=="Reference control" and jobs[0]["conclusion"]=="success"
+          assert any(s["name"]=="Rebuild and verify installer" and s["conclusion"]=="success" for s in jobs[0]["steps"])
+          PY
+          test -f tools/rom/edit_image.py
+          test -f tools/rom/manifests/alpha-001.json
+          git merge-base --is-ancestor e8573e1ca8bccb236f24366de7a63e08be32ce04 HEAD
+      - name: Rebuild and verify installer
+        env:
+          PHASE4_STAGE: ${{ inputs.stage }}
         run: bash tools/cloud/measure.sh reference timeout 17m bash tools/cloud/phase4-hosted.sh
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: inputs.upload_control
-        with:
-          name: phase4-reference-${{ github.sha }}-${{ github.run_id }}
-          path: /mnt/build-share/phase4/delivery/*.zip
-          if-no-files-found: error
-          retention-days: 1
-          compression-level: 0
+      # HQ explicitly disables all artifact uploads. Hashes/receipts are logged.

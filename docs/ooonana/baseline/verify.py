@@ -80,6 +80,18 @@ def decompress_check(path, rec, size):
     ext4_header(head, size)
 
 
+def check_export_profile(er, profile):
+    need(er["schema"] == 1 and er["build_completed"] is True, "incomplete export")
+    need(type(er["installclean"]) is bool, "missing clean-build status")
+    if profile == "production":
+        need(er["variant"] == "user" and er["installclean"] is True,
+             "production requires a clean user build")
+    elif profile == "development":
+        need(er["variant"] == "userdebug", "development requires userdebug")
+    else:
+        raise ValueError("unknown verification profile")
+
+
 def candidate(a):
     k, e, p, n = a.kernel, a.export, a.payload, a.entry
     kr = load(k / "build-result.json")
@@ -96,7 +108,7 @@ def candidate(a):
         record(k / name, kr["artifacts"][name])
     need(prefix(k / "zImage", 48)[36:40] == b"\x18\x28\x6f\x01", "ARM zImage magic")
     need(prefix(k / "uImage", 4) == b"\x27\x05\x19\x56", "uImage magic")
-    need(er["schema"] == 1 and er["build_completed"] is True and er["variant"] == "user" and er["installclean"] is True, "export is not clean user build")
+    check_export_profile(er, a.profile)
     need(er["private_firmware_injected"] is False and er["ramdisk_structure_verified"] is True, "ramdisk status")
     need(er["kernel_receipt_sha256"] == sha(k / "build-result.json"), "kernel/export receipt mismatch")
     for name in ("system.img", "system.raw.img", "ramdisk.img"):
@@ -131,7 +143,7 @@ def candidate(a):
     ir = lr["installer"]
     need(ir == nr["installer"] and ir["payload"] == {key: system[key] for key in ("name", "bytes", "sha256")}, "launcher payload")
     need(ir["version"] == v and ir["built_utc"] == pr["built_utc"] and ir["data_format"] == 1 and ir["data_template_sha256"] == data["sha256"] and ir["boot_image_sha256"] == pr["boot_image_sha256"], "launcher manifest binding")
-    print("PASS: static candidate integrity only; runtime and hardware NOT VERIFIED")
+    print(f"PASS: {a.profile} static candidate integrity only; signing, runtime and hardware NOT VERIFIED")
 
 
 def self_check():
@@ -156,7 +168,23 @@ def self_check():
             pass
         else:
             raise ValueError("invalid geometry accepted")
-    print("PASS: synthetic hash/geometry checks only")
+    clean_user = {"schema": 1, "build_completed": True, "variant": "user", "installclean": True}
+    debug = {**clean_user, "variant": "userdebug", "installclean": False}
+    check_export_profile(clean_user, "production")
+    check_export_profile(debug, "development")
+    for receipt, profile in [
+        (debug, "production"), (clean_user, "development"),
+        ({**clean_user, "installclean": False}, "production"),
+        ({**debug, "build_completed": False}, "development"),
+        ({**debug, "installclean": "false"}, "development"),
+    ]:
+        try:
+            check_export_profile(receipt, profile)
+        except ValueError:
+            pass
+        else:
+            raise ValueError("negative profile fixture accepted")
+    print("PASS: synthetic hash/geometry/profile checks (5 negative profile fixtures)")
 
 
 def main():
@@ -165,6 +193,7 @@ def main():
     ref = sub.add_parser("reference")
     ref.add_argument("directory", type=Path)
     can = sub.add_parser("candidate")
+    can.add_argument("--profile", choices=("production", "development"), default="production")
     for name in ("kernel", "export", "payload", "entry"):
         can.add_argument("--" + name, type=Path, required=True)
     sub.add_parser("self-check")

@@ -52,3 +52,18 @@ class Tests(unittest.TestCase):
             s=p.UsbShell("abc")
             with self.assertRaisesRegex(RuntimeError,"readback mismatch"): s.write("fast","1")
             with self.assertRaises(ValueError): s.write("fast","1;id")
+
+
+class ManifestContract(unittest.TestCase):
+    def test_exact_client_permissions_and_disabled_helper(self):
+        import xml.etree.ElementTree as ET
+        base=Path(__file__).resolve().parents[1]
+        ns="{http://schemas.android.com/apk/res/android}"
+        m=ET.parse(base/"AndroidManifest.xml").getroot()
+        self.assertEqual(m.get("package"),"org.ooonana.eink")
+        self.assertEqual(sorted(e.get(ns+"name") for e in m.findall("uses-permission")),["android.permission.WRITE_SETTINGS","org.ooonana.eink.backend.CONTROL_EPDC"])
+        self.assertIsNone(m.get(ns+"sharedUserId"))
+        helper=ET.parse(base/"service-candidate/AndroidManifest.xml").getroot()
+        perm=helper.find("permission");self.assertEqual(perm.get(ns+"protectionLevel"),"signature")
+        svc=helper.find("application/service");self.assertEqual(svc.get(ns+"enabled"),"false");self.assertEqual(svc.get(ns+"permission"),perm.get(ns+"name"))
+        self.assertIsNone(helper.get(ns+"sharedUserId"))

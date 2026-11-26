@@ -9,3 +9,5 @@ Build with Team 2's approved SDK (platform 27, build-tools 34.0.0 proposed), JDK
 The optional USB shell trial tool must only run in an owner-approved physical testing campaign; no root or network ADB. See the engineering contract in docs/ooonana/eink/.
 
 Follow-up: dedicated E Ink host CI runs Java and Python tests. After Team 2 approves SDK inputs and quota, run `bash apps/eink-center/verify-apk.sh` after the build. It verifies ZIP, API 27 manifest and ephemeral signing; not runtime compatibility. Global system brightness now requires user-granted WRITE_SETTINGS and manual mode, uses a local recovery journal, and never changes brightness mode. Per-app assignments are local/manual only. The separate service-candidate source is disabled and excluded from the normal APK; its property transport has not been authorized. Do not enable it before Team 1 and HQ review.
+
+Protocol v2 requires an explicit readiness handshake; the separate service is manifest-disabled and has a second false deployment gate. Boot-epoch recovery refuses stale/unknown records. Automatic per-app and manual refresh have pure host contract models only, not wired runtime features.

@@ -40,6 +40,9 @@ ELSEWHERE = {
     'apps/eink-center/tests/test_adb_policy.py':
         'E Ink host job in .github/workflows/eink-host.yml runs apps/eink-center/tests/run-host.sh, '
         'which runs Python unittest discovery and Java host tests.',
+    'tools/rom/test_edit_image.py':
+        'the Phase 4 ROM checks workflow (.github/workflows/phase4-rom-check.yml) '
+        'runs the synthetic ext4 fixtures on ROM pull requests.',
     'installer/install/test_driver.c':
         'the driver installer/install/test_install.py compiles against the installer, which the '
         'suite runs as installer.',

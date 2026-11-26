@@ -14,7 +14,7 @@ import java.util.EnumMap;
 public final class MainActivity extends Activity {
     private ServiceBackend backend;
     private BrightnessTransaction global;
-    private Button apply, restorePanel;
+    private Button apply, restorePanel, discardPanel;
     private boolean busy;
     private final java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();
     private final EnumMap<Policy.Field,View> inputs=new EnumMap<>(Policy.Field.class);
@@ -64,9 +64,11 @@ public final class MainActivity extends Activity {
         }
         button("Save custom profile locally",()->saveCustom());
         button("Restore upstream defaults locally",()->choose(Policy.Profile.BALANCED));
-        button("Connect approved EPDC service",()->backend.connect());
-        apply=button("Apply saved profile to panel",()->confirm("Apply saved profile?","Writes all 11 EPDC properties through the approved service; hardware response is unverified.",()->runBackend(false)));
-        restorePanel=button("Restore pre-apply panel settings",()->confirm("Restore panel settings?","Requests original raw property values from the service recovery record.",()->runBackend(true)));
+        button("Connect approved EPDC service",()->confirm("Connect EPDC service?","Connect for this app session only. No settings will be written automatically.",()->backend.connect()));
+        button("Disconnect EPDC service",()->{if(!busy)backend.disconnect();});
+        apply=button("Apply saved profile to panel",()->confirm("Apply saved profile?","Writes all 11 EPDC properties through the approved service; hardware response is unverified.",()->runBackend(0)));
+        restorePanel=button("Restore pre-apply panel settings",()->confirm("Restore panel settings?","Requests original raw property values from the service recovery record.",()->runBackend(1)));
+        discardPanel=button("Discard stale panel recovery record",()->confirm("Discard stale record?","No property writes. Old-boot or unknown recovery data will be removed.",()->runBackend(2)));
         refreshBackend();
         if(saved.recovered) status.setText(backend.status()+"\nInvalid saved settings; defaults loaded.");
         text("Frontlight — window preview or explicitly authorized global system brightness. Hardware response unverified.",16);
@@ -91,27 +93,28 @@ public final class MainActivity extends Activity {
         button("Save current profile for package",()->appAction(app,0));
         button("Load package profile locally",()->appAction(app,1));
         button("Remove package assignment",()->appAction(app,2));
-        text("Manual full refresh and automatic scroll override: unavailable pending compositor integration.",15);
+        text("Manual full refresh and automatic per-app switching remain unavailable pending authorized foreground/compositor integration.",15);
         populate();
     }
     private void refreshBackend() {
         if(apply!=null) apply.setEnabled(!busy&&backend.canApply());
-        if(restorePanel!=null) restorePanel.setEnabled(!busy&&backend.canApply());
+        if(restorePanel!=null) restorePanel.setEnabled(!busy&&backend.canRestore());
+        if(discardPanel!=null)discardPanel.setEnabled(!busy&&backend.canDiscard());
         if(status!=null) status.setText(backend.status()+(global.pending()?"\nGlobal brightness recovery record exists.":""));
     }
     private void confirm(String title,String message,Runnable action) {
         new android.app.AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton("Cancel",null)
             .setPositiveButton("Confirm",(d,w)->action.run()).show();
     }
-    private void runBackend(boolean restore) {
-        if(busy||!backend.canApply()) return;
+    private void runBackend(int op) {
+        if(busy||!(op==0?backend.canApply():op==1?backend.canRestore():backend.canDiscard())) return;
         final Policy requested=current;
         busy=true; refreshBackend();
         worker.execute(()->{
             String result;
             try {
-                if(restore) backend.restore(); else backend.apply(requested);
-                result=restore?"Original property values read back; hardware response not verified.":"Requested property values read back; display adoption and hardware response not verified.";
+                if(op==0)backend.apply(requested);else if(op==1)backend.restore();else backend.discardStale();
+                result=op==2?"Stale recovery record discarded; no property writes.":op==1?"Original property values read back; hardware response not verified.":"Requested property values read back; display adoption and hardware response not verified.";
             } catch(Exception e) { result="EPDC request failed: "+e.getMessage(); }
             final String message=result;
             runOnUiThread(()->{ if(!isDestroyed()){busy=false;refreshBackend();status.setText(message);} });
@@ -132,7 +135,7 @@ public final class MainActivity extends Activity {
             else {if(!store.removeApp(name))throw new IllegalStateException("Remove failed");status.setText("Package assignment removed.");}
         } catch(Exception e){status.setText("Package profile request failed: "+e.getMessage());}
     }
-    @Override protected void onDestroy(){backend.close();worker.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){backend.destroy();worker.shutdown();super.onDestroy();}
     private void restoreBrightness() {
         WindowManager.LayoutParams a=getWindow().getAttributes();
         a.screenBrightness=WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE; getWindow().setAttributes(a);

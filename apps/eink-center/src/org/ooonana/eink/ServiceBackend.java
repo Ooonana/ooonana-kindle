@@ -18,16 +18,25 @@ final class ServiceBackend implements DisplayBackend {
     private final Runnable changed;
     private volatile IBinder remote;
     private boolean bound;
+    private volatile EpdcProtocol.Readiness readiness=EpdcProtocol.Readiness.LOCKED;
+    private final java.util.concurrent.ExecutorService handshake=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final android.os.Handler ui=new android.os.Handler(android.os.Looper.getMainLooper());
     private volatile String state="Preview only — approved EPDC service not connected.";
     private final ServiceConnection connection=new ServiceConnection() {
         public void onServiceConnected(ComponentName name,IBinder binder) {
             if(!name.equals(component())) { state="Unexpected service component"; changed.run(); return; }
-            remote=binder;
-            state="Approved-signer service connected; property permission and hardware response not yet verified.";
-            changed.run();
+            remote=binder; readiness=EpdcProtocol.Readiness.LOCKED;
+            state="Service connected; checking authorization and recovery state."; changed.run();
+            handshake.execute(()->{
+                EpdcProtocol.Readiness result;
+                try { result=EpdcProtocol.Readiness.valueOf(exchange(binder,EpdcProtocol.HELLO,null)); }
+                catch(Exception e){result=EpdcProtocol.Readiness.LOCKED;}
+                final EpdcProtocol.Readiness value=result;
+                ui.post(()->{if(remote==binder){readiness=value;state="EPDC service: "+value.name()+"; hardware unverified.";changed.run();}});
+            });
         }
         public void onServiceDisconnected(ComponentName name) {
-            remote=null; state="Service disconnected; no further writes."; changed.run();
+            remote=null; readiness=EpdcProtocol.Readiness.LOCKED; state="Service disconnected; no further writes."; changed.run();
         }
         @Override public void onBindingDied(ComponentName name) {
             close(); state="Service binding died; reconnect explicitly."; changed.run();
@@ -53,14 +62,17 @@ final class ServiceBackend implements DisplayBackend {
         changed.run();
     }
     void close() {
-        remote=null;
+        remote=null; readiness=EpdcProtocol.Readiness.LOCKED;
         if(bound) { context.unbindService(connection); bound=false; }
         state="Preview only — approved EPDC service not connected.";
     }
     public String status(){ return state; }
-    public boolean canApply(){ return remote!=null; }
-    private void request(int op,String arg) {
-        IBinder target=remote;
+    void destroy(){close();handshake.shutdownNow();}
+    public boolean canApply(){ return remote!=null&&readiness==EpdcProtocol.Readiness.READY; }
+    boolean canRestore(){return remote!=null&&readiness==EpdcProtocol.Readiness.RECOVERY_CURRENT;}
+    boolean canDiscard(){return remote!=null&&(readiness==EpdcProtocol.Readiness.RECOVERY_STALE||readiness==EpdcProtocol.Readiness.RECOVERY_UNKNOWN);}
+    void disconnect(){close();changed.run();}
+    private String exchange(IBinder target,int op,String arg) {
         if(target==null) throw new IllegalStateException("EPDC service disconnected");
         Parcel data=Parcel.obtain(),reply=Parcel.obtain();
         try {
@@ -69,10 +81,22 @@ final class ServiceBackend implements DisplayBackend {
             if(!target.transact(op,data,reply,0)) throw new IllegalStateException("Unsupported service protocol");
             reply.readException();
             String result=reply.readString();
-            if(!"OK".equals(result)) throw new IllegalStateException(result==null?"Empty service response":result);
+            if(result==null||result.length()>200)throw new IllegalStateException("Invalid service response");
+            return result;
         } catch(android.os.RemoteException e) { throw new IllegalStateException("Service communication failed; readback unknown",e); }
         finally { data.recycle(); reply.recycle(); }
     }
-    public void apply(Policy policy) { request(EpdcProtocol.APPLY,policy.serialize()); }
-    void restore() { request(EpdcProtocol.RESTORE,null); }
+    private void request(int op,String arg) {
+        IBinder target=remote;
+        try {String result=exchange(target,op,arg);if(!"OK".equals(result))throw new IllegalStateException(result);}
+        finally {
+            // Re-handshake on the same worker, never assume journal state after a failed request.
+            EpdcProtocol.Readiness next=EpdcProtocol.Readiness.LOCKED;
+            try{next=EpdcProtocol.Readiness.valueOf(exchange(target,EpdcProtocol.HELLO,null));}catch(Exception ignored){}
+            if(remote==target){readiness=next;state="EPDC service: "+next.name()+"; hardware unverified.";}
+        }
+    }
+    public void apply(Policy policy) { if(!canApply())throw new IllegalStateException("Writer not ready");request(EpdcProtocol.APPLY,policy.serialize()); }
+    void restore() { if(!canRestore())throw new IllegalStateException("No current-boot recovery available");request(EpdcProtocol.RESTORE,null); }
+    void discardStale(){if(!canDiscard())throw new IllegalStateException("No stale recovery");request(EpdcProtocol.DISCARD_STALE,null);}
 }

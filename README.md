@@ -49,9 +49,9 @@ The original Kindle operating system and recovery path must remain intact. This 
 | --- | --- |
 | Foundation | Private repository verified; [diagnostics](https://github.com/Ooonana/ooonana-kindle/actions/runs/45836504770) and [initial host CI](https://github.com/Ooonana/ooonana-kindle/actions/runs/45836504738) passed |
 | Research | Initial inventory of 955 tracked files; targeted baseline, storage and security audit submitted; Team 1 reports 9/9 metadata checks and 9/9 negative tests passed; standalone CLI CI and comprehensive security review pending |
-| Infrastructure | [Static checks](https://github.com/Ooonana/ooonana-kindle/actions/runs/45840284646) and [host tests](https://github.com/Ooonana/ooonana-kindle/actions/runs/45840284571) passed; 52 host suites passed, 21 skipped in reported baseline; standalone ARM unpacker trial [CI](https://github.com/Ooonana/ooonana-kindle/actions/runs/45842181247) pending at snapshot |
+| Infrastructure | [Static checks](https://github.com/Ooonana/ooonana-kindle/actions/runs/45840284646) and [host tests](https://github.com/Ooonana/ooonana-kindle/actions/runs/45840284571) passed; 52 host suites passed, 21 skipped in reported baseline; [standalone ARM unpacker CI](https://github.com/Ooonana/ooonana-kindle/actions/runs/45842181247) passed: independently compiled ARM unpacker, 13/13 tests, QEMU decompression of the reference image and read-only ext4 check |
 | Baseline | [Reference bytes and image lab CI](https://github.com/Ooonana/ooonana-kindle/actions/runs/45840035255) passed: upstream installer and system SHA-256, 512 MiB ext4 image, Android 8.1/API 27/user build; disposable image mutation passed (not installable) |
-| Offline package | Deterministic byte-identical upstream packaging implemented on Team 3 branch; [package CI](https://github.com/Ooonana/ooonana-kindle/actions/runs/45842075128) pending; no downloadable Ooonana release |
+| Offline package | Deterministic byte-identical upstream packaging implemented on Team 3 branch; [package CI](https://github.com/Ooonana/ooonana-kindle/actions/runs/45842075128) passed: deterministic 198,662,244-byte archive, SHA-256 `6dee173f841b5542a023b65b7d211ffbcd27de7cefd228a8594c829de7141077`; not retained or released |
 | Kernel / complete AOSP | Independent kernel build blocked by exact historical compiler archive and quota approval; full AOSP deferred |
 | Hardware | No independent Ooonana installation or boot verified |
 | Branding / localization / E Ink | Planned for later phases; not authorized now |
@@ -138,7 +138,7 @@ The original eleven-phase roadmap remains authoritative. A checked item denotes 
 - [ ] Verify kernel build workflow
 - [ ] Establish Android system build workflow (full build deferred)
 - [ ] Establish application build workflow
-- [ ] Verify installer and unpacker build workflow
+- [ ] Verify installer and unpacker build workflow (standalone ARM unpacker passed; complete installer build pending)
 - [ ] Validate caching and artifact reuse
 - [ ] Implement private offline release packaging and provenance
 - [ ] Establish independent release signing keys securely
@@ -152,7 +152,7 @@ The original eleven-phase roadmap remains authoritative. A checked item denotes 
 - [x] Pin baseline inputs and independently verify upstream release bytes
 - [ ] Independently compile and verify kernel and installer components
 - [ ] Establish reproducible system image path; distinguish reference reuse from source reproduction
-- [ ] Verify byte-identical upstream offline package
+- [x] Verify byte-identical upstream offline package
 - [ ] Verify package integrity, boot bindings and signing compatibility
 - [ ] Test installation, Android boot, return to stock and recovery on PW3
 - [ ] Record baseline hardware behavior and performance
@@ -317,7 +317,7 @@ Readom-v0.1.0-upstream-reference-offline.zip
   README.txt
 ```
 
-The two original installation files total 198,660,161 bytes (about 199 MB). Preserve exact filenames and bytes; recompressing the payload breaks the original launcher's expected hash. Archive reproducibility and retention are pending at the snapshot.
+The two original installation files total 198,660,161 bytes (about 199 MB). Preserve exact filenames and bytes; recompressing the payload breaks the original launcher's expected hash. Archive reproducibility passed in CI (198,662,244 bytes); retention and hardware acceptance remain pending.
 
 ### Future branded package (proposed)
 

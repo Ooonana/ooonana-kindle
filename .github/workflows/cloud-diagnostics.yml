@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
+name: Cloud runner diagnostics
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/cloud-diagnostics.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-diagnostics
+  cancel-in-progress: true
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Inspect available resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo '## Cloud runner capacity'
+            echo '~~~text'
+            uname -sm
+            lscpu | grep -E 'Architecture:|^CPU\(s\):|Model name:'
+            free -h
+            df -hT "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
+            lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINTS
+            echo '~~~'
+            echo '## Build tool availability'
+            echo '~~~text'
+            for tool in git python3 gcc g++ make java repo zstd; do
+              command -v "$tool" || echo "$tool: missing"
+            done
+            echo '~~~'
+          } | tee -a "$GITHUB_STEP_SUMMARY"

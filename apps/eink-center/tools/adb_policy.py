@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import subprocess
 import sys
 
@@ -52,7 +53,7 @@ class UsbShell:
         env = {k:v for k,v in os.environ.items() if k not in
                ("ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_ADDRESS", "ANDROID_ADB_SERVER_PORT", "ANDROID_SERIAL")}
         return subprocess.run(["adb", "-H", "localhost", "-P", "5037", *args],
-                              env=env, text=True, capture_output=True, timeout=8, check=True).stdout.strip()
+                              env=env, text=True, capture_output=True, timeout=8, check=True).stdout.rstrip("\r\n")
 
     def check_usb(self):
         rows = [line.split() for line in self.run("devices", "-l").splitlines()]
@@ -96,6 +97,11 @@ def restore(shell, values):
     if snapshot(shell) != values:
         raise RuntimeError("RESTORE INCOMPLETE: final readback differs")
 
+def observe():
+    print("Observe authorized device; press Enter to restore (120 second maximum): ", flush=True)
+    if select.select([sys.stdin], [], [], 120)[0]:
+        sys.stdin.readline()
+
 def trial(shell, desired, save_path, serial):
     desired = validate(desired)
     before = snapshot(shell)
@@ -112,7 +118,7 @@ def trial(shell, desired, save_path, serial):
         if snapshot(shell) != desired:
             raise RuntimeError("final property readback differs")
         print("Property readback matched; not evidence of waveform behavior.", flush=True)
-        input("Observe authorized device; press Enter to restore immediately: ")
+        observe()
     finally:
         restore(shell, before)
         print("Original property values restored and read back.")
@@ -126,7 +132,10 @@ def main():
         p.add_argument("--serial",required=True)
         p.add_argument("--authorized-usb",action="store_true",required=True)
         if mode!="read": p.add_argument("--snapshot",type=Path,required=True)
-        if mode=="trial": p.add_argument("--profile",choices=PRESETS,required=True)
+        if mode=="trial":
+            choice=p.add_mutually_exclusive_group(required=True)
+            choice.add_argument("--profile",choices=PRESETS)
+            choice.add_argument("--custom",type=Path,help="JSON object containing all 11 canonical string values")
     a=parser.parse_args()
     if a.mode=="profiles":
         for name, values in PRESETS.items(): print(name+"="+",".join(map(str,values)))
@@ -135,7 +144,10 @@ def main():
     if a.mode=="read": print(json.dumps(snapshot(shell),indent=2))
     elif a.mode=="trial":
         if not sys.stdin.isatty(): raise RuntimeError("interactive owner observation required")
-        trial(shell,preset(a.profile),a.snapshot,a.serial)
+        if a.custom is not None:
+            with a.custom.open() as stream: desired=validate(json.load(stream))
+        else: desired=preset(a.profile)
+        trial(shell,desired,a.snapshot,a.serial)
     else:
         with a.snapshot.open() as stream: data=json.load(stream)
         if data.get("serial")!=a.serial: raise ValueError("snapshot serial mismatch")

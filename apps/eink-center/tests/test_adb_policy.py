@@ -31,7 +31,7 @@ class Tests(unittest.TestCase):
     def test_restore_after_success_and_failure(self):
         for fail in (None,"contrast"):
             shell=Fake(); shell.fail=fail
-            with tempfile.TemporaryDirectory() as tmp, patch("builtins.input",return_value=""), contextlib.redirect_stdout(io.StringIO()):
+            with tempfile.TemporaryDirectory() as tmp, patch.object(p,"observe"), contextlib.redirect_stdout(io.StringIO()):
                 path=Path(tmp)/"snapshot.json"
                 if fail:
                     with self.assertRaises(RuntimeError): p.trial(shell,p.preset("FAST"),path,"fake")

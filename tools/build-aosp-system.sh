@@ -91,6 +91,10 @@ pw3_version=${PW3_BUILD_VERSION:-}
 mkdir -p /home/builder/pw3-build
 exec 9>/home/builder/pw3-build/aosp-build.lock
 flock -n 9 || { echo 'Another AOSP build is active; source copy was not changed.' >&2; exit 1; }
+pw3_host_arch=$(uname -m)
+case "$pw3_host_arch" in aarch64|x86_64) ;; *) echo 'Unsupported build host' >&2; exit 2 ;; esac
+pw3_jobs=${PW3_AOSP_JOBS:-6}
+[[ "$pw3_jobs" =~ ^[1-9][0-9]?$ ]] || { echo 'Invalid PW3_AOSP_JOBS' >&2; exit 2; }
 bash /mnt/port/tools/provision-native-jack.sh
 bash /mnt/port/tools/provision-native-clang.sh
 bash /mnt/port/tools/prepare-aosp-device.sh
@@ -189,7 +193,7 @@ sudo chroot /srv/aosp-x86 /usr/sbin/runuser -u builder -- /bin/bash -lc '
   lunch "pw3-$2"
   # Native host javac avoids the very slow emulated JVM bootstrap. Keep java
   # itself on the original x86 JDK for AOSP tools with x86 JNI dependencies.
-  export PATH="/opt/pw3-java-tools:$PATH"
+  if [[ "$6" == aarch64 ]]; then export PATH="/opt/pw3-java-tools:$PATH"; fi
   # Every image gets its own build date and number, hence fingerprint. Two parts,
   # both needed (Test V42, three builds):
   # 1. They are given to kati here, before the first make. Kati computes them when
@@ -213,15 +217,15 @@ sudo chroot /srv/aosp-x86 /usr/sbin/runuser -u builder -- /bin/bash -lc '
   rm -f out/target/product/pw3/root/default.prop
   # Package exclusions must not leave obsolete APKs in the staged system tree.
   # The supported target clears install outputs while retaining compiled objects.
-  if [[ "${1:-0}" == 1 ]]; then make -j6 installclean; fi
+  if [[ "${1:-0}" == 1 ]]; then make -j"$7" installclean; fi
   # Verify the boot entry, USB daemon/helper and full SELinux policy first.
-  make -j6 init adbd pw3-testfile-init pw3-init-check pw3-usb-check sepolicy
-  make -j6 systemimage
+  make -j"$7" init adbd pw3-testfile-init pw3-init-check pw3-usb-check sepolicy
+  make -j"$7" systemimage
   # Android 8.1 mkbootfs reads the staged system fs_config_files, but the ramdisk
   # upstream dependency list does not include it. Regenerate this reproducible
   # output after staging system so root-entry permissions cannot stay stale.
   rm -f out/target/product/pw3/ramdisk.img
-  make -j6 ramdisk
+  make -j"$7" ramdisk
   # Which module made each file of the image. A release has to hand out the source
   # of every copyleft file in it (collect-copyleft-sources.py), and the only thing
   # that says which module a file came from is this one; it has to come from the
@@ -234,8 +238,8 @@ sudo chroot /srv/aosp-x86 /usr/sbin/runuser -u builder -- /bin/bash -lc '
   # one left by an earlier build is never rewritten. The copy this found was a
   # week old, which is how collect-copyleft-sources.py came to refuse it.
   rm -f out/target/product/pw3/module-info.json
-  make -j6 out/target/product/pw3/module-info.json
-' pw3-aosp-build "$pw3_installclean" "$pw3_variant" "$pw3_keys" "$pw3_datetime" "$pw3_version"
+  make -j"$7" out/target/product/pw3/module-info.json
+' pw3-aosp-build "$pw3_installclean" "$pw3_variant" "$pw3_keys" "$pw3_datetime" "$pw3_version" "$pw3_host_arch" "$pw3_jobs"
 
 # Written only after a build that cleared the staged tree, and only once that
 # build succeeded: the stamp says "this tree was staged from these makefiles,

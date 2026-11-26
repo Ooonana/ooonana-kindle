@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Team 2 cloud build
+on:
+  push:
+    branches: [team/cloud-build]
+    paths:
+      - '.github/workflows/team-cloud-build.yml'
+      - 'tools/cloud/**'
+      - 'tools/build-kernel.sh'
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: 'Kernel and unpacker on hosted Linux, or full developer package on an approved cloud runner'
+        type: choice
+        options: [kernel, full]
+        default: kernel
+      confirm_free_quota:
+        description: 'I verified this run and its artifact storage cannot incur charges'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: team2-cloud-build
+  cancel-in-progress: false
+jobs:
+  kernel:
+    # Branch push never allocates a runner unless HQ explicitly enables the gate.
+    if: vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true' && (github.event_name == 'push' || (inputs.confirm_free_quota && inputs.stage == 'kernel'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare isolated build layout and host tools
+        run: bash tools/cloud/hosted-kernel.sh
+      - name: Build pinned kernel and static installer unpacker
+        run: sudo -u builder -H env PW3_KERNEL_JOBS=2 bash /mnt/port/tools/cloud/kernel-stage.sh
+      - name: Collect kernel and installer receipts
+        if: success()
+        run: |
+          mkdir -p "$RUNNER_TEMP/team2-output"
+          cp -a /mnt/build-share/android-core-kernel "$RUNNER_TEMP/team2-output/"
+          mkdir "$RUNNER_TEMP/team2-output/unpack"
+          cp /mnt/build-share/cloud-unpack/{pw3-unpack,build-result.json} "$RUNNER_TEMP/team2-output/unpack/"
+          cp /mnt/build-share/logs/cloud-host-packages.txt "$RUNNER_TEMP/team2-output/"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/team2-output/source-commit.txt"
+          cd "$RUNNER_TEMP/team2-output"
+          find . -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/team2-sums"
+          mv "$RUNNER_TEMP/team2-sums" SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: kernel-unpacker-${{ github.sha }}
+          path: ${{ runner.temp }}/team2-output/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - name: Preserve failure context in Actions log
+        if: failure()
+        run: |
+          df -h /mnt
+          for f in /mnt/build-share/logs/*; do
+            test -f "$f" || continue
+            echo "== $f =="
+            tail -n 50 "$f"
+          done
+  full:
+    # Never use a local computer. HQ must register a dedicated zero-cost cloud VM.
+    if: github.event_name == 'workflow_dispatch' && inputs.stage == 'full' && inputs.confirm_free_quota && vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true' && vars.CLOUD_BUILD_APPROVED_CLOUD_WORKER == 'true' && (github.ref == 'refs/heads/team/cloud-build' || github.ref == 'refs/heads/main')
+    runs-on: [self-hosted, linux, ooonana-cloud-only]
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify prepared cloud worker and build developer package
+        env:
+          CLOUD_VERSION: ci-${{ github.run_id }}-${{ github.run_attempt }}
+          PW3_KERNEL_JOBS: '2'
+          PW3_AOSP_JOBS: '2'
+        run: bash tools/cloud/full-stage.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: offline-userdebug-${{ github.sha }}-${{ github.run_attempt }}
+          path: /mnt/build-share/cloud-${{ github.run_id }}-${{ github.run_attempt }}/package/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0

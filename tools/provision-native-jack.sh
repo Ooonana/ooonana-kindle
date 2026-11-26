@@ -5,6 +5,12 @@
 set -euo pipefail
 [[ "$(uname -s)" == Linux && "$(hostname)" == lima-pw3 ]] || exit 1
 root=/srv/aosp-x86
+# Native amd64: use the already pinned AOSP JDK, without ARM64 binds/wrappers.
+if [[ $(uname -m) == x86_64 ]]; then
+  sudo chroot "$root" /usr/sbin/runuser -u builder -- /src/prebuilts/jdk/jdk8/linux-x86/bin/java -version
+  exit 0
+fi
+[[ $(uname -m) == aarch64 ]] || exit 2
 jdk=/usr/lib/jvm/java-8-openjdk-arm64
 test -x "$jdk/bin/java" || {
   echo 'Install the VM package openjdk-8-jdk-headless first.' >&2

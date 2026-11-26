@@ -30,3 +30,15 @@ jobs:
       - name: Synthetic ROM fixtures
         timeout-minutes: 1
         run: python3 tools/rom/test_edit_image.py
+      - name: Candidate intake fixtures
+        timeout-minutes: 2
+        run: python3 tools/rom/test_candidate_intake.py
+      - name: One-shot Alpha compatibility and asset inventory
+        if: github.event.action == 'opened' && github.head_ref == 'team/phase4-rom-next' && github.event.pull_request.head.repo.full_name == github.repository
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          lab=$(mktemp -d "$RUNNER_TEMP/alpha-compat.XXXXXX")
+          trap 'rm -rf "$lab"' EXIT
+          curl --fail --silent --show-error --location --connect-timeout 15 --max-time 90 --proto '=https' --proto-redir '=https' -o "$lab/reference.zst" https://github.com/hbyxabc/readom/releases/download/v0.1.0/readom-system-v0.1.0.img.zst
+          python3 tools/rom/test_candidate_intake.py --reference "$lab/reference.zst"

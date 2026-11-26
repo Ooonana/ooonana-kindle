@@ -21,7 +21,7 @@ def sha(data):
 def prepare(product, layout, config, expected_layout_sha=LAYOUT_SHA):
     if sha(layout.encode()) != expected_layout_sha:
         raise ValueError("launcher layout hash mismatch")
-    if product.splitlines().count(MODULE) != 1 or config.count(VERSION) != 1:
+    if product.splitlines().count(MODULE) != 1 or product.count(MODULE+"\n") != 1 or config.count(VERSION) != 1:
         raise ValueError("product/version anchor mismatch")
     root = ET.fromstring(layout)
     hits = [x for x in root if x.tag == "favorite" and x.get(NS+"packageName")==PACKAGE]
@@ -35,8 +35,14 @@ def prepare(product, layout, config, expected_layout_sha=LAYOUT_SHA):
         raise ValueError("exact launcher source block mismatch")
     updated = pattern.sub("",layout)
     after = ET.fromstring(updated)
-    expected = [ET.tostring(x) for x in root if x is not hits[0]]
-    if [ET.tostring(x) for x in after] != expected:
+    # ElementTree serializes the whitespace tail of each element too. That
+    # tail legitimately changes at the deletion boundary; compare the
+    # semantic content of every remaining row, including children/attributes.
+    def row(element):
+        return (element.tag, tuple(sorted(element.attrib.items())),
+                (element.text or "").strip(), tuple(row(x) for x in element))
+    expected = [row(x) for x in root if x is not hits[0]]
+    if [row(x) for x in after] != expected:
         raise ValueError("unrelated layout changed")
     return product.replace(MODULE+"\n","",1), updated, config.replace(VERSION,VERSION.replace(">2<",">3<"),1)
 

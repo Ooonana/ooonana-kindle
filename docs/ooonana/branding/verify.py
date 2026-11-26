@@ -105,9 +105,29 @@ class Branding(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             receipt = render(Path(tmp))
             print("BRANDING_RASTER_RECEIPT " + json.dumps(receipt, sort_keys=True), flush=True)
+            summary = os.environ.get("GITHUB_STEP_SUMMARY")
+            if summary:
+                with open(summary, "a", encoding="utf-8") as f:
+                    f.write("\n## Branding raster conversion receipt (candidate only)\n\n```json\n"
+                            + json.dumps(receipt, indent=2, sort_keys=True) + "\n```\n")
             self.assertEqual(set(receipt["files"]), {"icon.png","sleep-en.pgm","boot-preview.pgm"})
             with self.assertRaises(ValueError):
                 validate_pgm((Path(tmp) / "sleep-en.pgm").read_bytes()[:-1])
+
+    def test_integration_manifest(self):
+        manifest = json.loads((BRAND / "integration-manifest.json").read_text())
+        self.assertEqual(manifest["status"], "source-handoff-not-authorized-image-edit")
+        self.assertEqual(manifest["reference"]["raw_bytes"], 536870912)
+        ops = {op["id"]: op for op in manifest["operations"]}
+        self.assertEqual(set(ops), {"locale","keyboard","sleep","icon","boot","weread"})
+        self.assertEqual((ops["locale"]["before"],ops["locale"]["after"]), ("zh-CN","en-US"))
+        self.assertEqual(ops["locale"]["target"], "/build.prop")
+        self.assertEqual(ops["keyboard"]["status"], "blocked")
+        self.assertIsNone(ops["keyboard"]["after_sha256"])
+        self.assertIsNone(ops["sleep"]["after_sha256"])
+        self.assertEqual(ops["boot"]["status"], "preview-only")
+        self.assertEqual(ops["weread"]["status"], "prepared-source-transform-only")
+        self.assertTrue(all(op["gates"] for op in ops.values()))
 
     def test_identity_and_art(self):
         identity = json.loads((BRAND / "identity.json").read_text())

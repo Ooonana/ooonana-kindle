@@ -3,6 +3,7 @@
 """Enumerate checked-in default resource surfaces; not a compiled APK audit."""
 import argparse
 import json
+import os
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -35,10 +36,11 @@ def inventory(root=PW3):
     for path in sorted((root / "apps").rglob("*.java")):
         rel = str(path.relative_to(root))
         java.append(rel)
-        for token in JAVA_TOKEN.finditer(path.read_text(encoding="utf-8")):
+        text = path.read_text(encoding="utf-8")
+        for token in JAVA_TOKEN.finditer(text):
             value = token.group()
             if value.startswith(('"', "'")) and HAN.search(value):
-                findings.append(dict(path=rel, kind="java-literal", line=path.read_text(encoding="utf-8").count("\n", 0, token.start()) + 1, text=value))
+                findings.append(dict(path=rel, kind="java-literal", line=text.count("\n", 0, token.start()) + 1, text=value))
     return dict(scope="checked-in PW3 XML resources excluding Chinese qualifiers, app Java literals; not compiled APKs, binary glyphs, installer or external AOSP", xml_count=len(resources), java_count=len(java), xml_paths=resources, java_paths=java, findings=findings)
 
 def main():
@@ -47,6 +49,13 @@ def main():
     args = parser.parse_args()
     report = inventory()
     print(json.dumps(report, ensure_ascii=False, sort_keys=True))
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as f:
+            f.write("\n## Branding source inventory\n")
+            f.write("XML resources: %d; application Java files: %d; candidate findings: %d.\n" %
+                    (report["xml_count"], report["java_count"], len(report["findings"])))
+            f.write("\n```json\n" + json.dumps(report["findings"], ensure_ascii=False, indent=2) + "\n```\n")
     # Java literal hits are review candidates (input data, logs and hardcoded UI
     # are not semantically distinguishable by a lexer). XML default display
     # labels with Han characters must not silently regress.

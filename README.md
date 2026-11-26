@@ -15,7 +15,7 @@
 
 > [!IMPORTANT]
 > **Pre-release development. No Ooonana Kindle installation package is approved or published.**
-> Only Phases 1–3 are active. Do not install experimental artifacts before package verification and separately authorized hardware acceptance.
+> Only Phases 1–3 are active. Development progresses through software-ready milestones; physical Kindle testing is deferred until the integrated PW3 candidate is ready and separately authorized.
 
 ## Vision
 
@@ -39,7 +39,7 @@ The original Kindle operating system and recovery path must remain intact. This 
 | Root | Optional development access; production protections preserved |
 | Google services | Not included by default |
 | Future device | Paperwhite 4; Voyage and Oasis 1 also research candidates |
-| Development | Cloud-first, private GitHub, strict $0 budget |
+| Development | GitHub only (private repository and Actions), strict $0 budget |
 
 ## Current status
 
@@ -65,7 +65,7 @@ Our measured standard private GitHub runner has 2 vCPU, 7.7 GiB RAM and roughly 
 1. Pin Readom v0.1.0 reference assets and verify the exact bytes.
 2. Compile the kernel, ARM unpacker and other components independently where possible.
 3. Establish byte-identical, reproducible offline packaging of the original upstream baseline.
-4. Verify package integrity and physical device behavior before Ooonana-specific modifications.
+4. Verify package integrity and establish a reproducible software baseline before Ooonana-specific modifications. Defer physical device testing until the integrated candidate is ready.
 5. Develop individual components and safely regenerate package metadata for future modifications.
 6. Return to complete AOSP source compilation when sufficient free resources become available.
 
@@ -99,7 +99,7 @@ The inherited design reads device-specific proprietary waveform/calibration data
 
 ## Development roadmap
 
-The original eleven-phase roadmap remains authoritative. A checked item denotes a verified milestone, not merely work written. Unchecked items may have partial implementations or research already submitted. Detailed task breakdowns are planning targets. Only Phases 1–3 are active; Phase 4 and later implementation must wait for baseline acceptance. Safety, integrity and recovery gates required for baseline testing are not deferred.
+The original eleven-phase roadmap remains authoritative. A checked item denotes a verified milestone, not merely work written. Unchecked items may have partial implementations or research already submitted. Detailed task breakdowns are planning targets. Only Phases 1–3 are active; Phase 4 and later implementation require HQ approval of the preceding software-ready milestone, not physical acceptance. Automated checks and safety/integrity design gates remain active throughout. Physical tests remain unchecked until actually performed.
 
 <details open>
 <summary><strong>Phase 0 — Project foundation</strong> — Mostly complete</summary>
@@ -273,13 +273,17 @@ The original eleven-phase roadmap remains authoritative. A checked item denotes 
 
 Phase 5 will build upon Readom's existing `debug.pw3.epdc.*` runtime display properties. Quality/balanced/fast profiles, A2 where eligible, contrast, dithering, frontlight, ghosting management and per-app settings are goals. Authorized USB ADB is a promising testing method, but production shell/app permissions and compositor-coordinated full refresh still require verification. Maintain SELinux and USB authentication. See [deferred issue #5](https://github.com/Ooonana/ooonana-kindle/issues/5).
 
+### Development and testing gates
+
+**Owner direction (2026-11-26): GitHub-only development and deferred physical testing.** All development, compilation, automated verification, integration and packaging must use the private repository and GitHub Actions within the included $0 budget. No Local Coder, local compilation or external cloud workers. Continue the original roadmap sequentially: HQ may accept a software-ready baseline and authorize the next phase without physical testing; preserve separate reproducible milestone candidates and run automated tests throughout. Physical Kindle installation, boot, display, power, recovery and migration tests are deferred until the integrated initial PW3 feature set and test packages are ready, and require separate owner authorization. No hardware-dependent claim, stable release or device compatibility approval before actual acceptance. Investigate hardware-dependent unknowns now; report any blockers that cannot be resolved without a device or a full source build. Do not bypass integrity or security checks. Full AOSP reproduction remains a long-term objective subject to resource feasibility. Issue #5 remains Phase 5 backlog until HQ authorizes it. Keep Phase 9 other models as a separate future track, subject to access to hardware.
+
 ## Release plan
 
 Version numbers are provisional. No Ooonana release is approved yet.
 
 | Version | Goal | Status |
 | --- | --- | --- |
-| v0.0.1 | Working unchanged Readom-based baseline, allowing verified upstream binary reuse | In progress |
+| v0.0.1 | Software-ready unchanged Readom-based baseline, allowing verified upstream binary reuse; hardware acceptance deferred | In progress |
 | v0.1.0 Alpha | English, Ooonana branding, offline installation | Planned |
 | v0.2.0 Alpha | Advanced E Ink controls | Planned |
 | v0.3.0 Alpha | Launcher, apps and customization | Planned |
@@ -335,7 +339,7 @@ Keep the stock OS, bootloader, partition layout and library intact. The upstream
 
 ### Hardware acceptance checklist
 
-No Ooonana physical hardware tests are confirmed as passed.
+No Ooonana physical hardware tests are confirmed as passed. The owner wants one integrated physical testing campaign after the initial PW3 distribution, features, installer, update and recovery packages are prepared. Test the preserved baseline first, then progressively test later candidates. Do not declare a stable release until hardware acceptance succeeds.
 
 - [ ] Install from stock Kindle OS
 - [ ] Return to stock Kindle OS
@@ -370,10 +374,10 @@ Current instructions are in [issue #3](https://github.com/Ooonana/ooonana-kindle
 ### Development rules
 
 - Strict $0 budget. No paid resources, payment methods or assumed student benefits.
-- Keep repository private. No external workers, Local Coder, local compilation or large downloads without separate owner authorization.
+- Keep repository private. All development and compilation use GitHub and GitHub Actions only. No external workers, Local Coder or local compilation. The owner may separately authorize final physical testing and package transfer.
 - Expensive builds require explicit authorization and confirmed spending protection. Minimize redundant CI and artifact storage.
 - Separate branches, no unauthorized team merges to main.
-- Preserve baseline behavior until acceptance; follow the phase order.
+- Preserve baseline behavior until software acceptance; follow the phase order. Retain distinct versioned candidates and evidence. Hardware acceptance remains a separate final gate.
 - Report commits, PASS/FAIL/SKIP, provenance and blockers; no claims of unverified builds.
 - Do not commit keys, tokens, personal files or proprietary device-specific assets.
 - Preserve integrity checks, stock storage protections, authenticated USB debugging, SELinux and recovery.

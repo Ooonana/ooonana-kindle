@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Bounded source checks; never assert ROM or hardware success."""
 import json
+import os
+import subprocess
+import sys
+import tempfile
 import re
 import unittest
 import xml.etree.ElementTree as ET
@@ -59,6 +63,51 @@ class Branding(unittest.TestCase):
         subtype = ET.parse(IME / "res/xml/method.xml").getroot().find("subtype")
         self.assertEqual(subtype.get(ns + "isAsciiCapable"), "true")
         self.assertEqual(subtype.get(ns + "imeSubtypeLocale"), "zh_CN")
+
+    def test_keyboard_action_labels(self):
+        default = strings(IME / "res/values/strings.xml")
+        chinese = strings(IME / "res/values-zh-rCN/strings.xml")
+        for name in ["key_action_go","key_action_send","key_action_next","key_action_done","key_language_cn","key_language_en","key_symbols_cn","key_symbols_en"]:
+            self.assertTrue(default[name])
+            self.assertTrue(HAN.search(chinese[name]))
+        for name in ("skb_template1.xml", "skb_sym1.xml", "skb_sym2.xml"):
+            tree = ET.parse(IME / "res/xml" / name)
+            for node in tree.iter():
+                self.assertFalse(HAN.search(node.get("label", "")))
+        subprocess.run([sys.executable, str(BRAND / "inventory.py"), "--check"], check=True)
+
+    def test_removal_transform(self):
+        from prepare_weread_removal import prepare, sha, PACKAGE, ACTIVITY, MODULE, VERSION
+        layout = ('<favorites xmlns:launcher="http://schemas.android.com/apk/res-auto/com.android.launcher3">\n'
+                  '    <favorite launcher:packageName="other" launcher:className="other.Main" />\n'
+                  '    <favorite launcher:packageName="' + PACKAGE + '" launcher:className="' + ACTIVITY + '" />\n'
+                  '</favorites>\n')
+        digest = sha(layout.encode())
+        product = MODULE + "\nPRODUCT_PACKAGES += PinyinIME\n"
+        config = "<resources>" + VERSION + "</resources>"
+        new = prepare(product, layout, config, digest)
+        self.assertEqual(new[0], "PRODUCT_PACKAGES += PinyinIME\n")
+        self.assertNotIn(PACKAGE, new[1])
+        self.assertIn("other.Main", new[1])
+        self.assertIn(">3<", new[2])
+        for bad in ((product,layout,config,"wrong"), ("",layout,config,digest),
+                    (product,layout,config+config,digest)):
+            with self.assertRaises(ValueError):
+                prepare(*bad)
+
+    def test_runtime_conversion(self):
+        # Host test uses the existing runner only. No external downloads.
+        # Other hosts can still run source tests without ImageMagick unless
+        # they explicitly request the raster check.
+        if os.environ.get("GITHUB_ACTIONS") != "true" and os.environ.get("OOONANA_RENDER_TEST") != "1":
+            self.skipTest("runtime conversion requires GitHub runner or explicit opt-in")
+        from render_runtime import render, validate_pgm
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt = render(Path(tmp))
+            print("BRANDING_RASTER_RECEIPT " + json.dumps(receipt, sort_keys=True), flush=True)
+            self.assertEqual(set(receipt["files"]), {"icon.png","sleep-en.pgm","boot-preview.pgm"})
+            with self.assertRaises(ValueError):
+                validate_pgm((Path(tmp) / "sleep-en.pgm").read_bytes()[:-1])
 
     def test_identity_and_art(self):
         identity = json.loads((BRAND / "identity.json").read_text())

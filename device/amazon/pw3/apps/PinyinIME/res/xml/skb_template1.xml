@@ -73,23 +73,23 @@
        gives up, so that each column lines up with the one above it. -->
   <key id="1" start_pos_x="85.715%p" start_pos_y="75%p"
     width="14.285%p" height="25%p" code="66" key_type="1">
-    <toggle_state state_id="@string/toggle_enter_go" label="去往" code="66"/>
+    <toggle_state state_id="@string/toggle_enter_go" label="@string/key_action_go" code="66"/>
     <toggle_state state_id="@string/toggle_enter_search" code="66"
       icon="@drawable/search_icon"/>
-    <toggle_state state_id="@string/toggle_enter_send" label="发送" code="66"/>
-    <toggle_state state_id="@string/toggle_enter_next" label="下一个" code="66"/>
-    <toggle_state state_id="@string/toggle_enter_done" label="完成" code="66"/>
+    <toggle_state state_id="@string/toggle_enter_send" label="@string/key_action_send" code="66"/>
+    <toggle_state state_id="@string/toggle_enter_next" label="@string/key_action_next" code="66"/>
+    <toggle_state state_id="@string/toggle_enter_done" label="@string/key_action_done" code="66"/>
   </key>
 
   <!-- Enter key for phone keyboard.-->
   <key id="2" start_pos_x="75%p" start_pos_y="75%p"
     width="25%p" height="25%p" code="66" key_type="1">
-    <toggle_state state_id="@string/toggle_enter_go" label="去往" code="66"/>
+    <toggle_state state_id="@string/toggle_enter_go" label="@string/key_action_go" code="66"/>
     <toggle_state state_id="@string/toggle_enter_search" code="66"
       icon="@drawable/search_icon"/>
-    <toggle_state state_id="@string/toggle_enter_send" label="发送" code="66"/>
-    <toggle_state state_id="@string/toggle_enter_next" label="下一个" code="66"/>
-    <toggle_state state_id="@string/toggle_enter_done" label="完成" code="66"/>
+    <toggle_state state_id="@string/toggle_enter_send" label="@string/key_action_send" code="66"/>
+    <toggle_state state_id="@string/toggle_enter_next" label="@string/key_action_next" code="66"/>
+    <toggle_state state_id="@string/toggle_enter_done" label="@string/key_action_done" code="66"/>
   </key>
 
   <!-- Delete key.-->
@@ -107,10 +107,10 @@
 
   <!-- Language-switching key. -->
   <key id="6" start_pos_x="0%p" start_pos_y="75%p"
-      width="20%p" height="25%p" code="-2" label="中 文" key_type="1"
+      width="20%p" height="25%p" code="-2" label="@string/key_language_cn" key_type="1"
       repeat="true">
-      <toggle_state state_id="@string/toggle_en_lower" label="英 文" code="-2"/>
-      <toggle_state state_id="@string/toggle_en_upper" label="英 文" code="-2"/>
+      <toggle_state state_id="@string/toggle_en_lower" label="@string/key_language_en" code="-2"/>
+      <toggle_state state_id="@string/toggle_en_upper" label="@string/key_language_en" code="-2"/>
   </key>
 
   <!-- Period key(English mode). -->

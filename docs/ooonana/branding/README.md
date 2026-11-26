@@ -41,3 +41,7 @@ HQ: approve artwork, user-facing name, English first boot and removal policy. No
 Host CI runs python3 docs/ooonana/branding/verify.py through the existing test runner. It checks the source locale, exact translated resource IDs, absence of Han characters in inspected default strings, retained Chinese locale values, keyboard mode defaults and asset metadata. It cannot certify all UI strings or runtime behavior.
 
 Future acceptance: inspect compiled locale and resource coverage, fresh and existing data boot separately, type English Wi-Fi password and ordinary text, toggle Chinese, check numeric fields, launcher/web search with and without network, recovery labels, correct portrait PGM display and package integrity. Physical acceptance deferred. The upstream reference is retained; no image, signing key, boot config, release or device data was changed by this branch.
+
+## Continuation
+
+See [continuation](continuation.md) and [integration manifest](integration-manifest.json) for the expanded keyboard inventory, staged WeRead removal, runtime raster tool and Team 3 gates.

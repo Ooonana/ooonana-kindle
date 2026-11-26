@@ -1,0 +1,126 @@
+{
+  "schema": 1,
+  "status": "source-handoff-not-authorized-image-edit",
+  "reference": {
+    "raw_bytes": 536870912,
+    "raw_sha256": "968ca8e2b358107a17757770f80cc4291809d9bda0657753b6b5c3e5de74371a"
+  },
+  "operations": [
+    {
+      "id": "locale",
+      "status": "team3-verified-contract-only",
+      "target": "/build.prop",
+      "before_sha256": "a808e23760e43ade72a1fc317a7959f20457ff67e75c4987ee9b3e59852e4aa7",
+      "after_sha256": "e3d1b71b79eaa5d00fcb3b601c16a3ab3764838f2fee1028fb89c608accdda3a",
+      "key": "ro.product.locale",
+      "before": "zh-CN",
+      "after": "en-US",
+      "original_asset_commit": "e8573e1ca8bccb236f24366de7a63e08be32ce04",
+      "owner": "Team 3",
+      "gates": [
+        "same-job image verifier",
+        "boot/installer binding",
+        "preserve user locale"
+      ]
+    },
+    {
+      "id": "keyboard",
+      "status": "blocked",
+      "package": "com.android.inputmethod.pinyin",
+      "source": "device/amazon/pw3/apps/PinyinIME",
+      "source_certificate_class": "shared",
+      "dependencies": [
+        "libjni_pinyinime",
+        "com.android.inputmethod.pinyin.lib",
+        "uncompressed .dat/.dict"
+      ],
+      "image_path": null,
+      "before_sha256": null,
+      "after_sha256": null,
+      "owner": "Team 2 + Team 3",
+      "gates": [
+        "actual path/hash/signer/ABI/dex/odex/vdex inventory",
+        "API27 compilation receipt",
+        "compatible signer and ART closure",
+        "fresh/retained data keyboard test"
+      ]
+    },
+    {
+      "id": "sleep",
+      "status": "raster-candidate-only",
+      "source": "docs/ooonana/branding/art/sleep.svg",
+      "generated": "sleep-en.pgm",
+      "target": "/usr/share/pw3/sleep-en.pgm",
+      "device_path": "/system/usr/share/pw3/sleep-en.pgm",
+      "format": "P5 1072 1448 255",
+      "before_sha256": null,
+      "after_sha256": null,
+      "gates": [
+        "final visual approval",
+        "raster receipt",
+        "original metadata/hash and supported filesystem edit",
+        "same-job integrity bindings"
+      ],
+      "preserve": [
+        "sleep-zh.pgm",
+        "sleep-glyphs.pgm",
+        "sleep-glyphs.txt"
+      ]
+    },
+    {
+      "id": "icon",
+      "status": "raster-candidate-only",
+      "source": "docs/ooonana/branding/art/icon.svg",
+      "generated": "icon.png",
+      "image_path": null,
+      "gates": [
+        "HQ approval",
+        "choose owning display resource and signing closure"
+      ]
+    },
+    {
+      "id": "boot",
+      "status": "preview-only",
+      "source": "docs/ooonana/branding/art/boot.svg",
+      "generated": "boot-preview.pgm",
+      "target": "boot/handoff-init/start-picture.h",
+      "gates": [
+        "coordinated installer BOOT text-block generator",
+        "matching RLE geometry and installer screen",
+        "regenerate and validate boot bindings"
+      ]
+    },
+    {
+      "id": "weread",
+      "status": "prepared-source-transform-only",
+      "package": "org.readom.wereadinstaller",
+      "module": "WeReadInstaller",
+      "allowlist": "/etc/permissions/privapp-permissions-wereadinstaller.xml",
+      "apk_path": null,
+      "odex_vdex_paths": null,
+      "launcher_source": "res/xml/default_workspace_pw3.xml",
+      "launcher_config": "res/values/config.xml",
+      "layout_sha256": "c7d6b08da4b41d4c7448d9b315fd791821199aca2869832ae351e35660c70343",
+      "layout_version_before": 2,
+      "layout_version_after": 3,
+      "remove_component": "org.readom.wereadinstaller.StatusActivity",
+      "owner": "Team 3 + Team 2",
+      "gates": [
+        "actual package/permission/dex dependency inventory",
+        "verified APK removal and launcher build/signing",
+        "fresh layout validation",
+        "retained-data targeted stale component cleanup, never reset workspace",
+        "preserve user-installed Tencent WeRead and books",
+        "same-job integrity bindings"
+      ]
+    }
+  ],
+  "prohibited": [
+    "device identity changes",
+    "signer bypass",
+    "SELinux weakening",
+    "data deletion",
+    "unapproved image or boot changes"
+  ],
+  "notes": "Nulls are blockers, not wildcards. This is not a Team 3 executable image edit manifest; only its separately pinned locale operation can be considered."
+}

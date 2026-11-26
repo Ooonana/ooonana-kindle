@@ -58,4 +58,12 @@
     <string name="setting_others">Other settings</string>
     <string name="setting_others_summary">Dictionary sync and more</string>
 
+    <string name="key_action_go">Go</string>
+    <string name="key_action_send">Send</string>
+    <string name="key_action_next">Next</string>
+    <string name="key_action_done">Done</string>
+    <string name="key_language_cn">CN</string>
+    <string name="key_language_en">EN</string>
+    <string name="key_symbols_cn">CN sym</string>
+    <string name="key_symbols_en">EN sym</string>
 </resources>

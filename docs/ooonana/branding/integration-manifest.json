@@ -46,6 +46,34 @@
       ]
     },
     {
+      "id": "english-ime",
+      "status": "standalone-source-only",
+      "source": "docs/ooonana/branding/english-ime/",
+      "package": "org.ooonana.inputmethod.english",
+      "min_sdk": 27,
+      "target_sdk": 27,
+      "privileged": false,
+      "default_ime": false,
+      "image_path": null,
+      "unsigned_apk_sha256": null,
+      "signed_apk_sha256": null,
+      "signing_cert_sha256": null,
+      "owner": "Team 2 + Team 3",
+      "gates": [
+        "HQ-approved free quota and independent signing key",
+        "pinned SDK API27 and build-tools",
+        "aapt and apksigner verification",
+        "normal app and original PinyinIME preserved",
+        "fresh and retained data user selection",
+        "separate image candidate with metadata and integrity verification"
+      ],
+      "preserve": [
+        "com.android.inputmethod.pinyin",
+        "existing IME selection",
+        "user data"
+      ]
+    },
+    {
       "id": "sleep",
       "status": "raster-candidate-only",
       "source": "docs/ooonana/branding/art/sleep.svg",

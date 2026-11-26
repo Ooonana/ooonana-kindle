@@ -25,3 +25,7 @@ The existing host test suite runs raster conversion in GitHub Actions and delete
 integration-manifest.json pins verified reference and locale before/after hashes from Team 3, and enumerates the blocked operations with exact known source/runtime paths and acceptance gates. Null paths/hashes denote evidence not available, never a wildcard. Only the independent Team 3 property-edit manifest is executable. Source and artwork changes do not authorize image changes. Team 5 owns Phase 5 E Ink behavior; retain the monochrome mark, panel dimensions, white top status region and existing privacy behavior, and coordinate visual changes through HQ.
 
 The GitHub Actions step summary records the source inventory findings and raster receipt even when the host test runner suppresses successful subprocess output. A successful scratch conversion is not final visual approval or a persisted artifact.
+
+## Independent English IME fallback
+
+HQ directed retaining the original shared-signed PinyinIME and using a separate APK if necessary. The independent source candidate under english-ime/ uses its own package org.ooonana.inputmethod.english, public API 27, no requested permissions or native dependencies, an explicit English subtype, and non-default selection. The host tests compile the pure Java layout model, not the APK; all printable ASCII and numeric layout coverage are checked. Original PinyinIME and user settings remain untouched. Team 2 owns pinned SDK packaging and independent signing under the closed quota gate. This is a later-candidate option, not Alpha 001 scope.

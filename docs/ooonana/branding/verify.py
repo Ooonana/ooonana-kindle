@@ -114,15 +114,47 @@ class Branding(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_pgm((Path(tmp) / "sleep-en.pgm").read_bytes()[:-1])
 
+    def test_independent_english_ime(self):
+        app = BRAND / "english-ime"
+        ns = "{http://schemas.android.com/apk/res/android}"
+        manifest = ET.parse(app / "AndroidManifest.xml").getroot()
+        self.assertEqual(manifest.get("package"), "org.ooonana.inputmethod.english")
+        self.assertIsNone(manifest.get(ns+"sharedUserId"))
+        self.assertFalse(manifest.findall("uses-permission"))
+        sdk = manifest.find("uses-sdk")
+        self.assertEqual((sdk.get(ns+"minSdkVersion"),sdk.get(ns+"targetSdkVersion")),("27","27"))
+        application = manifest.find("application")
+        self.assertEqual(application.get(ns+"allowBackup"),"false")
+        self.assertEqual(len(list(application)),1)
+        service = application.find("service")
+        self.assertEqual(service.get(ns+"permission"), "android.permission.BIND_INPUT_METHOD")
+        method = ET.parse(app / "res/xml/method.xml").getroot()
+        self.assertEqual(method.get(ns+"isDefault"), "false")
+        subtype = method.find("subtype")
+        self.assertEqual(subtype.get(ns+"imeSubtypeLocale"), "en_US")
+        self.assertEqual(subtype.get(ns+"isAsciiCapable"), "true")
+        pkg = Path("org/ooonana/inputmethod/english")
+        source = app / "src" / pkg
+        service_source = (source / "EnglishImeService.java").read_text()
+        for forbidden in ("getTextBeforeCursor", "getTextAfterCursor", "getSelectedText", "android.util.Log", "java.net.", "Settings.Secure.put", "Runtime.getRuntime"):
+            self.assertNotIn(forbidden, service_source)
+        if os.environ.get("GITHUB_ACTIONS") == "true" or os.environ.get("OOONANA_IME_HOST_TEST") == "1":
+            with tempfile.TemporaryDirectory() as tmp:
+                subprocess.run(["javac","-encoding","UTF-8","-d",tmp,str(source/"KeyLayout.java"),
+                                str(app/"tests"/pkg/"KeyLayoutTest.java")],check=True)
+                subprocess.run(["java","-cp",tmp,"org.ooonana.inputmethod.english.KeyLayoutTest"],check=True)
+
     def test_integration_manifest(self):
         manifest = json.loads((BRAND / "integration-manifest.json").read_text())
         self.assertEqual(manifest["status"], "source-handoff-not-authorized-image-edit")
         self.assertEqual(manifest["reference"]["raw_bytes"], 536870912)
         ops = {op["id"]: op for op in manifest["operations"]}
-        self.assertEqual(set(ops), {"locale","keyboard","sleep","icon","boot","weread"})
+        self.assertEqual(set(ops), {"locale","keyboard","english-ime","sleep","icon","boot","weread"})
         self.assertEqual((ops["locale"]["before"],ops["locale"]["after"]), ("zh-CN","en-US"))
         self.assertEqual(ops["locale"]["target"], "/build.prop")
         self.assertEqual(ops["keyboard"]["status"], "blocked")
+        self.assertEqual(ops["english-ime"]["status"], "standalone-source-only")
+        self.assertIsNone(ops["english-ime"]["signed_apk_sha256"])
         self.assertIsNone(ops["keyboard"]["after_sha256"])
         self.assertIsNone(ops["sleep"]["after_sha256"])
         self.assertEqual(ops["boot"]["status"], "preview-only")

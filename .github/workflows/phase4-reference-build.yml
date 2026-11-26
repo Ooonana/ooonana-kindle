@@ -7,10 +7,14 @@ on:
         type: boolean
         default: false
         description: 'Owner confirmed remaining included usage and hard zero overage'
+      edit_manifest:
+        type: string
+        default: ''
+        description: 'Reviewed repository JSON path (empty = unchanged control; requires Team 3 editor and distinct incremental)'
       upload_control:
         type: boolean
         default: false
-        description: 'Owner separately confirmed storage quota for one-day control ZIP'
+        description: 'Owner separately confirmed storage quota for one-day candidate ZIP'
 permissions:
   contents: read
 concurrency:
@@ -25,12 +29,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Rebuild control launcher and payload from verified upstream inputs
+      - name: Rebuild launcher and payload from verified upstream inputs
+        env:
+          PHASE4_EDIT_MANIFEST: ${{ inputs.edit_manifest }}
         run: bash tools/cloud/measure.sh reference timeout 17m bash tools/cloud/phase4-hosted.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: inputs.upload_control
         with:
-          name: phase4-control-${{ github.sha }}
+          name: phase4-reference-${{ github.sha }}-${{ github.run_id }}
           path: /mnt/build-share/phase4/delivery/*.zip
           if-no-files-found: error
           retention-days: 1

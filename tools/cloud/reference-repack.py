@@ -111,15 +111,17 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--reference",type=Path,required=True,help="directory with exact upstream pair")
     p.add_argument("--output",type=Path,required=True)
-    p.add_argument("--candidate",type=Path,help="Team 3 candidate raw image (not yet enabled)")
+    p.add_argument("--edit-manifest",type=Path,help="Reviewed in-tree Team 3 property edit manifest (requires integrated verifier)")
     p.add_argument("--version",required=True)
     p.add_argument("--zstd-archive",type=Path,required=True)
     p.add_argument("--ca-bundle",type=Path,required=True)
     a=p.parse_args()
     b.need(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted" and os.geteuid()!=0,"hosted builder only")
-    # No external receipt is accepted as a substitute for verifying modifications.
-    # Team 3 must integrate a reviewed in-job verifier for changed-image inputs.
-    b.need(a.candidate is None,"modified image lane disabled pending Team 3 in-job metadata/signature/diff verifier")
+    # Never accept a premodified binary or a caller-provided verification receipt.
+    # The reviewed Team 3 editor must generate and verify the image in this job.
+    if a.edit_manifest:
+        b.need((ROOT/"tools/rom/edit_image.py").is_file(),"Team 3 verified editor not integrated")
+        b.need(a.edit_manifest.resolve().is_relative_to(ROOT) and not a.edit_manifest.is_symlink(),"manifest must be reviewed in checkout")
     source=a.reference.resolve()
     out=a.output.resolve()
     b.need(re.fullmatch(r"/[A-Za-z0-9_./-]+",str(out)), "scratch path")
@@ -145,6 +147,29 @@ def main():
     b.need(bytes.fromhex(data_sha) in original_release,"original data raw binding")
     ext4_check(data_raw,b.DATA_SIZE,empty=True)
     data_raw.unlink()
+    edit_receipt=None
+    if a.edit_manifest:
+        # Import reviewed Team 3 implementation, execute it against the exact pinned source.
+        editor=load("rom_editor",ROOT/"tools/rom/edit_image.py")
+        reviewed=editor.read_manifest(a.edit_manifest)
+        asset=reviewed["asset_commit"]
+        b.need(re.fullmatch("[0-9a-f]{40}",asset),"invalid asset commit")
+        run("git","-c","safe.directory="+str(ROOT),"-C",ROOT,"merge-base","--is-ancestor",asset,"HEAD")
+        candidate=out/"candidate.raw.img"
+        edit_receipt=editor.edit_image(raw,reviewed,candidate,b.RAW_SHA,b.RAW_SIZE)
+        candidate_sha=b.file_sha(candidate)
+        b.need(edit_receipt["kind"]=="reference-derived-image" and edit_receipt["base_raw_sha256"]==b.RAW_SHA and
+               edit_receipt["raw_sha256"]==candidate_sha and candidate_sha!=b.RAW_SHA and
+               edit_receipt["whole_image_diff_verified"] is True and edit_receipt["filesystem_metadata_unchanged"] is True and
+               edit_receipt["apk_bytes_unchanged"] is True and edit_receipt["installer_bound"] is False,
+               "Team 3 image evidence")
+        ext4_check(candidate,b.RAW_SIZE)
+        b.need(boot_hash(candidate,out/"candidate-boot")==boot and
+               module_hashes(candidate,out/"candidate-modules")==module_digests,"boot or kernel modules changed")
+        b.need(launcher.build_incremental(candidate,candidate_sha)!=launcher.build_incremental(raw,raw_sha),
+               "changed image needs a distinct ro.build.version.incremental; Team 3 must extend verified edit lane")
+        b.need(b.file_sha(raw)==b.RAW_SHA,"reference changed")
+        raw,raw_sha=candidate,candidate_sha
     epoch=int(subprocess.check_output(["git","-c","safe.directory="+str(ROOT),"-C",str(ROOT),"show","-s","--format=%ct","HEAD"],text=True))
     manifest=emit_manifest(raw,raw_sha,template,data_sha,boot,a.version,epoch,out/"payload")
     system=manifest["files"]["system"]
@@ -155,7 +180,7 @@ def main():
     confpath.write_text("".join(f"{k}={v}\n" for k,v in conf.items()))
     fonts=out/"fonts";fonts.mkdir()
     for n in ("NotoSansCJK-Regular.ttc","Roboto-Regular.ttf","Roboto-Medium.ttf"):
-        dump(raw,"/fonts/"+n,fonts/n)
+        dump(out/"system.raw.img","/fonts/"+n,fonts/n)
     screens=out/"screens"
     run(sys.executable,ROOT/"installer/screens/render_screens.py","--manifest",out/"payload/manifest.json",
         "--profile",ROOT/"boot/profiles/pw3-5.16.2.1.1.json","--cjk-font",fonts/"NotoSansCJK-Regular.ttc",
@@ -175,23 +200,27 @@ def main():
            receipt["installer"]["payload"]=={k:system[k] for k in ("name","bytes","sha256")} and
            receipt["installer"]["boot_image_sha256"]==boot,"launcher receipt")
     # Run independently compiled unpacker on the actual generated system/data manifest.
+    (out/"qemu-unpack").mkdir()
     run(sys.executable,ROOT/"installer/unpack/test_unpack.py","/mnt/build-share/cloud-unpack/pw3-unpack",
         "--payload",out/"payload","--scratch",out/"qemu-unpack",timeout=240)
     # Check compiled object carries regenerated metadata, not just a generated header.
     helper=(out/"launcher/helper").read_bytes()
-    release=b.elf_symbols(helper,{"pw3_release"})["pw3_release"]
+    symbols=b.elf_symbols(helper,b.SYMBOLS)
+    release=symbols["pw3_release"]
+    for n in ("module_payload","kernel_payload","public_initramfs_payload","pw3_data_template"):
+        b.need(symbols[n]==data[b.SYMBOLS[n]],"regenerated helper changed original boot/data input: "+n)
     for digest in (system["sha256"],raw_sha,data_sha,manifest["files"]["data"]["sha256"],boot):
         b.need(bytes.fromhex(digest) in release,"regenerated release object digest")
     b.need(system["name"].encode()+b"\0" in helper and confpath.read_bytes()+b"\0" in helper,"regenerated filename/config literal")
     b.need(b.file_sha(raw)==raw_sha,"raw image mutated")
     deliver=out/"delivery";deliver.mkdir()
-    provenance={"schema":1,"kind":"reference-derived-control-repack","source_commit":os.environ.get("GITHUB_SHA"),
+    provenance={"schema":1,"kind":"reference-derived-edited-repack" if edit_receipt else "reference-derived-control-repack","source_commit":os.environ.get("GITHUB_SHA"),
         "upstream_system_sha256":b.RAW_SHA,"raw_sha256":raw_sha,"kernel_and_initramfs":"verified upstream reused",
         "launcher":"source-compiled","aosp_compiled":False,"kernel_compiled":False,"physical_boot_verified":False,
-        "functional_changes":False,"kernel_modules":module_digests,"boot_image_sha256":boot,
+        "functional_changes":edit_receipt is not None,"image_edit_receipt":edit_receipt,"kernel_modules":module_digests,"boot_image_sha256":boot,
         "reference_bindings":record,"launcher_receipt":receipt,"manifest":manifest}
     metadata=(json.dumps(provenance,indent=2,sort_keys=True)+"\n").encode()
-    archive=deliver/(a.version+"-control-NOT-A-RELEASE.zip")
+    archive=deliver/(a.version+("-edited" if edit_receipt else "-control")+"-NOT-A-RELEASE.zip")
     members={"documents/Readom.sh":first,"documents/"+system["name"]:out/"payload"/system["name"],
              "manifest.json":out/"payload/manifest.json","pw3-preinit.conf":confpath}
     def info(n):
@@ -209,7 +238,7 @@ def main():
             with z.open(n) as s: b.need(hashlib.file_digest(s,"sha256").hexdigest()==b.file_sha(f),"ZIP member hash")
         b.need(z.read("PROVENANCE.json")==metadata and z.read("SHA256SUMS")==sums.encode(),"ZIP metadata")
     b.need(archive.stat().st_size<=220*1024*1024,"artifact size cap")
-    print("REFERENCE_CONTROL_REPACK_PASS "+json.dumps({"archive":archive.name,"bytes":archive.stat().st_size,"sha256":b.file_sha(archive),
+    print(("REFERENCE_EDITED_REPACK_PASS " if edit_receipt else "REFERENCE_CONTROL_REPACK_PASS ")+json.dumps({"archive":archive.name,"bytes":archive.stat().st_size,"sha256":b.file_sha(archive),
                                                        "system_sha256":raw_sha,"launcher_sha256":b.file_sha(first)}))
 
 if __name__=="__main__":

@@ -55,7 +55,7 @@
     <string name="setting_enabled">On</string>
     <string name="setting_disabled">Off</string>
 
-    <string name="setting_others">其它设置</string>
-    <string name="setting_others_summary">词典同步等</string>
+    <string name="setting_others">Other settings</string>
+    <string name="setting_others_summary">Dictionary sync and more</string>
 
 </resources>

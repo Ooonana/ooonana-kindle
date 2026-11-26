@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Phase 4 reference-derived packaging
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_free_quota:
+        type: boolean
+        default: false
+        description: 'Owner confirmed remaining included usage and hard zero overage'
+      upload_control:
+        type: boolean
+        default: false
+        description: 'Owner separately confirmed storage quota for one-day control ZIP'
+permissions:
+  contents: read
+concurrency:
+  group: phase4-reference-build
+  cancel-in-progress: false
+jobs:
+  control:
+    if: inputs.confirm_free_quota && vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true' && (github.ref == 'refs/heads/team/phase4-build' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Rebuild control launcher and payload from verified upstream inputs
+        run: bash tools/cloud/measure.sh reference timeout 17m bash tools/cloud/phase4-hosted.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: inputs.upload_control
+        with:
+          name: phase4-control-${{ github.sha }}
+          path: /mnt/build-share/phase4/delivery/*.zip
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0

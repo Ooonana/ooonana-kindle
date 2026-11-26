@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Build real payload/launcher metadata from a pinned upstream image, not an AOSP receipt."""
+import argparse
+import datetime
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[2]
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+b = load("bindings", ROOT/"tools/cloud/reference-bindings.py")
+payload = load("payload_builder", ROOT/"installer/build_payload.py")
+launcher = load("launcher_builder", ROOT/"boot/build_launcher.py")
+def run(*args, **kw):
+    return subprocess.run([str(x) for x in args], check=True, **kw)
+
+def dump(img, path, dest):
+    # Both command path and target name are controlled, never user debugfs commands.
+    b.need(re.fullmatch(r"/[A-Za-z0-9_./-]+", path) and not {"..","."}.intersection(path.split("/")), "unsafe image path")
+    b.need(re.fullmatch(r"/[A-Za-z0-9_./-]+", str(dest)), "unsafe scratch path")
+    run("debugfs", "-R", "dump "+path+" "+str(dest), img, stdout=subprocess.DEVNULL)
+    b.need(dest.is_file() and dest.stat().st_size > 0, "missing image file: "+path)
+
+def tree_dump(img, name, dest):
+    dest.mkdir()
+    b.need(re.fullmatch(r"/[A-Za-z0-9_./-]+", str(dest)), "unsafe scratch path")
+    run("debugfs", "-R", "rdump "+name+" "+str(dest), img, stdout=subprocess.DEVNULL)
+    d = dest / name.rsplit("/",1)[-1]
+    b.need(d.is_dir() and not d.is_symlink(), "missing image tree: "+name)
+    return d
+
+def boot_hash(img, scratch):
+    folder = tree_dump(img, "/framework/arm", scratch)
+    files = sorted(folder.glob("boot*"))
+    b.need(bool(files) and all(p.is_file() and not p.is_symlink() for p in files), "boot files")
+    h = hashlib.sha256()
+    for p in files:
+        h.update(f"{p.name} {b.file_sha(p)}\n".encode())
+    return h.hexdigest()
+
+def module_hashes(img, scratch):
+    folder = tree_dump(img, "/vendor/lib/modules", scratch)
+    fs = sorted(folder.glob("*.ko"))
+    b.need(bool(fs) and all(p.is_file() and not p.is_symlink() for p in fs), "kernel modules")
+    return {p.name:b.file_sha(p) for p in fs}
+
+def bounded_unpack(packed, raw, size, digest=None):
+    h = hashlib.sha256()
+    count = 0
+    with raw.open("xb") as out, subprocess.Popen(["zstd", "-q", "-d", "-c", str(packed)], stdout=subprocess.PIPE) as proc:
+        try:
+            for block in iter(lambda: proc.stdout.read(1<<20), b""):
+                count += len(block)
+                b.need(count <= size, "decompressed size exceeds expected")
+                out.write(block)
+                h.update(block)
+        except BaseException:
+            proc.kill()
+            raise
+        b.need(proc.wait() == 0 and count == size and (digest is None or h.hexdigest() == digest), "decompressed bytes/hash")
+    return h.hexdigest()
+
+def ext4_check(raw, size, empty=False):
+    b.need(raw.stat().st_size == size, "raw size")
+    with raw.open("rb") as f:
+        f.seek(1024)
+        sb=f.read(1024)
+    b.need(sb[56:58] == b"\x53\xef", "ext4 magic")
+    n, blocks=struct.unpack_from("<II",sb)
+    block_size=1024 << struct.unpack_from("<I",sb,24)[0]
+    b.need(block_size == 4096 and blocks*block_size == size, "ext4 geometry")
+    if empty:
+        b.need(n-struct.unpack_from("<I",sb,16)[0] == 11, "nonempty data template")
+    run("e2fsck", "-fn", raw, timeout=90)
+
+def emit_manifest(raw, raw_sha, template, data_sha, boot, version, epoch, out):
+    b.need(re.fullmatch(r"phase4-[a-z0-9-]{1,32}",version), "candidate version")
+    out.mkdir()
+    packed=out/f"readom-system-{version}.img.zst"
+    data=out/f"readom-data-{version}.img.zst"
+    # Single-thread and explicit max window; verify the resulting frame.
+    run("zstd","-q","-19","-T1","--long=23","-o",packed,raw,timeout=240)
+    listing=subprocess.check_output(["zstd","-lv",str(packed)],text=True,stderr=subprocess.STDOUT)
+    match=re.search(r"Window Size: .*\((\d+) B\)",listing)
+    b.need(match is not None and int(match.group(1)) <= 8<<20,"zstd window")
+    shutil.copyfile(template,data)
+    manifest={"schema":4,"version":version,"built_utc":datetime.datetime.fromtimestamp(epoch,datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "built":epoch,"data_format":1,"boot_image_sha256":boot,
+              "files":{"system":payload.entry(packed,raw,raw_sha),
+                       "data":{"name":data.name,"bytes":data.stat().st_size,"sha256":b.file_sha(data),
+                               "unpacked_bytes":b.DATA_SIZE,"unpacked_sha256":data_sha,"format":"zstd"}}}
+    (out/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
+    return manifest
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--reference",type=Path,required=True,help="directory with exact upstream pair")
+    p.add_argument("--output",type=Path,required=True)
+    p.add_argument("--candidate",type=Path,help="Team 3 candidate raw image (not yet enabled)")
+    p.add_argument("--version",required=True)
+    p.add_argument("--zstd-archive",type=Path,required=True)
+    p.add_argument("--ca-bundle",type=Path,required=True)
+    a=p.parse_args()
+    b.need(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted" and os.geteuid()!=0,"hosted builder only")
+    # No external receipt is accepted as a substitute for verifying modifications.
+    # Team 3 must integrate a reviewed in-job verifier for changed-image inputs.
+    b.need(a.candidate is None,"modified image lane disabled pending Team 3 in-job metadata/signature/diff verifier")
+    source=a.reference.resolve()
+    out=a.output.resolve()
+    b.need(re.fullmatch(r"/[A-Za-z0-9_./-]+",str(out)), "scratch path")
+    b.need(shutil.disk_usage(out.parent).free >= 6<<30,"need 6 GiB available scratch")
+    out.mkdir(parents=False,exist_ok=False)
+    original=source/b.LAUNCHER
+    compressed=source/"readom-system-v0.1.0.img.zst"
+    b.need(compressed.stat().st_size==b.PACKED_SIZE and b.file_sha(compressed)==b.PACKED_SHA,"packed reference pin")
+    data, record=b.extract(original)
+    bindings=out/"bindings"; bindings.mkdir()
+    for n,v in data.items(): (bindings/n).write_bytes(v)
+    (bindings/"reference-bindings.json").write_text(json.dumps(record,indent=2,sort_keys=True)+"\n")
+    raw=out/"system.raw.img"
+    raw_sha=bounded_unpack(compressed,raw,b.RAW_SIZE,b.RAW_SHA)
+    ext4_check(raw,b.RAW_SIZE)
+    boot=boot_hash(raw,out/"boot-files")
+    module_digests=module_hashes(raw,out/"modules")
+    original_release=data["original-release-struct.bin"]
+    b.need(bytes.fromhex(boot) in original_release,"original ART boot binding")
+    data_raw=out/"data.raw.img"
+    template=bindings/"data-template.img.zst"
+    data_sha=bounded_unpack(template,data_raw,b.DATA_SIZE)
+    b.need(bytes.fromhex(data_sha) in original_release,"original data raw binding")
+    ext4_check(data_raw,b.DATA_SIZE,empty=True)
+    data_raw.unlink()
+    epoch=int(subprocess.check_output(["git","-c","safe.directory="+str(ROOT),"-C",str(ROOT),"show","-s","--format=%ct","HEAD"],text=True))
+    manifest=emit_manifest(raw,raw_sha,template,data_sha,boot,a.version,epoch,out/"payload")
+    system=manifest["files"]["system"]
+    conf=b.fields(data["pw3-preinit-original.conf"].decode())
+    conf["system_sha256"]=raw_sha
+    conf["system_size"]=str(raw.stat().st_size)
+    confpath=out/"pw3-preinit.conf"
+    confpath.write_text("".join(f"{k}={v}\n" for k,v in conf.items()))
+    fonts=out/"fonts";fonts.mkdir()
+    for n in ("NotoSansCJK-Regular.ttc","Roboto-Regular.ttf","Roboto-Medium.ttf"):
+        dump(raw,"/fonts/"+n,fonts/n)
+    screens=out/"screens"
+    run(sys.executable,ROOT/"installer/screens/render_screens.py","--manifest",out/"payload/manifest.json",
+        "--profile",ROOT/"boot/profiles/pw3-5.16.2.1.1.json","--cjk-font",fonts/"NotoSansCJK-Regular.ttc",
+        "--latin-font",fonts/"Roboto-Regular.ttf","--latin-title-font",fonts/"Roboto-Medium.ttf","--output",screens)
+    args=[sys.executable,ROOT/"boot/build_launcher.py","--reference-launcher",original,
+          "--module",bindings,"--kernel",bindings/"zImage","--public-initramfs",bindings/"public-initramfs.cpio.gz",
+          "--cmdline",bindings/"cmdline.txt","--preinit-conf",confpath,"--data","android/data.img:1879048192",
+          "--name","Readom.sh","--title","Readom","--installer",out/"payload","--screens",screens,
+          "--system-image",raw,"--release-url","https://github.com/Ooonana/ooonana-kindle/releases/download/"+a.version,
+          "--ca-bundle",a.ca_bundle,"--zstd-archive",a.zstd_archive,"--readelf","/usr/bin/arm-linux-gnueabi-readelf"]
+    for name in ("launcher","repeat"):
+        run(*args,"--output",out/name,timeout=240)
+    first=out/"launcher/Readom.sh"
+    b.need(b.file_sha(first)==b.file_sha(out/"repeat/Readom.sh"),"launcher not reproducible")
+    receipt=json.loads((out/"launcher/build-result.json").read_text())
+    b.need(receipt["schema"]==2 and receipt["kind"]=="reference-derived-launcher-source-compiled" and
+           receipt["installer"]["payload"]=={k:system[k] for k in ("name","bytes","sha256")} and
+           receipt["installer"]["boot_image_sha256"]==boot,"launcher receipt")
+    # Run independently compiled unpacker on the actual generated system/data manifest.
+    run(sys.executable,ROOT/"installer/unpack/test_unpack.py","/mnt/build-share/cloud-unpack/pw3-unpack",
+        "--payload",out/"payload","--scratch",out/"qemu-unpack",timeout=240)
+    # Check compiled object carries regenerated metadata, not just a generated header.
+    helper=(out/"launcher/helper").read_bytes()
+    release=b.elf_symbols(helper,{"pw3_release"})["pw3_release"]
+    for digest in (system["sha256"],raw_sha,data_sha,manifest["files"]["data"]["sha256"],boot):
+        b.need(bytes.fromhex(digest) in release,"regenerated release object digest")
+    b.need(system["name"].encode()+b"\0" in helper and confpath.read_bytes()+b"\0" in helper,"regenerated filename/config literal")
+    b.need(b.file_sha(raw)==raw_sha,"raw image mutated")
+    deliver=out/"delivery";deliver.mkdir()
+    provenance={"schema":1,"kind":"reference-derived-control-repack","source_commit":os.environ.get("GITHUB_SHA"),
+        "upstream_system_sha256":b.RAW_SHA,"raw_sha256":raw_sha,"kernel_and_initramfs":"verified upstream reused",
+        "launcher":"source-compiled","aosp_compiled":False,"kernel_compiled":False,"physical_boot_verified":False,
+        "functional_changes":False,"kernel_modules":module_digests,"boot_image_sha256":boot,
+        "reference_bindings":record,"launcher_receipt":receipt,"manifest":manifest}
+    metadata=(json.dumps(provenance,indent=2,sort_keys=True)+"\n").encode()
+    archive=deliver/(a.version+"-control-NOT-A-RELEASE.zip")
+    members={"documents/Readom.sh":first,"documents/"+system["name"]:out/"payload"/system["name"],
+             "manifest.json":out/"payload/manifest.json","pw3-preinit.conf":confpath}
+    def info(n):
+        zi=zipfile.ZipInfo(n,(1980,1,1,0,0,0));zi.create_system=3;zi.external_attr=0o100644<<16
+        return zi
+    sums="".join(f"{b.file_sha(f)}  {n}\n" for n,f in sorted(members.items()))
+    with zipfile.ZipFile(archive,"x",compression=zipfile.ZIP_STORED) as z:
+        for n,f in sorted(members.items()):
+            with f.open("rb") as inp,z.open(info(n),"w") as dest: shutil.copyfileobj(inp,dest,1<<20)
+        z.writestr(info("PROVENANCE.json"),metadata)
+        z.writestr(info("SHA256SUMS"),sums)
+    with zipfile.ZipFile(archive) as z:
+        b.need(set(z.namelist())==set(members)|{"PROVENANCE.json","SHA256SUMS"} and z.testzip() is None,"ZIP integrity")
+        for n,f in members.items():
+            with z.open(n) as s: b.need(hashlib.file_digest(s,"sha256").hexdigest()==b.file_sha(f),"ZIP member hash")
+        b.need(z.read("PROVENANCE.json")==metadata and z.read("SHA256SUMS")==sums.encode(),"ZIP metadata")
+    b.need(archive.stat().st_size<=220*1024*1024,"artifact size cap")
+    print("REFERENCE_CONTROL_REPACK_PASS "+json.dumps({"archive":archive.name,"bytes":archive.stat().st_size,"sha256":b.file_sha(archive),
+                                                       "system_sha256":raw_sha,"launcher_sha256":b.file_sha(first)}))
+
+if __name__=="__main__":
+    main()

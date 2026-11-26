@@ -30,3 +30,16 @@ No external account checked or provisioned (GitHub connector exclusively). Candi
 - Pin remaining OS packages, repo launcher, host tools and exact source for converter. Measure resource peaks and cold/incremental elapsed time.
 - Provision only an approved no-cost cloud worker, verify native x86 Jack/Java and full AOSP compilation, verify staged image and private offline package, run skipped tests and device validation separately.
 - Signed release packaging: collect matching copyleft sources (tools/collect-copyleft-sources.py), independently review release checklist in docs/design/release-build.en.md, maintain offline release key custody and private distribution access. HQ must approve publication and merge.
+
+## Recorded first Team 2 run and published GitHub limits
+
+Commit 2526269aa405d0159281728c0b771d6eb24fd96a was pushed only to team/cloud-build.
+[Run 45838118117](https://github.com/Ooonana/ooonana-kindle/actions/runs/45838118117) completed with conclusion skipped: kernel job 139972283116 skipped, full job 139972282933 skipped, zero artifacts. This verifies workflow registration and the default no-compute gate, not shell syntax, build success, or actual runtime compatibility.
+
+GitHub's documentation source was checked through the GitHub connector on 2026-11-26:
+- [Product usage included](https://github.com/github/docs/blob/main/content/billing/reference/product-usage-included.md): GitHub Free personal allowance is currently $12 USD of included monthly compute usage (not a fixed minutes count), 500 MB Actions storage; Codespaces 15 GB-month and 120 core-hours. Actual account plan and balance are unknown.
+- [Actions limits](https://github.com/github/docs/blob/main/content/actions/reference/limits.md): hosted jobs have a six-hour execution limit. Self-hosted jobs can queue up to 24 hours. Standard Free plan concurrency is 20 jobs, which does not enlarge per-job storage.
+- [Actions billing](https://github.com/github/docs/blob/main/content/billing/concepts/product-billing/github-actions.md): artifacts and packages share an hourly accrued allowance; cache storage has a separate 10 GB/repository allowance. Deletion prevents future accrual but does not undo prior usage.
+- [Codespaces billing](https://github.com/github/docs/blob/main/content/billing/concepts/product-billing/github-codespaces.md): CPU-core-based metering; a 2-core machine consumes two core-hours per elapsed hour. This makes Codespaces a limited experiment option rather than a proven persistent full AOSP builder.
+
+Neither an external provider nor a spending cap was provisioned or verified. Do not open a PR solely to test this branch until free quota is confirmed: the inherited PR tests would allocate a hosted runner.

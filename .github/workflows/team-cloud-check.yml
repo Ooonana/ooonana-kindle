@@ -15,7 +15,7 @@ jobs:
   static:
     if: github.head_ref == 'team/cloud-build'
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -31,7 +31,4 @@ jobs:
           python3 tools/cloud/aosp-plan.py --profile trimmed
           python3 tools/cloud/aosp-plan.py --profile full
           python3 tools/cloud/check-fixtures.py
-      # Short PR review test, not a long kernel/AOSP build. No uploads or caches.
-      - name: Compile and test independent ARM unpacker on public reference image
-        timeout-minutes: 6
-        run: bash tools/cloud/measure.sh components bash tools/cloud/hosted-components.sh
+      # Network downloads and ARM compilation now run only via manual dispatch.

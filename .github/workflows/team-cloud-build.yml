@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       stage:
-        description: 'Measure storage, compile kernel/unpacker, sync bootstrap subset, or verify reused artifact'
+        description: 'Measure storage, check compiler pin, compile components, sync bootstrap, or verify artifact'
         type: choice
-        options: [storage, unpacker, kernel, sync-bootstrap, reuse]
+        options: [storage, compiler, unpacker, kernel, sync-bootstrap, reuse]
         default: storage
       confirm_free_quota:
         description: 'Owner verified remaining included usage and no possible paid overage'
@@ -40,20 +40,30 @@ jobs:
         with:
           persist-credentials: false
       - name: Measure or reclaim unused runner tool storage
-        if: inputs.stage != 'reuse'
+        if: inputs.stage != 'reuse' && inputs.stage != 'compiler'
         env:
           CLOUD_CLEANUP: ${{ inputs.aggressive_cleanup && 'aggressive' || 'audit' }}
         run: bash tools/cloud/runner-storage.sh
+      - name: Verify exact historical compiler archive (no compilation)
+        if: inputs.stage == 'compiler'
+        timeout-minutes: 8
+        run: bash tools/cloud/measure.sh compiler timeout 7m bash tools/cloud/compiler-preflight.sh "$RUNNER_TEMP/compiler/aosp-arm-gcc49-0390252.tar.gz"
       - name: Compile independent ARM unpacker and test public reference image
         if: inputs.stage == 'unpacker'
+        timeout-minutes: 6
         run: bash tools/cloud/measure.sh components bash tools/cloud/hosted-components.sh
       - name: Prepare kernel build host
         if: inputs.stage == 'kernel'
         run: bash tools/cloud/hosted-kernel.sh
+      - name: Verify exact compiler archive before spending time compiling
+        if: inputs.stage == 'kernel'
+        timeout-minutes: 8
+        run: sudo -u builder -H timeout 7m bash /mnt/port/tools/cloud/compiler-preflight.sh /mnt/build-share/toolchains/aosp-arm-gcc49-0390252.tar.gz
       - name: Compile kernel and static unpacker with resource sampling
         if: inputs.stage == 'kernel'
+        timeout-minutes: 32
         run: |
-          bash tools/cloud/measure.sh kernel sudo -u builder -H env PW3_KERNEL_JOBS=2 bash /mnt/port/tools/cloud/kernel-stage.sh
+          bash tools/cloud/measure.sh kernel timeout 30m sudo -u builder -H env PW3_KERNEL_JOBS=2 bash /mnt/port/tools/cloud/kernel-stage.sh
       - name: Collect and verify kernel artifact
         if: inputs.stage == 'kernel'
         run: bash tools/cloud/collect-kernel.sh "$RUNNER_TEMP/team2-output"

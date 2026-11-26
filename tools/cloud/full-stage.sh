@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Prepared dedicated cloud worker only; never provisions or rents a machine.
 set -euo pipefail
+# Inactive design reference. No approved external cloud worker or full-build budget.
+# Future HQ-reviewed implementation must explicitly remove this guard; do not dispatch.
+echo 'Full AOSP path is deferred; no approved runner or full-build budget' >&2
+exit 1
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == self-hosted ]]
 [[ $(hostname) == lima-pw3 && $(id -un) == builder && $(id -u) != 0 ]]
 [[ $(uname -m) == x86_64 || $(uname -m) == aarch64 ]]
@@ -30,6 +34,11 @@ python3 tools/fetch-prebuilts.py
 python3 tools/fetch-prebuilts.py --check
 export CLOUD_UNPACK_DIR="$root/unpack"
 bash tools/cloud/kernel-stage.sh
+# Historical full path requires this independent locked input as well.
+read -r ca_url ca_sha < <(python3 -c 'import json; x=json.load(open("source-lock.json"))["installer_ca_bundle"]; print(x["source_url"], x["sha256"])')
+curl --proto '=https' --tlsv1.2 --fail --location --max-time 60 --output "$share/toolchains/cacert.pem.part" "$ca_url"
+printf '%s  %s\n' "$ca_sha" "$share/toolchains/cacert.pem.part" | sha256sum -c -
+mv "$share/toolchains/cacert.pem.part" "$share/toolchains/cacert.pem"
 # No release keys or branding changes: developer package only.
 unset PW3_RELEASE_KEY_DIR PW3_BUILD_VERSION
 export PW3_BUILD_VARIANT=userdebug PW3_AOSP_INSTALLCLEAN=1
@@ -51,6 +60,8 @@ entry_args=(--export "$root/export" --kernel "$share/android-core-kernel"
 python3 boot/build_entry.py "${entry_args[@]}" --output "$root/entry"
 python3 boot/build_entry.py "${entry_args[@]}" --output "$root/entry-second"
 cmp "$root/entry/launcher/Readom.sh" "$root/entry-second/launcher/Readom.sh"
+# Requires integrated Team 3 verifier; fail before discarding evidence if absent.
+python3 docs/ooonana/baseline/verify.py candidate --profile development --kernel "$share/android-core-kernel" --export "$root/export" --payload "$root/payload" --entry "$root/entry"
 # Explicit allowlist: never archive the runner home, device data, sources or keys.
 mkdir "$root/package"
 cp "$root/entry/launcher/Readom.sh" "$root/payload/"*.img.zst "$root/payload/manifest.json" "$root/package/"

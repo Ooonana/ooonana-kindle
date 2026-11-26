@@ -6,7 +6,7 @@ on:
       stage:
         description: 'Measure storage, compile kernel/unpacker, sync bootstrap subset, or verify reused artifact'
         type: choice
-        options: [storage, kernel, sync-bootstrap, reuse]
+        options: [storage, unpacker, kernel, sync-bootstrap, reuse]
         default: storage
       confirm_free_quota:
         description: 'Owner verified remaining included usage and no possible paid overage'
@@ -44,6 +44,9 @@ jobs:
         env:
           CLOUD_CLEANUP: ${{ inputs.aggressive_cleanup && 'aggressive' || 'audit' }}
         run: bash tools/cloud/runner-storage.sh
+      - name: Compile independent ARM unpacker and test public reference image
+        if: inputs.stage == 'unpacker'
+        run: bash tools/cloud/measure.sh components bash tools/cloud/hosted-components.sh
       - name: Prepare kernel build host
         if: inputs.stage == 'kernel'
         run: bash tools/cloud/hosted-kernel.sh

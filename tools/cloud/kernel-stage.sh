@@ -57,11 +57,5 @@ if [[ ! -f "$compiler" ]]; then
 fi
 [[ -f "$compiler" ]] || { echo 'Exact pinned compiler archive unresolved; no compilation attempted' >&2; exit 1; }
 verify "$expected" "$compiler"
-fetch "$(lock test_libc source_url)" "$(lock test_libc archive_sha256)" "$share/toolchains/musl-1.2.5.tar.gz"
-fetch "$(lock installer_zstd source_url)" "$(lock installer_zstd archive_sha256)" "$share/toolchains/zstd-1.5.6.tar.gz"
-fetch "$(lock installer_ca_bundle source_url)" "$(lock installer_ca_bundle sha256)" "$share/toolchains/cacert.pem"
 bash tools/build-kernel.sh android-core
-bash tools/build-test-libc.sh
-unpack_dir="${CLOUD_UNPACK_DIR:-$share/cloud-unpack}"
-python3 installer/build_unpack.py --zstd-archive "$share/toolchains/zstd-1.5.6.tar.gz" --output "$unpack_dir"
-python3 installer/unpack/test_unpack.py "$unpack_dir/pw3-unpack"
+bash tools/cloud/unpacker-stage.sh

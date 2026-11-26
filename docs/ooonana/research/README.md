@@ -28,3 +28,11 @@ This is a repository-wide inventory and targeted technical audit, not a complete
 ## Audit boundaries
 
 Full kernel and AOSP source trees are external build inputs, not vendored here. Binary font/dictionary/APK contents, external source archives, CVE backport completeness, branch protection enforcement, and actual hardware behavior have not been verified. Source paths found by inventory alone are marked as review targets rather than proven behavior. The issue and PR listing was retrieved from upstream; community patches remain unmerged and untested by this team. No local computer was used. Do not merge without HQ approval.
+
+## HQ milestone 01 / zero-budget follow-up
+
+- [Lightweight development strategy](zero-budget-development.md): ranked build lanes and runner evidence, no external VM assumption.
+- [Fragmentation regression plan](fragmentation-regression-plan.md): failure handling, data preservation, stock root guards and proposed tests.
+- [Security backport ledger](security-backport-ledger.md): prioritized source/provenance and release gates.
+
+Historical host CI run 45838043450: 52 passed, 0 failed, 21 not run. New documents are static research, not proof of compiled or installed Android. See HQ issue #3; no merge approval.

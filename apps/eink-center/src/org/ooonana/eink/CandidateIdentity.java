@@ -23,6 +23,19 @@ public final class CandidateIdentity {
     public boolean matches(String fp,String inc,String policy,String signer){
         return valid()&&fingerprint.equals(fp)&&incremental.equals(inc)&&policySha256.equals(policy)&&signerSha256.equals(signer);
     }
+    /** Strict journal schema: legacy or malformed identity is UNKNOWN, not stale.
+     * Current identity must itself be a verified runtime observation. */
+    public static RecoveryEpoch.State classifyJournal(boolean pending,int savedBoot,String saved,int bootCount,CandidateIdentity current){
+        if(!pending)return RecoveryEpoch.State.EMPTY;
+        if(savedBoot<0||bootCount<0||saved==null||current==null||!current.valid())return RecoveryEpoch.State.UNKNOWN;
+        String[] parts=saved.split("\\|",-1);
+        if(parts.length!=6)return RecoveryEpoch.State.UNKNOWN;
+        CandidateIdentity old=new CandidateIdentity(parts[0],parts[1],parts[2],parts[3],parts[4],parts[5],true,true);
+        if(!old.valid())return RecoveryEpoch.State.UNKNOWN;
+        if(!old.matches(current.fingerprint,current.incremental,current.policySha256,current.signerSha256))return RecoveryEpoch.State.DIFFERENT_BUILD;
+        if(!old.bootId.equals(current.bootId))return RecoveryEpoch.State.STALE_BOOT;
+        return savedBoot==bootCount?RecoveryEpoch.State.CURRENT:RecoveryEpoch.State.UNKNOWN;
+    }
     public String journalIdentity(){
         if(!valid())throw new IllegalStateException("Unverified candidate identity");
         return fingerprint+"|"+incremental+"|"+policySha256+"|"+signerSha256+"|"+domain+"|"+bootId;

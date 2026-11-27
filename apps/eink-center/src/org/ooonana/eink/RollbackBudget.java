@@ -26,5 +26,6 @@ public final class RollbackBudget {
         if(!begun||now<start||now>=limit)throw new IllegalStateException("Transaction deadline exhausted");
         return limit-now;
     }
+    public boolean recovering(){return recovering;}
     public long commandAllowance(){return Math.min(COMMAND_MS,remaining());}
 }

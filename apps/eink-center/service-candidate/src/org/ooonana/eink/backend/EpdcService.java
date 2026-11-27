@@ -34,6 +34,7 @@ public final class EpdcService extends Service {
     private static final boolean OWNER_AUTHORIZATION_IMPLEMENTED=false;
     private static final String APPROVED_SIGNER_SHA256="";
     private RollbackBudget budget;
+    private String requestIdentity;
     private final OwnerSession ownerSession=new OwnerSession();
     // No approved trusted runtime boot/domain evidence provider exists yet. Fail closed.
     // Do not replace this with a client-supplied value or compiled expected hash.
@@ -44,6 +45,14 @@ public final class EpdcService extends Service {
         public void beginRollback(){budget.beginRecovery();}
         public void write(Policy.Field f,String value) throws Exception {
             PropertyTransaction.validateRaw(f,value);
+            CandidateIdentity actual=observedIdentity();
+            if(!deploymentVerified()||actual==null||!actual.journalIdentity().equals(requestIdentity))
+                throw new SecurityException("Candidate identity changed");
+            if(budget.recovering()){
+                if(!OwnerSession.permitsRecovery(actual,journal().getString("build",null),true))
+                    throw new SecurityException("Recovery identity changed");
+            }else if(!ownerSession.permits(actual,SystemClock.elapsedRealtime(),false))
+                throw new SecurityException("Owner grant revoked or expired");
             command("/system/bin/setprop",Policy.PREFIX+f.key,value);
         }
     });
@@ -90,7 +99,7 @@ public final class EpdcService extends Service {
             return APPROVED_SIGNER_SHA256.equals(hex.toString())&&actual!=null&&actual.matches(APPROVED_BUILD_FINGERPRINT,APPROVED_INCREMENTAL,APPROVED_POLICY_ID,APPROVED_SIGNER_SHA256);
         }catch(Exception e){return false;}
     }
-    private RecoveryEpoch.State recovery(){return RecoveryEpoch.classify(journal().contains("before")||journal().contains("target"),journal().getInt("boot",-1),journal().getString("build",null),boot(),build());}
+    private RecoveryEpoch.State recovery(){return CandidateIdentity.classifyJournal(journal().contains("before")||journal().contains("target"),journal().getInt("boot",-1),journal().getString("build",null),boot(),observedIdentity());}
     private EpdcProtocol.Readiness readiness(){
         if(!deploymentVerified())return EpdcProtocol.Readiness.LOCKED;
         switch(recovery()){
@@ -111,6 +120,8 @@ public final class EpdcService extends Service {
         if(op==EpdcProtocol.HELLO)return readiness().name();
         if(!deploymentVerified())return "Deployment authorization unavailable";
         long now=SystemClock.elapsedRealtime();
+        requestIdentity=build();
+        if(requestIdentity==null)return "Candidate identity unavailable";
         budget=new RollbackBudget(SystemClock::elapsedRealtime);
         // Recovery must not be delayed by forward-write rate limits or expired consent.
         if(op==EpdcProtocol.APPLY||op==EpdcProtocol.FULL_REFRESH){
@@ -127,7 +138,7 @@ public final class EpdcService extends Service {
             Policy desired=Policy.parse(arg);
             if(recovery()!=RecoveryEpoch.State.EMPTY) return "Restore existing recovery record before applying another profile";
             String[] before=tx.snapshot();
-            if(!journal().edit().putString("before",encode(before)).putString("target",encode(PropertyTransaction.desired(desired))).putInt("boot",boot()).putString("build",build()).commit())
+            if(!journal().edit().putString("before",encode(before)).putString("target",encode(PropertyTransaction.desired(desired))).putInt("boot",boot()).putString("build",requestIdentity).commit())
                 return "Recovery journal write failed";
             tx.apply(desired,before);
             return "OK";

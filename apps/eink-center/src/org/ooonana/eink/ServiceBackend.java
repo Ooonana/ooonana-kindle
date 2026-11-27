@@ -75,7 +75,7 @@ final class ServiceBackend implements DisplayBackend {
     void destroy(){close();handshake.shutdownNow();}
     public boolean canApply(){ return CLIENT_DEPLOYMENT_APPROVED&&remote!=null&&readiness==EpdcProtocol.Readiness.READY; }
     boolean canRestore(){return CLIENT_DEPLOYMENT_APPROVED&&remote!=null&&readiness==EpdcProtocol.Readiness.RECOVERY_CURRENT;}
-    boolean canDiscard(){return CLIENT_DEPLOYMENT_APPROVED&&remote!=null&&(readiness==EpdcProtocol.Readiness.RECOVERY_STALE||readiness==EpdcProtocol.Readiness.RECOVERY_UNKNOWN);}
+    boolean canDiscard(){return CLIENT_DEPLOYMENT_APPROVED&&remote!=null&&readiness==EpdcProtocol.Readiness.RECOVERY_STALE;}
     void disconnect(){close();changed.run();}
     private String exchange(IBinder target,int op,String arg) {
         if(!CLIENT_DEPLOYMENT_APPROVED)throw new SecurityException("Client deployment not approved");

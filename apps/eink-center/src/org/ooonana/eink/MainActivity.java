@@ -70,7 +70,7 @@ public final class MainActivity extends Activity {
         button("Disconnect EPDC service",()->{if(!busy)backend.disconnect();}).setEnabled(ServiceBackend.connectionAvailable());
         apply=button("Apply saved profile to panel",()->confirm("Apply saved profile?","Writes all 11 EPDC properties through the approved service; hardware response is unverified.",()->runBackend(0)));
         restorePanel=button("Restore pre-apply panel settings",()->confirm("Restore panel settings?","Requests original raw property values from the service recovery record.",()->runBackend(1)));
-        discardPanel=button("Discard stale panel recovery record",()->confirm("Discard stale record?","No property writes. Old-boot or unknown recovery data will be removed.",()->runBackend(2)));
+        discardPanel=button("Discard stale panel recovery record",()->confirm("Discard stale record?","No property writes. Only verified old-boot or different-candidate recovery data will be removed.",()->runBackend(2)));
         refreshBackend();
         if(saved.recovered) status.setText(backend.status()+"\nInvalid saved settings; defaults loaded.");
         text("Frontlight — Android brightness requests only. Actual Kindle light response is not verified.",16);

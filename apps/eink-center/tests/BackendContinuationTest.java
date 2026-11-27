@@ -40,6 +40,12 @@ public final class BackendContinuationTest {
         check(!OwnerSession.permitsRecovery(good,good.journalIdentity(),false));
         CandidateIdentity next=id(good.incremental,SHA,domain,"ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee",true,true);
         check(!OwnerSession.permitsRecovery(next,good.journalIdentity(),true));
+        check(CandidateIdentity.classifyJournal(true,1,good.journalIdentity(),1,good)==RecoveryEpoch.State.CURRENT);
+        check(CandidateIdentity.classifyJournal(true,1,good.journalIdentity(),2,next)==RecoveryEpoch.State.STALE_BOOT);
+        check(CandidateIdentity.classifyJournal(true,1,good.journalIdentity(),2,good)==RecoveryEpoch.State.UNKNOWN);
+        check(CandidateIdentity.classifyJournal(true,1,"legacy|hash",2,good)==RecoveryEpoch.State.UNKNOWN);
+        check(CandidateIdentity.classifyJournal(true,1,good.journalIdentity(),1,id("other",SHA,domain,BOOT,true,true))==RecoveryEpoch.State.DIFFERENT_BUILD);
+        check(CandidateIdentity.classifyJournal(true,1,good.journalIdentity(),1,null)==RecoveryEpoch.State.UNKNOWN);
         FakeClock c=new FakeClock();RollbackBudget b=new RollbackBudget(c);b.beginForward();c.t=20000;reject(()->b.remaining());b.beginRecovery();
         check(b.remaining()==20000&&b.commandAllowance()==250);reject(()->b.beginRecovery());c.t=40000;reject(()->b.remaining());
         FakeProps props=new FakeProps();PropertyTransaction tx=new PropertyTransaction(props);String[] before=tx.snapshot();

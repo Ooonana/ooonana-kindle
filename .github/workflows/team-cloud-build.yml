@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       stage:
-        description: 'Measure storage, check compiler pin, compile components, sync bootstrap, or verify artifact'
+        description: 'Measure storage, check compiler pin, compile components, or sync bootstrap'
         type: choice
-        options: [storage, compiler, unpacker, kernel, sync-bootstrap, reuse]
+        options: [storage, compiler, unpacker, kernel, sync-bootstrap]
         default: storage
       confirm_free_quota:
         description: 'Owner verified remaining included usage and no possible paid overage'
@@ -16,23 +16,14 @@ on:
         description: 'Remove unused SDKs from this disposable runner'
         type: boolean
         default: false
-      upload_kernel:
-        description: 'Owner also checked remaining artifact storage; keep kernel bundle for one day'
-        type: boolean
-        default: false
-      reuse_run_id:
-        description: 'Successful kernel run ID (same commit; reuse stage only)'
-        type: string
-        default: ''
 permissions:
   contents: read
-  actions: read
 concurrency:
   group: team2-cloud-build
   cancel-in-progress: false
 jobs:
   experiment:
-    if: github.event_name == 'workflow_dispatch' && inputs.confirm_free_quota && vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true' && (github.ref == 'refs/heads/team/cloud-build' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_free_quota && vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true' && vars.PHASE5_KERNEL_TRIAL_AUTHORIZED == 'true' && github.ref == 'refs/heads/team/phase5-build'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -40,7 +31,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Measure or reclaim unused runner tool storage
-        if: inputs.stage != 'reuse' && inputs.stage != 'compiler'
+        if: inputs.stage != 'compiler'
         env:
           CLOUD_CLEANUP: ${{ inputs.aggressive_cleanup && 'aggressive' || 'audit' }}
         run: bash tools/cloud/runner-storage.sh
@@ -67,45 +58,10 @@ jobs:
       - name: Collect and verify kernel artifact
         if: inputs.stage == 'kernel'
         run: bash tools/cloud/collect-kernel.sh "$RUNNER_TEMP/team2-output"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: inputs.stage == 'kernel' && inputs.upload_kernel
-        with:
-          name: kernel-unpacker-${{ github.sha }}
-          path: ${{ runner.temp }}/team2-output/
-          if-no-files-found: error
-          retention-days: 1
-          compression-level: 0
       - name: Minimal AOSP bootstrap sync trial (not a build)
         if: inputs.stage == 'sync-bootstrap'
         run: |
           bash tools/cloud/measure.sh bootstrap timeout 12m python3 tools/cloud/aosp-plan.py --profile bootstrap --sync "$RUNNER_TEMP/aosp-bootstrap"
-      - name: Check artifact source run before download
-        if: inputs.stage == 'reuse'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REUSE_RUN_ID: ${{ inputs.reuse_run_id }}
-        run: |
-          [[ "$REUSE_RUN_ID" =~ ^[0-9]+$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$REUSE_RUN_ID" > "$RUNNER_TEMP/reuse-run.json"
-          python3 - "$RUNNER_TEMP/reuse-run.json" <<'PY'
-          import json, os, sys
-          r = json.load(open(sys.argv[1]))
-          assert r["head_sha"] == os.environ["GITHUB_SHA"]
-          assert r["head_branch"] == os.environ["GITHUB_REF_NAME"]
-          assert r["event"] == "workflow_dispatch" and r["conclusion"] == "success"
-          assert r["path"].split("@")[0] == ".github/workflows/team-cloud-build.yml"
-          assert r["head_repository"]["full_name"] == os.environ["GITHUB_REPOSITORY"]
-          PY
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        if: inputs.stage == 'reuse'
-        with:
-          name: kernel-unpacker-${{ github.sha }}
-          run-id: ${{ inputs.reuse_run_id }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/reused-kernel
-      - name: Verify reused artifact without executing it
-        if: inputs.stage == 'reuse'
-        run: python3 tools/cloud/verify-kernel-artifact.py "$RUNNER_TEMP/reused-kernel" "$GITHUB_SHA"
       - name: Failure context
         if: failure()
         run: |

@@ -22,7 +22,7 @@ Usage: build_launcher.py --module DIR --kernel ZIMAGE --public-initramfs FILE --
   --ca-bundle      the CA bundle of source-lock.json "installer_ca_bundle", for the download
   --zstd-archive   the zstd release of source-lock.json "installer_zstd"
 """
-import argparse, base64, hashlib, json, os, platform, re, shutil, subprocess, sys, tarfile
+import argparse, base64, hashlib, importlib.util, json, os, platform, re, shutil, subprocess, sys, tarfile
 import urllib.parse
 from pathlib import Path
 
@@ -320,8 +320,11 @@ def zstd_objects(archive, out):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for name in ['module', 'kernel', 'public-initramfs', 'cmdline', 'preinit-conf', 'output']:
+    for name in ['kernel', 'public-initramfs', 'cmdline', 'preinit-conf', 'output']:
         ap.add_argument('--' + name, type=Path, required=True)
+    ap.add_argument('--module', type=Path, required=True)
+    ap.add_argument('--reference-launcher', type=Path, help='Exact pinned public launcher; module directory contains extracted upstream inputs, not a build receipt')
+    ap.add_argument('--readelf', default=READELF, help='Host ELF inspector only')
     ap.add_argument('--data')
     for name in ['installer', 'screens', 'system-image', 'ca-bundle', 'zstd-archive']:
         ap.add_argument('--' + name, type=Path)
@@ -334,7 +337,7 @@ def main():
         sys.exit('Run as the builder in the build VM.')
     if not re.fullmatch(r'[A-Za-z0-9._-]+\.sh', a.name) or not re.fullmatch(r'[A-Za-z0-9 ._-]+', a.title):
         sys.exit('name: ASCII file name ending in .sh; title: ASCII letters, digits, spaces')
-    receipt = json.loads((a.module / 'build-result.json').read_text())
+    receipt = None if a.reference_launcher else json.loads((a.module / 'build-result.json').read_text())
     module = (a.module / 'pw3_first_kernel.ko').read_bytes()
     kernel, public = a.kernel.read_bytes(), a.public_initramfs.read_bytes()
     cmdline = a.cmdline.read_text().rstrip('\n')
@@ -346,12 +349,23 @@ def main():
     # profile 1, so boot/handoff/tests/run_client_test.py -- the only test that
     # runs this helper and the launcher script on ARM, under the stock shell,
     # against a FAT disk -- could not be given anything to run.
-    if receipt['module_profile'] not in (1, 2):
+    reference_provenance = None
+    if a.reference_launcher:
+        if not a.installer or a.data != 'android/data.img:1879048192':
+            sys.exit('reference-derived launcher requires original data format and installer')
+        spec = importlib.util.spec_from_file_location('reference_bindings', PORT / 'tools/cloud/reference-bindings.py')
+        bindings = importlib.util.module_from_spec(spec); spec.loader.exec_module(bindings)
+        reference_provenance = bindings.validate_reuse(a.reference_launcher, module, kernel, public, cmdline, conf)
+        # An inspected public binary is not a source-built module receipt.
+        module_profile = reference_provenance['module_profile']
+    else:
+        module_profile = receipt['module_profile']
+    if module_profile not in (1, 2):
         sys.exit('unknown module profile: %r' % receipt['module_profile'])
-    virtual = receipt['module_profile'] == 2
+    virtual = module_profile == 2
     if virtual and a.installer:
         sys.exit('a release entry installs a system image, which is the stock profile')
-    if (sha(module) != receipt['modules_sha256']['pw3_first_kernel'] or sha(kernel) != receipt['kernel']['sha256'] or
+    if receipt is not None and (sha(module) != receipt['modules_sha256']['pw3_first_kernel'] or sha(kernel) != receipt['kernel']['sha256'] or
             sha(public) != receipt['public_initramfs']['sha256'] or cmdline != receipt['cmdline']):
         sys.exit('the module was built for another kernel, initramfs or command line')
     if re.search(r'^(fat_offset|fat_sizelimit|block)=', conf, re.M) or not conf.endswith('\n'):
@@ -369,6 +383,17 @@ def main():
         if not 512 << 20 <= data_size <= 3072 << 20 or data_size % 4096:
             sys.exit('invalid --data: the size must be 512 MiB to 3 GiB and a whole number of 4 KiB blocks')
     installer_blobs, release_h, installer_receipt = installer_inputs(a, conf, data_path, data_size) if a.installer else ({}, None, None)
+    if reference_provenance is not None:
+        original_fields = reference_provenance['release_fields']
+        m = json.loads((a.installer / 'manifest.json').read_text())
+        system, template = m['files']['system'], m['files']['data']
+        if (m['data_format'] != 1 or m['boot_image_sha256'] != original_fields['boot_image_sha256']
+                or {k: template[k] for k in ('bytes','sha256')} != original_fields['template']
+                or {'bytes': template['unpacked_bytes'], 'sha256': template['unpacked_sha256']} != original_fields['data']):
+            sys.exit('reference launcher data template or ART boot binding changed')
+        packed = a.installer / system['name']
+        if packed.stat().st_size != system['bytes'] or sha(packed.read_bytes()) != system['sha256']:
+            sys.exit('compressed system payload does not match manifest')
     os.umask(0o022)
     out = a.output
     out.mkdir(parents=True, exist_ok=False)
@@ -395,7 +420,7 @@ def main():
     # CHECK", "BOOT ATTEMPT") rather than Android's, so it is the one build that
     # does not ask for PW3_ANDROID_FIRST_BOOT.
     command = [MUSL, '-std=gnu11', '-static', '-O2', '-Wall', '-Wextra', '-Werror',
-               '-DCHECK_PROFILE=%d' % receipt['module_profile']] + \
+               '-DCHECK_PROFILE=%d' % module_profile] + \
               ([] if virtual else ['-DPW3_ANDROID_FIRST_BOOT']) + [
                '-I', str(out), '-I', str(HERE / 'launcher'), '-I', str(HERE / 'handoff'), '-I', str(HERE / 'devicedata'),
                '-I', str(PORT / 'device/amazon/pw3/report'),
@@ -446,13 +471,13 @@ def main():
         objects.append(str(obj))
     subprocess.run([MUSL, *flags, *objects, *prebuilt, '-o', str(helper)], check=True)
     random_names = [line.split()[-1] for line in
-                    subprocess.check_output([READELF, '-s', str(helper)], text=True).splitlines()
+                    subprocess.check_output([a.readelf, '-s', str(helper)], text=True).splitlines()
                     if ' FILE ' in line]
     stray = [n for n in random_names if re.fullmatch(r'cc[A-Za-z0-9]{6}\.o', n)]
     if stray:
         sys.exit('the helper still carries a compiler temporary name, so it '
                  'cannot be rebuilt and compared: ' + ', '.join(stray))
-    elf = subprocess.check_output([READELF, '-h', '-lW', str(helper)], text=True)
+    elf = subprocess.check_output([a.readelf, '-h', '-lW', str(helper)], text=True)
     if 'INTERP' in elf or 'ARM' not in elf:
         sys.exit('the helper is not a static ARM executable')
     template = (HERE / 'launcher/launcher-template.sh').read_text()
@@ -506,9 +531,15 @@ def main():
     if release_h:
         shutil.rmtree(out / 'zstd')
     result = {'schema': 1, 'launcher': a.name, 'launcher_bytes': launcher.stat().st_size, 'launcher_sha256': sha(launcher.read_bytes()),
-              'helper_sha256': sha(helper.read_bytes()), 'module_receipt_sha256': sha((a.module / 'build-result.json').read_bytes()),
+              'helper_sha256': sha(helper.read_bytes()),
               'kernel_sha256': sha(kernel), 'public_initramfs_sha256': sha(public), 'cmdline': cmdline,
               'data_path': data_path, 'data_size': data_size, 'installer': installer_receipt, 'contains_device_data': False}
+    if reference_provenance is not None:
+        result['schema'] = 2
+        result['kind'] = 'reference-derived-launcher-source-compiled'
+        result['module_provenance'] = reference_provenance
+    else:
+        result['module_receipt_sha256'] = sha((a.module / 'build-result.json').read_bytes())
     (out / 'build-result.json').write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result, indent=1))
 

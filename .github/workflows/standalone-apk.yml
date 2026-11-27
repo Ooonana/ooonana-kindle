@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
+# SPDX-License-Identifier: Apache-2.0
+name: Standalone Android APK
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        type: string
+        required: true
+        description: 'Exact 40-character HQ-reviewed checkout commit SHA'
+      confirm_free_quota:
+        type: boolean
+        default: false
+      stage:
+        type: choice
+        options: [inventory, build]
+        default: inventory
+      app:
+        type: choice
+        options: [eink-center, english-keyboard]
+        default: eink-center
+      sdk_lock_sha256:
+        type: string
+        default: ''
+        description: 'HQ-reviewed exact SDK/JDK inventory hash; required for build'
+permissions:
+  contents: read
+concurrency:
+  group: standalone-apk
+  cancel-in-progress: false
+jobs:
+  apk:
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_free_quota && vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Confirm exact reviewed checkout before downloads
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check pinned SDK package versions and build or inventory
+        env:
+          STAGE: ${{ inputs.stage }}
+          APP: ${{ inputs.app }}
+          SDK_LOCK: ${{ inputs.sdk_lock_sha256 }}
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?}"
+          jdk="${JAVA_HOME_17_X64:?}"
+          export JAVA_HOME="$jdk"
+          export PATH="$jdk/bin:$PATH"
+          python3 tools/cloud/standalone-apk.py check-sources
+          if [[ "$STAGE" == build ]]; then
+            [[ "$SDK_LOCK" =~ ^[0-9a-f]{64}$ ]]
+          fi
+          # Only these public SDK packages; use runner-installed packages when available.
+          if [[ ! -f "$sdk/platforms/android-27/android.jar" || ! -x "$sdk/build-tools/34.0.0/aapt2" ]]; then
+            timeout 180s "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" --install 'platforms;android-27' 'build-tools;34.0.0' </dev/null
+          fi
+          python3 tools/cloud/standalone-apk.py "$STAGE" --app "$APP" --sdk "$sdk" --jdk "$jdk" --lock "$SDK_LOCK" --output "$RUNNER_TEMP/standalone-apk"
+      # No uploads, persistent signing keys, caches, installation or device execution.

@@ -1,0 +1,134 @@
+{
+  "schema": 1,
+  "status": "blocked-no-image-removal",
+  "alpha_raw_sha256": "f84d8ad1a369e2e2478cefd4e84ad75db17cb88ccfc96fe87681c44dc8eab227",
+  "inventory_commit": "eebd6e3b34b9889b5ba31299d313badde730c3e0",
+  "inventory_ci_run": 45848691401,
+  "remove_candidate": {
+    "package": "org.readom.wereadinstaller",
+    "path": "/priv-app/WeReadInstaller/WeReadInstaller.apk",
+    "sha256": "72b170782845d12a7b92cf75f2ef6e392a6b0359c4a238194d455c8cd260cfe8",
+    "bytes": 14048,
+    "certificate_sha256": [
+      "0f6183017de517b7e74ebd8d9003f2a7644e809e1685dd552d8d6dac4ecf8cc0"
+    ],
+    "dex": [],
+    "associated_art": [
+      {
+        "bytes": 78304,
+        "path": "/priv-app/WeReadInstaller/oat/arm/WeReadInstaller.odex",
+        "sha256": "787fb7399b633c222395689daa04ff22d840b3e31eade2246b1bd3c0a780dae3"
+      },
+      {
+        "bytes": 36876,
+        "path": "/priv-app/WeReadInstaller/oat/arm/WeReadInstaller.vdex",
+        "sha256": "6a295552d0e140ec0cd221f1f9b4efafb90ed3e3a003a44793e2f3d2deaa43ca"
+      }
+    ],
+    "shared_uid": [],
+    "permissions": [
+      "android.permission.INTERNET",
+      "android.permission.ACCESS_NETWORK_STATE",
+      "android.permission.RECEIVE_BOOT_COMPLETED",
+      "android.permission.INSTALL_PACKAGES",
+      "com.android.launcher3.permission.READ_SETTINGS",
+      "com.android.launcher3.permission.WRITE_SETTINGS"
+    ],
+    "weread_workspace_refs": [],
+    "privapp_allowlist_path": "/etc/permissions/privapp-permissions-wereadinstaller.xml",
+    "privapp_allowlist_sha256": null,
+    "target_user_package": "com.tencent.weread.eink",
+    "preserve_target_user_package": true
+  },
+  "launcher_dependency": {
+    "package": "com.android.launcher3",
+    "path": "/priv-app/Launcher3Go/Launcher3Go.apk",
+    "sha256": "b12d96bf23c675d2e81783f56d1d3ff960f34af559b52c12476ecfd3fc317795",
+    "bytes": 166977,
+    "certificate_sha256": [
+      "0f6183017de517b7e74ebd8d9003f2a7644e809e1685dd552d8d6dac4ecf8cc0"
+    ],
+    "dex": [],
+    "associated_art": [
+      {
+        "bytes": 2994656,
+        "path": "/priv-app/Launcher3Go/oat/arm/Launcher3Go.odex",
+        "sha256": "cdd01aa79df123cff4046f9242630ef4492b16db6a7f330da25cd1cc20a52f2c"
+      },
+      {
+        "bytes": 1573604,
+        "path": "/priv-app/Launcher3Go/oat/arm/Launcher3Go.vdex",
+        "sha256": "37d65315527f0bce8650efe6c2299afd79be0780b9a796e139dc58b3528ea49b"
+      }
+    ],
+    "shared_uid": [],
+    "permissions": [
+      "com.android.launcher.permission.READ_SETTINGS",
+      "com.android.launcher.permission.WRITE_SETTINGS",
+      "com.android.launcher3.permission.READ_SETTINGS",
+      "com.android.launcher3.permission.WRITE_SETTINGS",
+      "android.permission.CALL_PHONE",
+      "android.permission.SET_WALLPAPER",
+      "android.permission.SET_WALLPAPER_HINTS",
+      "android.permission.BIND_APPWIDGET",
+      "android.permission.READ_EXTERNAL_STORAGE",
+      "android.permission.RECEIVE_BOOT_COMPLETED"
+    ],
+    "weread_workspace_refs": [
+      "res/xml/default_workspace_pw3.xml"
+    ],
+    "layout_before_sha256": "c7d6b08da4b41d4c7448d9b315fd791821199aca2869832ae351e35660c70343",
+    "layout_after_sha256": "7ddaef636110d6eb6778a33fa49126d9b7b92d5aba6265ef75c49dceab3128cc",
+    "layout_version_before": 2,
+    "layout_version_after": 3
+  },
+  "preserve": [
+    {
+      "package": "com.android.inputmethod.pinyin",
+      "path": "/app/PinyinIME/PinyinIME.apk",
+      "sha256": "ec929a6fa109fb6726a9370cb8dcd0bb6730f33adce70687f21f70decb5738aa",
+      "bytes": 2802303,
+      "certificate_sha256": [
+        "fa6ab57abbcf8ad36a28dfa663b3b0d4737591d7476a91a6b5671a772d8f8075"
+      ],
+      "dex": [],
+      "associated_art": [
+        {
+          "bytes": 213472,
+          "path": "/app/PinyinIME/oat/arm/PinyinIME.odex",
+          "sha256": "93160a2a2d8d069b08756fdbd2bedf281d7049ed0ac3cbfbec3b8c6aecebef4c"
+        },
+        {
+          "bytes": 117138,
+          "path": "/app/PinyinIME/oat/arm/PinyinIME.vdex",
+          "sha256": "a30b951f48f3990e8bd7f97ca84b4bda899e7a38d5811f24075d450ab31972b9"
+        }
+      ],
+      "shared_uid": [],
+      "permissions": [],
+      "weread_workspace_refs": []
+    },
+    {
+      "package": "org.readom.browsername",
+      "path": "/vendor/overlay/PW3BrowserName.apk",
+      "sha256": "be5823155c501250b68aa22fcfde2ad8f2809cf0986ca21e94e8480077dc9790",
+      "bytes": 7896,
+      "certificate_sha256": [
+        "7a31a4ea1b243180c01f5bab7e70d9badf2e4613b53cb46f5857513bc808b48e"
+      ],
+      "dex": [],
+      "associated_art": [],
+      "shared_uid": [],
+      "permissions": [],
+      "weread_workspace_refs": []
+    }
+  ],
+  "gates": [
+    "exact original permission XML hash and full path metadata",
+    "all APK/ART dependency and package removal handling",
+    "launcher fresh layout plus retained data stale exact component behavior; do not reset workspace",
+    "coherent launcher signing and ART build if launcher bytes change",
+    "existing WeRead and user data preserved",
+    "approved separate candidate, fsck and full image metadata check"
+  ]
+}

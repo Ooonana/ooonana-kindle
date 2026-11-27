@@ -182,9 +182,34 @@ class Branding(unittest.TestCase):
         self.assertIsNone(ops["english-ime"]["signed_apk_sha256"])
         self.assertIsNone(ops["keyboard"]["after_sha256"])
         self.assertIsNone(ops["sleep"]["after_sha256"])
+        self.assertEqual(ops["sleep"]["before_sha256"], "d705a0bb0a95936f8177b55c9e11489550266cbbfbabd8252e9e9b0411ce8627")
+        self.assertEqual(ops["sleep"]["original_bytes"],1552273)
+        self.assertEqual(ops["keyboard"]["image_path"],"/app/PinyinIME/PinyinIME.apk")
+        self.assertEqual(ops["weread"]["apk_path"],"/priv-app/WeReadInstaller/WeReadInstaller.apk")
         self.assertEqual(ops["boot"]["status"], "preview-only")
         self.assertEqual(ops["weread"]["status"], "prepared-source-transform-only")
         self.assertTrue(all(op["gates"] for op in ops.values()))
+
+    def test_review_png_and_binary_closure(self):
+        import struct
+        from render_review import png_from_gray, decode_gray_png
+        pixels = bytes([0, 255, 17, 238, 128, 64])
+        png = png_from_gray(pixels,3,2)
+        self.assertEqual(decode_gray_png(png),(3,2,pixels))
+        with self.assertRaises((ValueError, struct.error)):
+            decode_gray_png(png[:-1])
+        closure = json.loads((BRAND/"weread-closure.json").read_text())
+        inv = json.loads((ROOT/"docs/ooonana/rom/alpha-001-binary-inventory.json").read_text())
+        self.assertEqual(closure["status"],"blocked-no-image-removal")
+        self.assertEqual(closure["alpha_raw_sha256"],inv["raw_sha256"])
+        records = {x["package"]:x for x in inv["apks"]}
+        for record in [closure["remove_candidate"],closure["launcher_dependency"],*closure["preserve"]]:
+            original=records[record["package"]]
+            for key in ("path","sha256","certificate_sha256","dex","associated_art","permissions"):
+                self.assertEqual(record[key],original[key])
+        self.assertIsNone(closure["remove_candidate"]["privapp_allowlist_sha256"])
+        self.assertTrue(closure["remove_candidate"]["preserve_target_user_package"])
+        self.assertEqual(closure["launcher_dependency"]["weread_workspace_refs"],["res/xml/default_workspace_pw3.xml"])
 
     def test_identity_and_art(self):
         identity = json.loads((BRAND / "identity.json").read_text())

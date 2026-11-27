@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
+# Developer-only helper; canonical HQ proof uses Team 2 SDK-locked workflow.
 cd "$(dirname "$0")"
 : "${ANDROID_SDK_ROOT:?Set to Team 2 approved SDK path}"
 sdk="$ANDROID_SDK_ROOT/platforms/android-27/android.jar"

@@ -64,18 +64,20 @@ public final class MainActivity extends Activity {
         }
         button("Save custom profile locally",()->saveCustom());
         button("Restore upstream defaults locally",()->choose(Policy.Profile.BALANCED));
-        button("Connect approved EPDC service",()->confirm("Connect EPDC service?","Connect for this app session only. No settings will be written automatically.",()->backend.connect()));
-        button("Disconnect EPDC service",()->{if(!busy)backend.disconnect();});
+        Button connect=button("Connect approved EPDC service",()->confirm("Connect EPDC service?","Connect for this app session only. No settings will be written automatically.",()->backend.connect()));
+        connect.setEnabled(ServiceBackend.connectionAvailable());
+        if(!ServiceBackend.connectionAvailable())text("Panel controls are locked in this build. Saved profiles do not change the display.",15);
+        button("Disconnect EPDC service",()->{if(!busy)backend.disconnect();}).setEnabled(ServiceBackend.connectionAvailable());
         apply=button("Apply saved profile to panel",()->confirm("Apply saved profile?","Writes all 11 EPDC properties through the approved service; hardware response is unverified.",()->runBackend(0)));
         restorePanel=button("Restore pre-apply panel settings",()->confirm("Restore panel settings?","Requests original raw property values from the service recovery record.",()->runBackend(1)));
         discardPanel=button("Discard stale panel recovery record",()->confirm("Discard stale record?","No property writes. Old-boot or unknown recovery data will be removed.",()->runBackend(2)));
         refreshBackend();
         if(saved.recovered) status.setText(backend.status()+"\nInvalid saved settings; defaults loaded.");
-        text("Frontlight — window preview or explicitly authorized global system brightness. Hardware response unverified.",16);
+        text("Frontlight — Android brightness requests only. Actual Kindle light response is not verified.",16);
         SeekBar light=new SeekBar(this); light.setMax(100); light.setProgress(50); content.addView(light);
         button("Preview brightness in this window",()->{
             WindowManager.LayoutParams a=getWindow().getAttributes();
-            a.screenBrightness=light.getProgress()/100f; getWindow().setAttributes(a);
+            a.screenBrightness=Math.max(1,light.getProgress())/100f; getWindow().setAttributes(a);
             status.setText(backend.status()+"\nWindow brightness requested; actual light not measured.");
         });
         button("Return brightness to system control",()->{restoreBrightness();status.setText(backend.status());});
@@ -90,7 +92,7 @@ public final class MainActivity extends Activity {
         button("Discard brightness recovery record",()->confirm("Discard recovery record?","Does not change the current brightness. The previous value will no longer be recoverable here.",()->brightnessAction(2,0)));
         text("Per-app desired profiles — manual selection only; no foreground monitoring or automatic apply.",16);
         EditText app=new EditText(this); app.setSingleLine(true); app.setHint("Package name, e.g. info.plateaukao.einkbro"); content.addView(app);
-        button("Save current profile for package",()->appAction(app,0));
+        button("Assign saved profile to package",()->appAction(app,0));
         button("Load package profile locally",()->appAction(app,1));
         button("Remove package assignment",()->appAction(app,2));
         text("Manual full refresh and automatic per-app switching remain unavailable pending authorized foreground/compositor integration.",15);

@@ -16,9 +16,10 @@ s=sys.stdin.read()
 for token in ("package: name=\x27org.ooonana.eink\x27","sdkVersion:\x2727\x27","targetSdkVersion:\x2727\x27","launchable-activity: name=\x27org.ooonana.eink.MainActivity\x27"):
     if token not in s: raise SystemExit("missing "+token)
 import re
-permissions=set(re.findall(r"uses-permission: name=\x27([^\x27]+)\x27",s))
+permissions=re.findall(r"^uses-permission: name=\x27([^\x27]+)\x27",s,re.M)
+all_permission_lines=re.findall(r"^uses-permission[^\n]*",s,re.M)
 expected={"android.permission.WRITE_SETTINGS","org.ooonana.eink.backend.CONTROL_EPDC"}
-if permissions!=expected: raise SystemExit("permission mismatch: "+repr(permissions))
+if set(permissions)!=expected or len(permissions)!=len(expected) or len(all_permission_lines)!=len(expected): raise SystemExit("permission mismatch: "+repr(all_permission_lines))
 '
 python3 - "$apk" <<'PY'
 import sys, zipfile

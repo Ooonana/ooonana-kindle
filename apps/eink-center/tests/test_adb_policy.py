@@ -67,3 +67,34 @@ class ManifestContract(unittest.TestCase):
         perm=helper.find("permission");self.assertEqual(perm.get(ns+"protectionLevel"),"signature")
         svc=helper.find("application/service");self.assertEqual(svc.get(ns+"enabled"),"false");self.assertEqual(svc.get(ns+"permission"),perm.get(ns+"name"))
         self.assertIsNone(helper.get(ns+"sharedUserId"))
+
+    def test_ordinary_apk_component_and_activation_contract(self):
+        import json
+        import xml.etree.ElementTree as ET
+        base=Path(__file__).resolve().parents[1]
+        repo=base.parents[1]
+        ns="{http://schemas.android.com/apk/res/android}"
+        m=ET.parse(base/"AndroidManifest.xml").getroot()
+        self.assertEqual([x.tag for x in m],["uses-sdk","uses-permission","uses-permission","application"])
+        self.assertEqual(m.find("uses-sdk").attrib,{ns+"minSdkVersion":"27",ns+"targetSdkVersion":"27"})
+        self.assertTrue(all(set(x.attrib)=={ns+"name"} for x in m.findall("uses-permission")))
+        app=m.find("application")
+        self.assertEqual(app.get(ns+"allowBackup"),"false")
+        for k in ("debuggable","persistent","testOnly"):
+            self.assertNotEqual(app.get(ns+k),"true")
+        self.assertEqual([x.tag for x in app],["activity","service"])
+        self.assertEqual(app.find("activity").get(ns+"name"),".MainActivity")
+        self.assertEqual(app.find("service").get(ns+"name"),".CenterTile")
+        self.assertEqual(app.find("service").get(ns+"permission"),"android.permission.BIND_QUICK_SETTINGS_TILE")
+        src=base/"src/org/ooonana/eink"
+        self.assertFalse(list((base/"src").rglob("EpdcService.java")))
+        self.assertIn("CLIENT_DEPLOYMENT_APPROVED=false;",(src/"ServiceBackend.java").read_text())
+        helper=(base/"service-candidate/src/org/ooonana/eink/backend/EpdcService.java").read_text()
+        for marker in ("DEPLOYMENT_APPROVED=false;","OWNER_AUTHORIZATION_IMPLEMENTED=false;"):
+            self.assertIn(marker,helper)
+        contract=json.loads((repo/"docs/ooonana/eink/integration.json").read_text())
+        self.assertEqual(contract["requestedPermissions"],sorted(x.get(ns+"name") for x in m.findall("uses-permission")))
+        self.assertEqual(contract["applicationId"],m.get("package"))
+        self.assertFalse(contract["serviceCandidate"]["enabled"])
+        self.assertFalse(contract["serviceCandidate"]["clientDeploymentGate"])
+        self.assertFalse(contract["runtimePropertyWriter"])

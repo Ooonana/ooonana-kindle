@@ -240,10 +240,10 @@ PRODUCT_MANUFACTURER := Amazon
 PRODUCT_FULL_TREBLE_OVERRIDE := false
 PRODUCT_AAPT_CONFIG := normal large xlarge hdpi xhdpi
 PRODUCT_AAPT_PREF_CONFIG := xhdpi
-# Simplified Chinese by default, English selectable in Settings. Without this
+# English by default, Simplified Chinese selectable in Settings. Without this
 # list every application carried the resources of all 80 AOSP languages
 # (Test V32: framework-res.apk 31.9 MB, Settings.apk 32.1 MB).
-PRODUCT_LOCALES := zh_CN en_US
+PRODUCT_LOCALES := en_US zh_CN
 PRODUCT_CHARACTERISTICS := tablet
 # Avoid installing duplicate debug ART runtimes on the 512 MiB target.
 # Host debug dexpreopt and all build tests remain enabled.

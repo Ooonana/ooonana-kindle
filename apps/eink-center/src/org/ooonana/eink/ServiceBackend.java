@@ -14,6 +14,9 @@ import android.os.Parcel;
 /** Explicit opt-in connection to an independently reviewed, same-signer helper.
  * No implicit service discovery, no root fallback, no automatic writes. */
 final class ServiceBackend implements DisplayBackend {
+    // Ordinary APK integration lane: no helper may be contacted until HQ approves deployment.
+    private static final boolean CLIENT_DEPLOYMENT_APPROVED=false;
+    static boolean connectionAvailable(){return CLIENT_DEPLOYMENT_APPROVED;}
     private final Context context;
     private final Runnable changed;
     private volatile IBinder remote;
@@ -21,7 +24,8 @@ final class ServiceBackend implements DisplayBackend {
     private volatile EpdcProtocol.Readiness readiness=EpdcProtocol.Readiness.LOCKED;
     private final java.util.concurrent.ExecutorService handshake=java.util.concurrent.Executors.newSingleThreadExecutor();
     private final android.os.Handler ui=new android.os.Handler(android.os.Looper.getMainLooper());
-    private volatile String state="Preview only — approved EPDC service not connected.";
+    private volatile String state=lockedStatus();
+    private static String lockedStatus(){return CLIENT_DEPLOYMENT_APPROVED?"Preview only — approved EPDC service not connected.":"EPDC control locked — service authorization not approved. Profiles are saved locally only.";}
     private final ServiceConnection connection=new ServiceConnection() {
         public void onServiceConnected(ComponentName name,IBinder binder) {
             if(!name.equals(component())) { state="Unexpected service component"; changed.run(); return; }
@@ -45,6 +49,7 @@ final class ServiceBackend implements DisplayBackend {
     ServiceBackend(Context context,Runnable changed) { this.context=context; this.changed=changed; }
     private ComponentName component() { return new ComponentName(EpdcProtocol.PACKAGE,EpdcProtocol.SERVICE); }
     void connect() {
+        if(!CLIENT_DEPLOYMENT_APPROVED){state=lockedStatus();changed.run();return;}
         if(bound) return;
         try {
             PackageManager pm=context.getPackageManager();
@@ -64,15 +69,16 @@ final class ServiceBackend implements DisplayBackend {
     void close() {
         remote=null; readiness=EpdcProtocol.Readiness.LOCKED;
         if(bound) { context.unbindService(connection); bound=false; }
-        state="Preview only — approved EPDC service not connected.";
+        state=lockedStatus();
     }
     public String status(){ return state; }
     void destroy(){close();handshake.shutdownNow();}
-    public boolean canApply(){ return remote!=null&&readiness==EpdcProtocol.Readiness.READY; }
-    boolean canRestore(){return remote!=null&&readiness==EpdcProtocol.Readiness.RECOVERY_CURRENT;}
-    boolean canDiscard(){return remote!=null&&(readiness==EpdcProtocol.Readiness.RECOVERY_STALE||readiness==EpdcProtocol.Readiness.RECOVERY_UNKNOWN);}
+    public boolean canApply(){ return CLIENT_DEPLOYMENT_APPROVED&&remote!=null&&readiness==EpdcProtocol.Readiness.READY; }
+    boolean canRestore(){return CLIENT_DEPLOYMENT_APPROVED&&remote!=null&&readiness==EpdcProtocol.Readiness.RECOVERY_CURRENT;}
+    boolean canDiscard(){return CLIENT_DEPLOYMENT_APPROVED&&remote!=null&&(readiness==EpdcProtocol.Readiness.RECOVERY_STALE||readiness==EpdcProtocol.Readiness.RECOVERY_UNKNOWN);}
     void disconnect(){close();changed.run();}
     private String exchange(IBinder target,int op,String arg) {
+        if(!CLIENT_DEPLOYMENT_APPROVED)throw new SecurityException("Client deployment not approved");
         if(target==null) throw new IllegalStateException("EPDC service disconnected");
         Parcel data=Parcel.obtain(),reply=Parcel.obtain();
         try {

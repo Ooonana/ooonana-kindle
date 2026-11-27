@@ -54,7 +54,7 @@ jobs:
         if: inputs.stage == 'kernel'
         timeout-minutes: 32
         run: |
-          bash tools/cloud/measure.sh kernel timeout 30m sudo -u builder -H env PW3_KERNEL_JOBS=2 bash /mnt/port/tools/cloud/kernel-stage.sh
+          bash tools/cloud/measure.sh kernel timeout 30m sudo -u builder -H env GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_SHA="$GITHUB_SHA" PW3_KERNEL_JOBS=2 bash /mnt/port/tools/cloud/kernel-stage.sh
       - name: Collect and verify kernel artifact
         if: inputs.stage == 'kernel'
         run: bash tools/cloud/collect-kernel.sh "$RUNNER_TEMP/team2-output"

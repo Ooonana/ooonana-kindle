@@ -41,9 +41,12 @@ def read_rows(files):
     return rows
 
 def lookup(s,rows):
-    matches=[p for p in rows if p=="*" or s.startswith(p)]
-    need(matches,"missing context")
-    return rows[max(matches,key=lambda p: -1 if p=="*" else len(p))]
+    # Equivalent to Oreo's descending-length prefix lookup for unique rows.
+    for n in range(len(s),0,-1):
+        if s[:n] in rows:
+            return rows[s[:n]]
+    need("*" in rows,"missing context")
+    return rows["*"]
 
 def generate(original):
     need(len(ALPHABET)==67 and len(set(ALPHABET))==67,"alphabet")
@@ -102,9 +105,13 @@ def self_test():
             p=key+c
             if p not in rows:continue
             bad=dict(rows);del bad[p]
-            try:verify(orig,bad)
-            except ValueError:continue
-            raise AssertionError("missing shadow accepted: "+p)
+            need(lookup(p,{**orig,**bad})==NEW,"missing shadow did not expose writer: "+p)
+    # Exercise the full verifier's refusal separately, rather than performing
+    # hundreds of redundant full-suite scans on the bounded runner.
+    bad=dict(rows);del bad[KEYS[0]+"z"]
+    try:verify(orig,bad)
+    except ValueError:pass
+    else:raise AssertionError("full verifier accepted incomplete guards")
     print("EPDC_GUARDED_CONTEXT_FIXTURES_PASS (existing exact/deeper overrides preserved; missing guards rejected)")
 
 if __name__=="__main__":

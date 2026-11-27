@@ -47,6 +47,8 @@ def fixture(work):
     rom.need(c.apk_metadata(eb,ex,cert,members,em)["requested_permissions"]==names,"E Ink exact permissions")
     for b,x in [(eb.replace("uses-permission: name='"+names[0]+"'\n",""),ex),
                 (eb+"uses-permission: name='android.permission.INTERNET'\n",ex),
+                (eb+"uses-implied-permission: name='android.permission.INTERNET' reason='fixture'\n",ex),
+                (eb+"permission: name='org.ooonana.unapproved'\n",ex),
                 (eb+"uses-permission: name='"+names[0]+"'\n",ex),
                 (eb,ex.replace("E: uses-permission","E: uses-permission-sdk-23",1)),
                 (eb,ex+'  A: android:maxSdkVersion(0x01010271)=(type 0x10)0x1b\n'),
@@ -66,6 +68,7 @@ def fixture(work):
     c.source_manifest(e,es)
     reject(lambda:c.source_manifest(e,es.replace(names[0],"android.permission.INTERNET")))
     reject(lambda:c.source_manifest(e,es.replace("uses-permission","uses-permission-sdk-23")))
+    reject(lambda:c.source_manifest(e,es.replace("/><uses-permission","><unexpected/></uses-permission><uses-permission",1)))
     reject(lambda:c.source_manifest(e,es.replace('android:exported="true"','android:exported="false"')))
     folder=work/"root/usr/share/pw3";folder.mkdir(parents=True)
     old=c.PGM+b"\xff"*(1072*1448);new=c.PGM+b"\x7f"*(1072*1448)
@@ -88,7 +91,7 @@ def fixture(work):
     x=c._replace_asset(raw,asset,m,a,h,size);y=c._replace_asset(raw,asset,m,b,h,size)
     rom.need(x==y and rom.sha(a)==rom.sha(b),"asset reproduction")
     reject(lambda:c._replace_asset(raw,asset,m,a,h,size))
-    print("INTAKE FIXTURES PASS: 27 negatives; PGM metadata/diff/fsck reproducible; APK parser fixtures only",flush=True)
+    print("INTAKE FIXTURES PASS: 30 negatives; PGM metadata/diff/fsck reproducible; APK parser fixtures only",flush=True)
 
 def real(work,packed):
     raw=work/"original.raw";candidate=work/"alpha.raw"

@@ -36,7 +36,7 @@ def source_manifest(package, data):
     root=ET.fromstring(data)
     rom.need(root.tag=="manifest" and root.get("package")==package, "source package")
     nodes=[e for e in root if e.tag.startswith("uses-permission")]
-    rom.need(all(e.tag=="uses-permission" and set(e.attrib)=={NS+"name"} for e in nodes),
+    rom.need(all(e.tag=="uses-permission" and set(e.attrib)=={NS+"name"} and not len(e) for e in nodes),
              "permission variant/attributes")
     permission_set(package,[e.get(NS+"name") for e in nodes])
     sdk=root.findall("uses-sdk")
@@ -69,7 +69,7 @@ def string_attribute(lines,key):
 def compiled_permissions(package,badging,xml):
     names=[]
     for line in badging.splitlines():
-        if line.startswith("uses-permission"):
+        if line.startswith(("uses-permission","uses-implied-permission","permission:","permission-group:","permission-tree:")):
             m=re.fullmatch(r"uses-permission: name='([^']+)'",line)
             rom.need(m is not None,"unexpected permission badging variant")
             names.append(m[1])

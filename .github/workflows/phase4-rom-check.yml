@@ -37,3 +37,6 @@ jobs:
       - name: Nonprivileged system APK allocation fixtures
         timeout-minutes: 2
         run: python3 tools/rom/test_system_apk.py
+      - name: Policy selection fixtures
+        timeout-minutes: 1
+        run: python3 tools/rom/test_policy_inventory.py

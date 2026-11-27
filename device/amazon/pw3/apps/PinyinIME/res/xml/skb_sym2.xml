@@ -53,8 +53,8 @@
   </row>
 
   <row width="14.696%p" key_type="1">
-    <key code="-2" label="中 符" width="20%p" repeat="true">
-      <toggle_state state_id="@string/toggle_en_sym2" label="英 符" code="-2"/>
+    <key code="-2" label="@string/key_symbols_cn" width="20%p" repeat="true">
+      <toggle_state state_id="@string/toggle_en_sym2" label="@string/key_symbols_en" code="-2"/>
     </key>
     <key code="-3" key_type="3" label="\?123"/>
     <key code="62" key_type="5" width="30.608%p"/>

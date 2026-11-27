@@ -26,4 +26,16 @@
 
     <string name="setting_enabled">开启</string>
     <string name="setting_disabled">关闭</string>
+    <string name="setting_others">其它设置</string>
+    <string name="setting_others_summary">词典同步等</string>
+    <string name="key_action_go">去往</string>
+    <string name="key_action_send">发送</string>
+    <string name="key_action_next">下一个</string>
+    <string name="key_action_done">完成</string>
+    <string name="key_language_cn">中 文</string>
+    <string name="key_language_en">英 文</string>
+    <string name="key_symbols_cn">中 符</string>
+    <string name="key_symbols_en">英 符</string>
+    <string name="key_phone_pause">暂 停</string>
+    <string name="key_phone_wait">等 待</string>
 </resources>

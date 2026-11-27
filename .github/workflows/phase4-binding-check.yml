@@ -18,6 +18,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Read reviewed E Ink source while PR #11 is separate
+        if: ${{ hashFiles('apps/eink-center/AndroidManifest.xml') == '' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f0cbd39385e8a0075239681e86876765049b570f
+          path: .team5-manifest-review
+          persist-credentials: false
+          sparse-checkout: apps/eink-center/AndroidManifest.xml
+          sparse-checkout-cone-mode: false
       - name: Exact public boot binding and small metadata fixture (no compilation)
         run: |
           python3 -m py_compile tools/cloud/reference-bindings.py tools/cloud/reference-repack.py tools/cloud/test-reference-metadata.py boot/build_launcher.py
@@ -53,4 +62,4 @@ jobs:
           print("REFERENCE_REBIND_NEGATIVES_PASS five changed boot/config inputs rejected")
           PY
           python3 tools/cloud/test-reference-metadata.py "$RUNNER_TEMP/Readom.sh"
-          python3 tools/cloud/test-standalone-apk.py
+          python3 tools/cloud/test-standalone-apk.py --eink-manifest .team5-manifest-review/apps/eink-center/AndroidManifest.xml

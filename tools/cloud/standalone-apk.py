@@ -17,7 +17,10 @@ import zipfile
 ROOT=Path(__file__).resolve().parents[2]
 NS="{http://schemas.android.com/apk/res/android}"
 APPS={"eink-center":("apps/eink-center","org.ooonana.eink"),
-      "english-keyboard":("docs/ooonana/branding/english-ime","org.ooonana.inputmethod.english")}
+      "english-keyboard":("apps/english-keyboard","org.ooonana.inputmethod.english")}
+PERMISSIONS={"eink-center":frozenset(("android.permission.WRITE_SETTINGS",
+                                      "org.ooonana.eink.backend.CONTROL_EPDC")),
+             "english-keyboard":frozenset()}
 PLATFORM="android-27"
 BUILD_TOOLS="34.0.0"
 
@@ -38,13 +41,53 @@ def run(*args,**kw):
 def output(*args):
     return subprocess.check_output([str(x) for x in args],text=True,stderr=subprocess.STDOUT,timeout=30).strip()
 
+def exact_permissions(names,app,where):
+    need(len(names)==len(set(names)),where+": duplicate requested permission")
+    need(set(names)==PERMISSIONS[app],where+": requested permissions mismatch: "+repr(sorted(names)))
+    return sorted(names)
+
+def source_permissions(m,app):
+    names=[]
+    for x in m:
+        if x.tag.startswith("uses-permission"):
+            need(x.tag=="uses-permission" and set(x.attrib)=={NS+"name"} and not len(x),
+                 "unsupported conditional/qualified permission declaration")
+            names.append(x.attrib[NS+"name"])
+        else:
+            need(x.tag not in ("permission","permission-tree","permission-group","instrumentation"),
+                 "permission declaration or instrumentation requires separate review")
+    return exact_permissions(names,app,"source manifest")
+
+def compiled_permissions(badging,app):
+    """Parse complete aapt2 badging permission lines; reject unknown variants.
+    No substring-based acceptance, maxSdk filters, duplicates or implied grants.
+    """
+    names=[]
+    for line in badging.splitlines():
+        line=line.strip()
+        if line.startswith(("uses-permission","uses-implied-permission","permission:","permission-group:","permission-tree:")):
+            match=re.fullmatch(r"uses-permission: name='([^']+)'",line)
+            need(match is not None,"unexpected compiled permission record: "+line)
+            names.append(match.group(1))
+    return exact_permissions(names,app,"compiled APK")
+
+def validate_badging(badging,app):
+    package=APPS[app][1]
+    lines=badging.splitlines()
+    package_lines=[line for line in lines if line.startswith("package:")]
+    need(len(package_lines)==1 and re.match(r"^package: name='"+re.escape(package)+r"'(?: |$)",package_lines[0]),
+         "compiled APK package")
+    for field in ("sdkVersion","targetSdkVersion"):
+        need([line for line in lines if line.startswith(field+":")]==[field+":'27'"],"compiled APK "+field)
+    return compiled_permissions(badging,app)
+
 def manifest(path,app):
     m=ET.parse(path).getroot()
     need(m.tag=="manifest" and m.attrib.get("package")==APPS[app][1],"independent package ID")
     need(NS+"sharedUserId" not in m.attrib,"shared UID forbidden")
     uses=m.findall("uses-sdk")
     need(len(uses)==1 and uses[0].get(NS+"minSdkVersion")=="27" and uses[0].get(NS+"targetSdkVersion")=="27","API 27 manifest")
-    need(not any(x.tag.startswith("uses-permission") or x.tag in ("permission","permission-tree","permission-group","instrumentation") for x in m),"permissions or instrumentation require separate review")
+    source_permissions(m,app)
     application=m.findall("application")
     need(len(application)==1 and application[0].get(NS+"debuggable","false")=="false" and
          application[0].get(NS+"allowBackup")=="false" and application[0].get(NS+"persistent","false")=="false","application safety")
@@ -90,7 +133,14 @@ def source_dir(app):
     manifest(source/"AndroidManifest.xml",app)
     return source
 
+def validate_sources():
+    for app in APPS:
+        path=source_dir(app)/"AndroidManifest.xml"
+        print("INTEGRATED_APK_SOURCE_PASS "+json.dumps({"app":app,"package":APPS[app][1],
+            "source_path":APPS[app][0],"manifest_sha256":sha(path),"permissions":sorted(PERMISSIONS[app])},sort_keys=True))
+
 def build(app,sdk,jdk,lock,out):
+    validate_sources()
     source=source_dir(app)
     actual=inventory(sdk,jdk)
     need(re.fullmatch("[0-9a-f]{64}",lock or "") and digest(actual)==lock,"SDK/JDK lock mismatch; review inventory first")
@@ -103,12 +153,7 @@ def build(app,sdk,jdk,lock,out):
     with tempfile.TemporaryDirectory(prefix="apk-compile-") as tmp:
         w=Path(tmp)
         (w/"classes").mkdir(); (w/"dex").mkdir(); (w/"gen").mkdir()
-        if app=="english-keyboard":
-            pkg=Path("org/ooonana/inputmethod/english")
-            testclasses=w/"host-test"; testclasses.mkdir()
-            run(jdk/"bin/javac","-encoding","UTF-8","-d",testclasses,
-                source/"src"/pkg/"KeyLayout.java",source/"tests"/pkg/"KeyLayoutTest.java")
-            run(jdk/"bin/java","-cp",testclasses,"org.ooonana.inputmethod.english.KeyLayoutTest")
+        run("bash",source/"tests/run-host.sh",env=dict(os.environ,JAVA_HOME=str(jdk),PATH=str(jdk/"bin")+":"+os.environ["PATH"]))
         run(bt/"aapt2","compile","--dir",source/"res","-o",w/"resources.zip")
         run(bt/"aapt2","link","-I",jar,"--manifest",source/"AndroidManifest.xml","--java",w/"gen","-o",w/"resources.apk",w/"resources.zip")
         generated=sorted((w/"gen").rglob("*.java"))
@@ -125,8 +170,8 @@ def build(app,sdk,jdk,lock,out):
         run(bt/"zipalign","-f","4",w/"resources.apk",apk)
         run(bt/"zipalign","-c","4",apk)
         badging=output(bt/"aapt2","dump","badging",apk)
-        need("package: name='"+package+"'" in badging and "sdkVersion:'27'" in badging and "targetSdkVersion:'27'" in badging,"compiled APK identity")
-        need("uses-permission:" not in badging,"compiled APK unexpected permission")
+        requested=validate_badging(badging,app)
+        print("COMPILED_APK_PERMISSIONS_PASS "+json.dumps({"app":app,"permissions":requested},sort_keys=True))
         with zipfile.ZipFile(apk) as z:
             names=z.namelist()
             need(len(names)==len(set(names)) and "classes.dex" in names and "AndroidManifest.xml" in names and z.testzip() is None,"APK ZIP")
@@ -142,15 +187,16 @@ def build(app,sdk,jdk,lock,out):
         signer=output(bt/"apksigner","verify","--min-sdk-version","27","--verbose","--print-certs",signed)
         need("Verifies" in signer and "Verified using v2 scheme (APK Signature Scheme v2): true" in signer,"API27 signing smoke")
         print(signer)
+        need(validate_badging(output(bt/"aapt2","dump","badging",signed),app)==requested,"signed APK permissions changed")
     record={"schema":1,"kind":"unsigned-standalone-apk","app":app,"package":package,"source_commit":os.environ["GITHUB_SHA"],
-            "source_path":APPS[app][0],"toolchain_lock_sha256":lock,"toolchain":actual,"bytes":apk.stat().st_size,"sha256":sha(apk),
+            "source_path":APPS[app][0],"requested_permissions":requested,"source_manifest_sha256":sha(source/"AndroidManifest.xml"),"toolchain_lock_sha256":lock,"toolchain":actual,"bytes":apk.stat().st_size,"sha256":sha(apk),
             "ephemeral_signing_smoke_pass":True,"distribution_signed":False,"hardware_verified":False}
     (out/"receipt.json").write_text(json.dumps(record,indent=2,sort_keys=True)+"\n")
     print("STANDALONE_APK_PASS "+json.dumps(record,sort_keys=True))
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("stage",choices=["inventory","build","check-source"])
+    p.add_argument("stage",choices=["inventory","build","check-source","check-sources"])
     p.add_argument("--app",choices=APPS,default="eink-center")
     p.add_argument("--sdk",type=Path)
     p.add_argument("--jdk",type=Path)
@@ -158,11 +204,15 @@ def main():
     p.add_argument("--output",type=Path)
     a=p.parse_args()
     need(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted","GitHub hosted runner only")
+    if a.stage=="check-sources":
+        validate_sources()
+        return
     if a.stage=="check-source":
         print("APK_SOURCE_PASS "+str(source_dir(a.app).relative_to(ROOT))+" "+APPS[a.app][1])
         return
     need(a.sdk is not None and a.jdk is not None,"SDK and JDK required")
     if a.stage=="inventory":
+        validate_sources()
         actual=inventory(a.sdk,a.jdk)
         print("SDK_INVENTORY "+json.dumps(actual,sort_keys=True))
         print("SDK_LOCK_SHA256 "+digest(actual))

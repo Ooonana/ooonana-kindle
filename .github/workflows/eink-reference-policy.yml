@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
+# SPDX-License-Identifier: Apache-2.0
+name: E Ink reference policy inspection
+on:
+  pull_request:
+    paths:
+      - 'docs/ooonana/research/phase5/audit_policy.py'
+      - '.github/workflows/eink-reference-policy.yml'
+permissions:
+  contents: read
+concurrency:
+  group: eink-reference-policy-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  policy:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'team/eink-security-review'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Reviewed Team 2 extractor (immutable commit)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 34a09ccd82768cd95c7dfbd52a3b4866349c0755
+          path: reference-source
+          persist-credentials: false
+      - name: Install bounded host policy inspection tooling
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends setools
+          dpkg-query -W setools python3-setools
+      - name: Verify original launcher and inspect policy without booting
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          python3 docs/ooonana/research/phase5/audit_policy.py --self-test
+          curl --proto '=https' --tlsv1.2 -fL --max-time 60 --max-filesize 7828380 \
+            -o "$scratch/Readom.sh" https://github.com/hbyxabc/readom/releases/download/v0.1.0/Readom.sh
+          python3 reference-source/tools/cloud/reference-bindings.py "$scratch/Readom.sh" "$scratch/bindings"
+          python3 docs/ooonana/research/phase5/audit_policy.py "$scratch/bindings/public-initramfs.cpio.gz"

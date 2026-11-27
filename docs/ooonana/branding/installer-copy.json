@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "status": "proposed-not-wired",
+  "product": "Ooonana Kindle",
+  "entry_name": "Readom",
+  "attribution": "Based on Readom and Android Open Source Project.",
+  "screens": {
+    "title": "Install Ooonana Kindle",
+    "checking": "Checking the package",
+    "installing": "Installing Ooonana Kindle",
+    "boot": "Starting Android",
+    "offline": "Use the verified offline package supplied for your device.",
+    "retry": "Tap Readom in the Kindle library again.",
+    "recovery": "Follow the existing recovery instructions. Do not turn off the Kindle during installation."
+  }
+}

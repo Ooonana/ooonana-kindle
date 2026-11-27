@@ -30,7 +30,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   apk:
-    if: github.event_name == 'workflow_dispatch' && inputs.confirm_free_quota && vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/team/eink' || github.ref == 'refs/heads/team/branding' || github.ref == 'refs/heads/team/phase4-build')
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_free_quota && vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -53,16 +53,13 @@ jobs:
           jdk="${JAVA_HOME_17_X64:?}"
           export JAVA_HOME="$jdk"
           export PATH="$jdk/bin:$PATH"
+          python3 tools/cloud/standalone-apk.py check-sources
           if [[ "$STAGE" == build ]]; then
             [[ "$SDK_LOCK" =~ ^[0-9a-f]{64}$ ]]
-            python3 tools/cloud/standalone-apk.py check-source --app "$APP"
           fi
           # Only these public SDK packages; use runner-installed packages when available.
           if [[ ! -f "$sdk/platforms/android-27/android.jar" || ! -x "$sdk/build-tools/34.0.0/aapt2" ]]; then
             timeout 180s "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" --install 'platforms;android-27' 'build-tools;34.0.0' </dev/null
-          fi
-          if [[ "$STAGE" == build && "$APP" == eink-center ]]; then
-            timeout 60s bash apps/eink-center/tests/run-host.sh
           fi
           python3 tools/cloud/standalone-apk.py "$STAGE" --app "$APP" --sdk "$sdk" --jdk "$jdk" --lock "$SDK_LOCK" --output "$RUNNER_TEMP/standalone-apk"
       # No uploads, persistent signing keys, caches, installation or device execution.

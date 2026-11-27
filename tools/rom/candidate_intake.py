@@ -11,6 +11,7 @@ import shutil
 import struct
 import tempfile
 import zipfile
+import xml.etree.ElementTree as ET
 import edit_image as rom
 
 ALPHA = "f84d8ad1a369e2e2478cefd4e84ad75db17cb88ccfc96fe87681c44dc8eab227"
@@ -20,6 +21,76 @@ PGM = b"P5\n1072 1448\n255\n"
 APPS = {"org.ooonana.inputmethod.english": "android.permission.BIND_INPUT_METHOD",
         "org.ooonana.eink": "android.permission.BIND_QUICK_SETTINGS_TILE"}
 ROOT = rom.ROOT
+SOURCE_PATH = {"org.ooonana.inputmethod.english": "apps/english-keyboard/AndroidManifest.xml",
+               "org.ooonana.eink": "apps/eink-center/AndroidManifest.xml"}
+REQUESTED = {"org.ooonana.inputmethod.english": frozenset(),
+             "org.ooonana.eink": frozenset(("android.permission.WRITE_SETTINGS",
+                                           "org.ooonana.eink.backend.CONTROL_EPDC"))}
+NS = "{http://schemas.android.com/apk/res/android}"
+
+def permission_set(package, names):
+    rom.need(package in REQUESTED and len(names)==len(set(names)) and set(names)==REQUESTED[package],
+             "exact requested permission contract")
+
+def source_manifest(package, data):
+    root=ET.fromstring(data)
+    rom.need(root.tag=="manifest" and root.get("package")==package, "source package")
+    nodes=[e for e in root if e.tag.startswith("uses-permission")]
+    rom.need(all(e.tag=="uses-permission" and set(e.attrib)=={NS+"name"} and not len(e) for e in nodes),
+             "permission variant/attributes")
+    permission_set(package,[e.get(NS+"name") for e in nodes])
+    sdk=root.findall("uses-sdk")
+    rom.need(len(sdk)==1 and sdk[0].get(NS+"minSdkVersion")==sdk[0].get(NS+"targetSdkVersion")=="27","source API27")
+    rom.need(not any(root.get(NS+k) is not None for k in ("sharedUserId","sharedUserLabel")),"source shared UID")
+    app=root.findall("application")
+    rom.need(len(app)==1 and not any(app[0].get(NS+k) is not None for k in ("persistent","debuggable","testOnly","permission")),"source app privileges")
+    rom.need(not any(e.tag in ("permission","permission-tree","permission-group","instrumentation","overlay","uses-library","provider","receiver") for e in root.iter()),"source forbidden component")
+    services=app[0].findall("service")
+    rom.need(len(services)==1 and services[0].get(NS+"exported")=="true" and services[0].get(NS+"permission")==APPS[package],"source service")
+    return True
+
+def xml_nodes(xml):
+    """Extract each aapt xmltree element's own attribute lines, not descendants."""
+    nodes=[]
+    for line in xml.splitlines():
+        m=re.match(r"^\s*E: ([^\s(]+)",line)
+        if m: nodes.append((m[1],[]))
+        elif nodes and re.match(r"^\s*A: ",line): nodes[-1][1].append(line.strip())
+    return nodes
+
+def string_attribute(lines,key):
+    found=[]
+    for line in lines:
+        m=re.fullmatch(r'A: android:'+re.escape(key)+r'(?:\([^)]+\))?="([^"]+)"(?: \(Raw: "[^"]*"\))?',line)
+        if m: found.append(m[1])
+    rom.need(len(found)==1,"missing or duplicate attribute "+key)
+    return found[0]
+
+def compiled_permissions(package,badging,xml):
+    names=[]
+    for line in badging.splitlines():
+        if line.startswith(("uses-permission","uses-implied-permission","permission:","permission-group:","permission-tree:")):
+            m=re.fullmatch(r"uses-permission: name='([^']+)'",line)
+            rom.need(m is not None,"unexpected permission badging variant")
+            names.append(m[1])
+    permission_set(package,names)
+    nodes=xml_nodes(xml)
+    requested=[]
+    for tag,attrs in nodes:
+        if tag.startswith("uses-permission"):
+            rom.need(tag=="uses-permission" and len(attrs)==1,"permission variant/attributes")
+            requested.append(string_attribute(attrs,"name"))
+        else:
+            rom.need(tag not in ("permission","permission-tree","permission-group","uses-library","provider","receiver","instrumentation","overlay"),"forbidden component")
+    permission_set(package,requested)
+    services=[attrs for tag,attrs in nodes if tag=="service"]
+    rom.need(len(services)==1,"expected exactly one service")
+    rom.need(string_attribute(services[0],"permission")==APPS[package],"service binding permission")
+    exported=[s for s in services[0] if re.fullmatch(r"A: android:exported(?:\([^)]+\))?=\(type 0x12\)0xffffffff",s)]
+    rom.need(len(exported)==1,"service must explicitly export true")
+    rom.need(sum("android:permission" in s for _,attrs in nodes for s in attrs)==1,"unexpected component permission")
+    return sorted(names)
+
 
 def require_review(lane,manifest):
     # Reviewed in-tree exact input approval, not caller-provided assertion.
@@ -164,20 +235,21 @@ def apk_metadata(badging,xml,certs,members,m):
     info=re.search(r"^package: name='([^']+)' versionCode='([0-9]+)'",badging,re.M)
     rom.need(info and info.group(1)==package and info.group(2)==str(m["version_code"]),"package/version")
     rom.need(re.findall(r"^sdkVersion:'([^']+)'",badging,re.M)==["27"] and re.findall(r"^targetSdkVersion:'([^']+)'",badging,re.M)==["27"],"API27")
-    rom.need(not re.search(r"(?m)^uses-permission",badging) and not re.search(r"(?m)^\s*E: (?:uses-permission\S*|permission(?:-tree|-group)?|uses-library|provider|receiver|instrumentation|overlay)\b",xml),"requested privileges/component")
+    requested=compiled_permissions(package,badging,xml)
     rom.need(not re.search(r"android:(?:sharedUserId|sharedUserLabel|persistent|debuggable|testOnly)\b",xml),"shared UID or privileged/debug app")
-    perms=re.findall(r'android:permission(?:\([^)]+\))?="([^"]+)"',xml)
-    rom.need(perms==[APPS[package]],"service binding permission")
     digests=re.findall(r"(?mi)^Signer #\d+ certificate SHA-256 digest:\s*([0-9a-f]{64})\s*$",certs)
     rom.need(digests==[m["certificate_sha256"]] and re.fullmatch("[0-9a-f]{64}",m["certificate_sha256"]),"APK signer")
     rom.need(len(members)==len(set(members)) and "AndroidManifest.xml" in members and "classes.dex" in members,"APK members")
     rom.need(all(not n.startswith(("/","lib/")) and "\\" not in n and ".." not in n.split("/") and not n.endswith((".so",".odex",".vdex",".oat")) for n in members),"native/optimized/unsafe file")
     return {"package":package,"certificate_sha256":digests[0],"version_code":int(info.group(2)),
-        "placement":"separate ordinary data APK; not preinstalled","system_image_changed":False}
+        "requested_permissions":requested,"placement":"separate ordinary data APK; not preinstalled","system_image_changed":False}
 
 def inspect_apk(apk,m,aapt,apksigner):
     rom.need(type(m["bytes"]) is int and 0<m["bytes"]<=16*(1<<20),"APK size")
     rom.checked(apk,m["bytes"],m["sha256"]);require_ancestor(m["source_commit"])
+    rom.need(m["package"] in SOURCE_PATH,"unknown app source")
+    source=rom.command("git","-C",str(ROOT),"show",m["source_commit"]+":"+SOURCE_PATH[m["package"]])
+    source_manifest(m["package"],source)
     with zipfile.ZipFile(apk) as z:
         infos=z.infolist()
         rom.need(sum(x.file_size for x in infos)<=64*(1<<20) and len(infos)<=1024 and all(not x.flag_bits&1 for x in infos),"APK expansion")

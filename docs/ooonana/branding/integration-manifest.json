@@ -120,7 +120,11 @@
         "flags": "0x80080",
         "selinux": "u:object_r:system_file:s0",
         "links": 1
-      }
+      },
+      "proposed_after_sha256": "484db1119f21e2a4448ada6592bd4f0e837d6d9e1b56150e4e8436376efe6607",
+      "proposed_bytes": 1552273,
+      "visual_review_receipt": "docs/ooonana/branding/review/receipt.json",
+      "visual_approval": false
     },
     {
       "id": "icon",
@@ -131,7 +135,9 @@
       "gates": [
         "HQ approval",
         "choose owning display resource and signing closure"
-      ]
+      ],
+      "proposed_sha256": "c957a38565cb97be9d88b67a79b8d665da7bd11592ac2e0278e23e5a112b3b5c",
+      "visual_review_receipt": "docs/ooonana/branding/review/receipt.json"
     },
     {
       "id": "boot",
@@ -143,7 +149,9 @@
         "coordinated installer BOOT text-block generator",
         "matching RLE geometry and installer screen",
         "regenerate and validate boot bindings"
-      ]
+      ],
+      "preview_sha256": "76bdca7540787e887fc3aa5b466f35e7e16cd02e5b33d852c90f2c4a6375ef70",
+      "visual_review_receipt": "docs/ooonana/branding/review/receipt.json"
     },
     {
       "id": "weread",

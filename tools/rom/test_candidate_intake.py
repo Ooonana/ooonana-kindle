@@ -68,7 +68,10 @@ def fixture(work):
     c.source_manifest(e,es)
     reject(lambda:c.source_manifest(e,es.replace(names[0],"android.permission.INTERNET")))
     reject(lambda:c.source_manifest(e,es.replace("uses-permission","uses-permission-sdk-23")))
-    reject(lambda:c.source_manifest(e,es.replace("/><uses-permission","><unexpected/></uses-permission><uses-permission",1)))
+    permission_node=f'<uses-permission android:name="{names[0]}"/>'
+    nested=f'<uses-permission android:name="{names[0]}"><unexpected/></uses-permission>'
+    rom.need(permission_node in es,"fixture anchor")
+    reject(lambda:c.source_manifest(e,es.replace(permission_node,nested,1)))
     reject(lambda:c.source_manifest(e,es.replace('android:exported="true"','android:exported="false"')))
     folder=work/"root/usr/share/pw3";folder.mkdir(parents=True)
     old=c.PGM+b"\xff"*(1072*1448);new=c.PGM+b"\x7f"*(1072*1448)

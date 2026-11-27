@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "raw_sha256": "f84d8ad1a369e2e2478cefd4e84ad75db17cb88ccfc96fe87681c44dc8eab227",
+  "path": "/usr/share/pw3/sleep-en.pgm",
+  "bytes": 1552273,
+  "sha256": "d705a0bb0a95936f8177b55c9e11489550266cbbfbabd8252e9e9b0411ce8627",
+  "mode": "0644",
+  "uid": 0,
+  "gid": 0,
+  "flags": "0x80080",
+  "selinux": "u:object_r:system_file:s0",
+  "links": 1,
+  "ci_run": 45847139510,
+  "approved_replacement_sha256": null
+}

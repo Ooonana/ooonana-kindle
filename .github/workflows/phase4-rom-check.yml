@@ -15,11 +15,12 @@ concurrency:
 jobs:
   rom:
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Verify tooling
         run: |
           command -v debugfs
@@ -30,3 +31,9 @@ jobs:
       - name: Synthetic ROM fixtures
         timeout-minutes: 1
         run: python3 tools/rom/test_edit_image.py
+      - name: Candidate intake fixtures
+        timeout-minutes: 2
+        run: python3 tools/rom/test_candidate_intake.py
+      - name: Nonprivileged system APK allocation fixtures
+        timeout-minutes: 2
+        run: python3 tools/rom/test_system_apk.py

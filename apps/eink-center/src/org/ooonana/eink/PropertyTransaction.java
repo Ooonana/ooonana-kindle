@@ -8,6 +8,8 @@ public final class PropertyTransaction {
     public interface Transport {
         String read(Policy.Field field) throws Exception;
         void write(Policy.Field field, String value) throws Exception;
+        /** Switch to the independent reserved recovery allowance before rollback. */
+        default void beginRollback() throws Exception {}
     }
     private final Transport transport;
     public PropertyTransaction(Transport transport) { this.transport=transport; }
@@ -71,7 +73,7 @@ public final class PropertyTransaction {
             for(Policy.Field f:Policy.Field.values()) put(f,before[f.ordinal()],target[f.ordinal()]);
             if(!java.util.Arrays.equals(target,snapshot())) throw new IllegalStateException("final readback mismatch");
         } catch(Exception e) {
-            try { restore(before,target); } catch(Exception rollback) { e.addSuppressed(rollback); throw new IllegalStateException("apply failed; rollback incomplete or refused",e); }
+            try { transport.beginRollback(); restore(before,target); } catch(Exception rollback) { e.addSuppressed(rollback); throw new IllegalStateException("apply failed; rollback incomplete or refused",e); }
             throw new IllegalStateException("apply failed; original values read back",e);
         }
     }

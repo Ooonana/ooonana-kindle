@@ -15,6 +15,9 @@ import org.ooonana.eink.EpdcProtocol;
 import org.ooonana.eink.Policy;
 import org.ooonana.eink.PropertyTransaction;
 import org.ooonana.eink.RecoveryEpoch;
+import org.ooonana.eink.CandidateIdentity;
+import org.ooonana.eink.OwnerSession;
+import org.ooonana.eink.RollbackBudget;
 import java.io.ByteArrayOutputStream;
 import java.util.concurrent.TimeUnit;
 
@@ -26,23 +29,28 @@ public final class EpdcService extends Service {
     private static final boolean DEPLOYMENT_APPROVED=false;
     private static final String APPROVED_POLICY_ID="";
     private static final String APPROVED_BUILD_FINGERPRINT="";
+    private static final String APPROVED_INCREMENTAL="";
     // Owner-side consent/revocation implementation is still under review.
     private static final boolean OWNER_AUTHORIZATION_IMPLEMENTED=false;
     private static final String APPROVED_SIGNER_SHA256="";
-    private long deadline;
+    private RollbackBudget budget;
+    private final OwnerSession ownerSession=new OwnerSession();
+    // No approved trusted runtime boot/domain evidence provider exists yet. Fail closed.
+    // Do not replace this with a client-supplied value or compiled expected hash.
+    private CandidateIdentity observedIdentity(){return null;}
     private long lastRequest;
     private final PropertyTransaction tx=new PropertyTransaction(new PropertyTransaction.Transport(){
         public String read(Policy.Field f) throws Exception { return command("/system/bin/getprop",Policy.PREFIX+f.key); }
+        public void beginRollback(){budget.beginRecovery();}
         public void write(Policy.Field f,String value) throws Exception {
             PropertyTransaction.validateRaw(f,value);
             command("/system/bin/setprop",Policy.PREFIX+f.key,value);
         }
     });
     private String command(String... args) throws Exception {
-        long remaining=deadline-SystemClock.elapsedRealtime();
-        if(remaining<=0)throw new IllegalStateException("transaction deadline exceeded");
+        long remaining=budget.commandAllowance();
         java.lang.Process p=new ProcessBuilder(args).redirectErrorStream(true).start();
-        long end=SystemClock.elapsedRealtime()+Math.min(2000,remaining);
+        long end=SystemClock.elapsedRealtime()+remaining;
         java.util.concurrent.FutureTask<byte[]> drain=new java.util.concurrent.FutureTask<>(()->{
             try(java.io.InputStream in=p.getInputStream()){
                 ByteArrayOutputStream out=new ByteArrayOutputStream();
@@ -69,23 +77,24 @@ public final class EpdcService extends Service {
             throw new SecurityException("Unapproved caller");
     }
     private int boot(){return android.provider.Settings.Global.getInt(getContentResolver(),"boot_count",-1);}
-    private String build(){return android.os.Build.FINGERPRINT+"|"+APPROVED_POLICY_ID;}
-    private boolean approved(){
-        if(!DEPLOYMENT_APPROVED||!OWNER_AUTHORIZATION_IMPLEMENTED||APPROVED_POLICY_ID.isEmpty()||
+    private String build(){CandidateIdentity id=observedIdentity();return id!=null&&id.valid()?id.journalIdentity():null;}
+    private boolean deploymentVerified(){
+        if(!DEPLOYMENT_APPROVED||!OWNER_AUTHORIZATION_IMPLEMENTED||!APPROVED_POLICY_ID.matches("[0-9a-f]{64}")||APPROVED_INCREMENTAL.isEmpty()||!APPROVED_INCREMENTAL.equals(android.os.Build.VERSION.INCREMENTAL)||
            APPROVED_BUILD_FINGERPRINT.isEmpty()||!APPROVED_BUILD_FINGERPRINT.equals(android.os.Build.FINGERPRINT)||!APPROVED_SIGNER_SHA256.matches("[0-9a-f]{64}")||boot()<0)return false;
         try {
             android.content.pm.Signature[] certs=getPackageManager().getPackageInfo(getPackageName(),PackageManager.GET_SIGNATURES).signatures;
             if(certs==null||certs.length!=1)return false;
             byte[] hash=java.security.MessageDigest.getInstance("SHA-256").digest(certs[0].toByteArray());
             StringBuilder hex=new StringBuilder();for(byte b:hash)hex.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
-            return APPROVED_SIGNER_SHA256.equals(hex.toString());
+            CandidateIdentity actual=observedIdentity();
+            return APPROVED_SIGNER_SHA256.equals(hex.toString())&&actual!=null&&actual.matches(APPROVED_BUILD_FINGERPRINT,APPROVED_INCREMENTAL,APPROVED_POLICY_ID,APPROVED_SIGNER_SHA256);
         }catch(Exception e){return false;}
     }
     private RecoveryEpoch.State recovery(){return RecoveryEpoch.classify(journal().contains("before")||journal().contains("target"),journal().getInt("boot",-1),journal().getString("build",null),boot(),build());}
     private EpdcProtocol.Readiness readiness(){
-        if(!approved())return EpdcProtocol.Readiness.LOCKED;
+        if(!deploymentVerified())return EpdcProtocol.Readiness.LOCKED;
         switch(recovery()){
-            case EMPTY:return EpdcProtocol.Readiness.READY;
+            case EMPTY:return ownerSession.permits(observedIdentity(),SystemClock.elapsedRealtime(),false)?EpdcProtocol.Readiness.READY:EpdcProtocol.Readiness.LOCKED;
             case CURRENT:return EpdcProtocol.Readiness.RECOVERY_CURRENT;
             case UNKNOWN:return EpdcProtocol.Readiness.RECOVERY_UNKNOWN;
             default:return EpdcProtocol.Readiness.RECOVERY_STALE;
@@ -100,13 +109,17 @@ public final class EpdcService extends Service {
     }
     private String handleLocked(int op,String arg) throws Exception {
         if(op==EpdcProtocol.HELLO)return readiness().name();
-        if(!approved())return "Deployment authorization unavailable";
+        if(!deploymentVerified())return "Deployment authorization unavailable";
         long now=SystemClock.elapsedRealtime();
-        deadline=now+30000;
-        if(lastRequest!=0&&now-lastRequest<1000) return "Rate limited";
-        lastRequest=now;
+        budget=new RollbackBudget(SystemClock::elapsedRealtime);
+        // Recovery must not be delayed by forward-write rate limits or expired consent.
+        if(op==EpdcProtocol.APPLY||op==EpdcProtocol.FULL_REFRESH){
+            if(!ownerSession.permits(observedIdentity(),now,false))return "Owner authorization unavailable";
+            if(lastRequest!=0&&now-lastRequest<1000)return "Rate limited";
+            lastRequest=now;budget.beginForward();
+        }else if(op==EpdcProtocol.RESTORE)budget.beginRecovery();
         if(op==EpdcProtocol.DISCARD_STALE){
-            if(!RecoveryEpoch.canDiscardWithoutWriting(recovery()))return "Current recovery cannot be discarded";
+            if(recovery()!=RecoveryEpoch.State.STALE_BOOT&&recovery()!=RecoveryEpoch.State.DIFFERENT_BUILD)return "Uncertain/current recovery cannot be discarded";
             return journal().edit().clear().commit()?"OK":"Journal clear failed";
         }
         if(op==EpdcProtocol.FULL_REFRESH) return "Manual refresh unsupported: no compositor contract";
@@ -120,7 +133,7 @@ public final class EpdcService extends Service {
             return "OK";
         }
         if(op==EpdcProtocol.RESTORE) {
-            if(!RecoveryEpoch.canRestore(recovery()))return "No current-boot recovery; no writes";
+            if(!RecoveryEpoch.canRestore(recovery())||!OwnerSession.permitsRecovery(observedIdentity(),journal().getString("build",null),true))return "No verified current-identity recovery; no writes";
             String before=journal().getString("before",null), target=journal().getString("target",null);
             if(before==null||target==null) return "No complete recovery record";
             String[] original=before.split(",",-1), requested=target.split(",",-1), current=tx.snapshot();

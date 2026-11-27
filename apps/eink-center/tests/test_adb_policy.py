@@ -98,3 +98,11 @@ class ManifestContract(unittest.TestCase):
         self.assertFalse(contract["serviceCandidate"]["enabled"])
         self.assertFalse(contract["serviceCandidate"]["clientDeploymentGate"])
         self.assertFalse(contract["runtimePropertyWriter"])
+
+    def test_backend_continuation_gates_and_identity(self):
+        base=Path(__file__).resolve().parents[1]
+        svc=(base/"service-candidate/src/org/ooonana/eink/backend/EpdcService.java").read_text()
+        for marker in ("DEPLOYMENT_APPROVED=false;","OWNER_AUTHORIZATION_IMPLEMENTED=false;","APPROVED_INCREMENTAL=\"\";","observedIdentity(){return null;}","budget.beginRecovery()"):
+            self.assertIn(marker,svc)
+        self.assertNotIn("ownerSession.grant(",svc)
+        self.assertIn("CLIENT_DEPLOYMENT_APPROVED=false;",(base/"src/org/ooonana/eink/ServiceBackend.java").read_text())

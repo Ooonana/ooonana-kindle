@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
+# SPDX-License-Identifier: Apache-2.0
+name: EPDC isolated policy preflight
+on:
+  pull_request:
+    paths:
+      - 'docs/ooonana/research/phase5/**'
+      - '.github/workflows/epdc-policy-preflight.yml'
+permissions:
+  contents: read
+concurrency:
+  group: epdc-policy-preflight-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  policy:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'team/eink-policy-design'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Exact AOSP policy source only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: aosp-mirror-neo/platform_system_sepolicy
+          ref: 35d0550022a1a3ea3e077b3292065688c90bf98c
+          path: work/aosp-policy
+          persist-credentials: false
+      - name: Bounded host compiler tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends checkpolicy secilc setools m4
+          dpkg-query -W checkpolicy secilc setools python3-setools m4
+      - name: Execute scope, selection and mapping fixtures
+        run: |
+          set -eu
+          d=docs/ooonana/research/phase5
+          /usr/bin/python3 "$d/policy-scope.py" --self-test
+          /usr/bin/python3 "$d/policy-selection.py" --self-test
+          /usr/bin/python3 "$d/certificate-mapping.py"
+      - name: Compile synthetic policy and direct AOSP source preflight
+        run: /usr/bin/python3 docs/ooonana/research/phase5/compile-preflight.py work/aosp-policy

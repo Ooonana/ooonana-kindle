@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
+# SPDX-License-Identifier: Apache-2.0
+# RESEARCH ONLY: not included in device policy. No system or privileged UID.
+type ooonana_epdc_prop, property_type;
+type ooonana_epdc_service, domain;
+app_domain(ooonana_epdc_service)
+set_prop(ooonana_epdc_service, ooonana_epdc_prop)
+get_prop(surfaceflinger, ooonana_epdc_prop)
+neverallow ooonana_epdc_service { property_type -ooonana_epdc_prop }:property_service set;
+neverallow { domain -init -ooonana_epdc_service } ooonana_epdc_prop:property_service set;

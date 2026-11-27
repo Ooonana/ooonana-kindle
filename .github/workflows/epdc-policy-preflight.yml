@@ -39,5 +39,6 @@ jobs:
           /usr/bin/python3 "$d/policy-scope.py" --self-test
           /usr/bin/python3 "$d/policy-selection.py" --self-test
           /usr/bin/python3 "$d/certificate-mapping.py"
+          /usr/bin/python3 "$d/guarded-contexts.py" --self-test work/aosp-policy/private/property_contexts device/amazon/pw3/sepolicy/property_contexts
       - name: Compile synthetic policy and direct AOSP source preflight
         run: /usr/bin/python3 docs/ooonana/research/phase5/compile-preflight.py work/aosp-policy

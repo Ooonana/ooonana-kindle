@@ -40,3 +40,6 @@ jobs:
       - name: Policy selection fixtures
         timeout-minutes: 1
         run: python3 tools/rom/test_policy_inventory.py
+      - name: Post-trial binary handoff and compositor ticket fixtures
+        timeout-minutes: 1
+        run: python3 tools/rom/test_posttrial_preflight.py

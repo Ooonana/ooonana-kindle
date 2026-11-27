@@ -37,6 +37,10 @@ SKIP_DIRS = {'.git', 'out', 'work', 'private', '__pycache__'}
 # compiled *into* another test's run belongs here, not in the suite: running it
 # on the host would prove nothing about the machine it is written for.
 ELSEWHERE = {
+    'tools/rom/test_posttrial_preflight.py':
+        'the dedicated ROM workflow runs post-trial preflight and C++ lifecycle fixtures.',
+    'tools/rom/refresh_ticket_test.cpp':
+        'test_posttrial_preflight.py compiles and executes this host-only C++ fixture in the ROM workflow.',
     'tools/rom/test_policy_inventory.py':
         'the Phase 4 ROM checks workflow runs the policy selection fixtures.',
     'tools/rom/test_candidate_intake.py':

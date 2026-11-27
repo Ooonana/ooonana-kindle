@@ -22,3 +22,15 @@ weread-closure.json is a read-only evidence manifest, not an executable deletion
 ## Artwork review
 
 render_review.py renders twice on the same runner, makes lossless grayscale PNG previews from PGM pixels, checks decoded equality, and prints exact output/source/tool/font hashes. The short branch-only ordinary CI emits bounded preview PNG bytes in job logs; no artifact storage, build dispatch or system image writes. The preview is not an approved asset manifest. Exact bytes must be regenerated and compared to the receipt before Team3 intake. Boot PNG is only a full-screen visual proposal, not the actual RLE boot header or a replacement recovery screen.
+
+## Source-only English-first installer candidate
+
+prepare_installer_locale.py stages a hash-bound copy of render_screens.py, changing only bilingual layout order in text_block: English title and paragraph first, Chinese immediately after. All wording, warning/error/progress definitions, geometry and other functions are unchanged. The original source remains untouched. Team 2 must render every screen using actual verified fonts, confirm region height/coverage, regenerate both screens.bin and start-picture.h from the same staged renderer, recompile/rebind the handoff and installer and verify their consistency before any runtime promotion. This is separate from the full-screen boot illustration review.
+
+## Retained workspace decision model
+
+weread_workspace_plan.py has no device or SQLite access; it only classifies exact parsed component rows after a hypothetical per-profile PackageManager query. It flags ordinary app rows only when the installer is explicitly absent; disabled/unknown/present, restored/promise rows, other profiles, other components and installed Tencent WeRead are preserved. These are review candidates, not executable deletion instructions. The exact pinned AOSP Launcher3 revision 51722a312d590cd591ae53a87dcf13c113e8407d (config/aosp-8.1.0_r81-resolved.xml) was not accessible from the tested GitHub mirror (404); actual launcher callback/loader behavior remains unverified. No migration is installed. Team 2/3 should inspect the exact applied Launcher source when available and test both fresh and retained data, then decide whether native package removal handling suffices. The model cannot establish behavior of the original signed Launcher APK.
+
+## Verified visual review
+
+Run 45918897324 completed successfully. The exact preview PNGs, receipt and replay commands are in review/; same-worker repeatability proven and every preview hash independently verified from the job log. Candidate sleep bytes 1552273 and SHA-256 484db1119f21e2a4448ada6592bd4f0e837d6d9e1b56150e4e8436376efe6607 match the original size, not the original content. The integration manifest separates proposed_after_sha256 from the still-null approved after_sha256. No Team3 intake approvals, production binaries or Alpha001 identity changed. Normal CI checks the committed review bytes against rerendered pixels and the locked renderer/font/source receipts; changes fail closed pending review.

@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "product_name": "Ooonana Kindle",
+  "version": "0.1.0 Alpha",
+  "locale": "en-US",
+  "fallback_locale": "zh-CN",
+  "target": "Kindle Paperwhite 3",
+  "android": "8.1",
+  "upstream": "Readom",
+  "upstream_url": "https://github.com/hbyxabc/readom",
+  "status": "design-candidate",
+  "artwork": {
+    "icon": "art/icon.svg",
+    "boot": "art/boot.svg",
+    "sleep": "art/sleep.svg"
+  },
+  "installer_entry_name": "Readom",
+  "google_services": false
+}

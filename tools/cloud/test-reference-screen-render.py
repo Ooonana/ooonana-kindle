@@ -3,8 +3,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Actual production Pillow/font rendering with synthetic manifest metadata."""
 import argparse
+import ast
 import importlib.util
 import json
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -22,6 +25,9 @@ p=argparse.ArgumentParser()
 for n in ("cjk-font","latin-font","latin-title-font"):
     p.add_argument("--"+n,type=Path,required=True)
 p.add_argument("--commit",required=True)
+p.add_argument("--geometry",type=Path,required=True)
+p.add_argument("--frozen",type=Path,required=True)
+p.add_argument("--zstd-archive",type=Path,required=True)
 args=p.parse_args()
 fonts=rs.Fonts(args.cjk_font,args.latin_font,args.latin_title_font)
 draw=ImageDraw.Draw(Image.new("L",(1,1)))
@@ -80,6 +86,27 @@ with tempfile.TemporaryDirectory(prefix="screen-regression-") as d:
             print("RENDER_FILENAME_PASS "+json.dumps({"name":name,"stage":stage,"region":receipt["region"],
                    "fonts":receipt["fonts"],"screens_sha256":receipt["screens_bin"]["sha256"],
                    "preview_sha256":{k:receipt["previews_sha256"][k] for k in ("E201","E202","E302")}},sort_keys=True))
+            # Independent Team4 harness, unmodified pinned reviewed source.
+            subprocess.run([sys.executable,str(args.geometry),"--manifest",str(mf),
+                "--profile",str(profile),"--renderer",str(ROOT/"installer/screens/render_screens.py"),
+                "--generated",str(output),"--original-renderer",str(args.frozen/"installer/screens/render_screens.py"),
+                "--original-header",str(args.frozen/"boot/handoff-init/start-picture.h"),
+                "--candidate-header",str(ROOT/"boot/handoff-init/start-picture.h"),
+                "--cjk-font",str(args.cjk_font),"--latin-font",str(args.latin_font),
+                "--latin-title-font",str(args.latin_title_font)],check=True,timeout=40)
+    # The existing VM runner uses a short, pre-schema screen-only manifest.
+    tree=ast.parse((ROOT/"tools/run-tests.py").read_text())
+    legacy=next(ast.literal_eval(n.value) for n in tree.body if isinstance(n,ast.Assign)
+                and any(isinstance(x,ast.Name) and x.id=="SCREEN_PAYLOAD" for x in n.targets))
+    mf=root/"legacy.json";mf.write_text(json.dumps(legacy))
+    output=root/"legacy"
+    rs.render(SimpleNamespace(manifest=mf,profile=profile,cjk_font=args.cjk_font,
+              latin_font=args.latin_font,latin_title_font=args.latin_title_font,output=output))
+    receipt=json.loads((output/"build-result.json").read_text())
+    launcher.validate_screen_binding(receipt,mf.read_bytes(),(output/"screens.bin").read_bytes())
+    subprocess.run([sys.executable,str(ROOT/"installer/install/test_screen.py"),"--screens",str(output),
+                    "--zstd-archive",str(args.zstd_archive)],check=True,timeout=60)
+    print("LEGACY_SCREEN_FIXTURE_PASS "+receipt["payload_name"])
     bad="readom-system-"+("x"*200)+".img.zst"
     rejects(lambda:rs.filename_parts(draw,bad,fonts.cjk[rs.BODY_ZH],rs.REGION_W))
     rejects(lambda:rs.text_block(fonts,"检查","Checking",[("甲","X"*200)]))

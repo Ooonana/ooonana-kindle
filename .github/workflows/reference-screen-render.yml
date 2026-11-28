@@ -13,11 +13,33 @@ jobs:
   render:
     if: github.head_ref == 'team/phase4-render-fix'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Frozen renderer and launcher baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 0f38b4678ad21669dafe2efdd16a80b1dcb8a8ba
+          path: .frozen-render-review
+          persist-credentials: false
+          sparse-checkout: |
+            installer/screens/render_screens.py
+            boot/handoff-init/start-picture.h
+            boot/build_launcher.py
+            boot/profiles/pw3-5.16.2.1.1.json
+            installer/install/install.h
+            source-lock.json
+          sparse-checkout-cone-mode: false
+      - name: Reviewed Team 4 independent geometry harness
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 627e584984964a21e5eba78c7bebff08c308d1dd
+          path: .team4-geometry-review
+          persist-credentials: false
+          sparse-checkout: docs/ooonana/branding/installer_geometry.py
+          sparse-checkout-cone-mode: false
       - name: Actual renderer and pinned AOSP font regression
         env:
           REVIEW_SHA: ${{ github.event.pull_request.head.sha }}
@@ -27,10 +49,21 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends python3-pil zstd
           fi
+          # Same font acquisition for both teams; small existing pinned inputs only.
           /usr/bin/python3 tools/cloud/fetch-screen-fonts.py "$RUNNER_TEMP/fonts"
+          read -r ca_url ca_sha zstd_url zstd_sha < <(python3 -c 'import json; l=json.load(open("source-lock.json")); print(l["installer_ca_bundle"]["source_url"],l["installer_ca_bundle"]["sha256"],l["installer_zstd"]["source_url"],l["installer_zstd"]["archive_sha256"])')
+          curl --proto '=https' --tlsv1.2 -fsSL --max-time 45 --max-filesize 7828380 -o "$RUNNER_TEMP/Readom.sh" https://github.com/hbyxabc/readom/releases/download/v0.1.0/Readom.sh
+          curl --proto '=https' --tlsv1.2 -fsSL --max-time 45 --max-filesize 1000000 -o "$RUNNER_TEMP/ca.pem" "$ca_url"
+          curl --proto '=https' --tlsv1.2 -fsSL --max-time 45 --max-filesize 4000000 -o "$RUNNER_TEMP/zstd.tar.gz" "$zstd_url"
+          printf '%s  %s\n' "$ca_sha" "$RUNNER_TEMP/ca.pem" "$zstd_sha" "$RUNNER_TEMP/zstd.tar.gz" | sha256sum -c -
+          /usr/bin/python3 tools/cloud/test-reference-metadata.py "$RUNNER_TEMP/Readom.sh" --fonts "$RUNNER_TEMP/fonts" \
+            --ca-bundle "$RUNNER_TEMP/ca.pem" --zstd-archive "$RUNNER_TEMP/zstd.tar.gz" --frozen "$PWD/.frozen-render-review"
+          git grep -n -E 'build_launcher[.]py|installer_inputs[(]' -- '*.py' '*.sh' '*.yml' '*.yaml' '*.md' || true
           /usr/bin/python3 tools/cloud/test-reference-screen-render.py --commit "$REVIEW_SHA" \
+            --geometry "$PWD/.team4-geometry-review/docs/ooonana/branding/installer_geometry.py" \
+            --frozen "$PWD/.frozen-render-review" --zstd-archive "$RUNNER_TEMP/zstd.tar.gz" \
             --cjk-font "$RUNNER_TEMP/fonts/NotoSansCJK-Regular.ttc" \
             --latin-font "$RUNNER_TEMP/fonts/Roboto-Regular.ttf" \
             --latin-title-font "$RUNNER_TEMP/fonts/Roboto-Medium.ttf"
           bash -n tools/cloud/phase4-hosted.sh
-      # No system image, APK, compilation, upload or manual dispatch.
+      # No complete image, APK, ARM launcher compilation, upload or manual dispatch.

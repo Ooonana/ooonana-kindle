@@ -37,9 +37,6 @@ static bool testfile_stamp_write(const struct config *cfg, const struct stat *fi
     return ok;
 }
 
-/* What this start did not read, for pw3-system-verify to read once Android is
- * up (SystemRecheck.h). Written only where the record was trusted, so its
- * absence is "the image was read here". */
 static bool testfile_cmdline(const struct config *cfg) {
     char buf[4096], copy[4096], *save = NULL, *p;
     const char *values[] = {"rdinit=/pw3-testfile-init", "androidboot.hardware=pw3",
@@ -188,7 +185,7 @@ static bool recovery_consume_release(const struct pw3_recovery_release *release)
     return false;
 }
 static bool recovery_read_release(struct pw3_recovery_release *release,
-        const struct config *cfg, const struct pw3_test_data *data) {
+        const struct config *cfg, const struct pw3_test_data *data, unsigned char record_sha[32]) {
     unsigned char expected[32], digest[32];
     char text[PW3_RECOVERY_RELEASE_MAX]; struct stat st;
     if (!recovery_independent_release(expected)) return false;
@@ -206,11 +203,28 @@ static bool recovery_read_release(struct pw3_recovery_release *release,
     char extra;
     if(ok)ok=read(fd,&extra,1)==0;
     close(fd);
-    return ok&&SHA256((const unsigned char*)text,n,digest)&&!memcmp(digest,expected,32)&&
+    ok=ok&&SHA256((const unsigned char*)text,n,digest)&&!memcmp(digest,expected,32)&&
         pw3_recovery_parse(text,n,release)&&pw3_recovery_bind(release,cfg->system_path,data->path,
         cfg->system_size,data->size,cfg->system_sha,data->uuid)&&
         hash_regular(CONF_PATH,release->config)&&
         hash_regular(FAT_MOUNT "/documents/Readom.sh",release->entry);
+    if(ok)memcpy(record_sha,digest,32);
+    return ok;
+}
+static bool recovery_publish_evidence(const struct pw3_recovery_release *r,const unsigned char record_sha[32]) {
+    char boot[64],tx[65],gen[65],challenge[65],digest[65],line[PW3_RECOVERY_EVIDENCE_MAX];
+    if(!read_text("/proc/sys/kernel/random/boot_id",boot,sizeof(boot))||
+       !pw3_recovery_bootid(boot,strlen(boot)))return false;
+    pw3_rr_encode(r->transaction,32,tx);pw3_rr_encode(r->generation,32,gen);
+    pw3_rr_encode(r->challenge,32,challenge);pw3_rr_encode(record_sha,32,digest);
+    int n=snprintf(line,sizeof(line),"managed_recovery_evidence=1 %s %s %" PRIu64 " %s %s %s\n",
+                   tx,gen,r->sequence,challenge,digest,boot);
+    if(n<=0||(size_t)n>=sizeof(line)||!pw3_recovery_evidence_valid(line,(size_t)n,boot,strlen(boot)))return false;
+    int fd=open(PW3_RECOVERY_EVIDENCE_PATH,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0400);
+    if(fd<0)return false;
+    bool ok=fchmod(fd,0400)==0&&fchown(fd,0,0)==0&&write(fd,line,(size_t)n)==n;
+    if(close(fd))ok=false;
+    return ok;
 }
 
 static const char testfile_contract[] __attribute__((used)) =
@@ -283,8 +297,8 @@ int main(void) {
     const char *fat_options = "uid=0,gid=0,fmask=0177,dmask=0077,codepage=437,iocharset=iso8859-1";
     if (!mkdir_ram(FAT_MOUNT, 0700) || mount(fat, FAT_MOUNT, "vfat", MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, fat_options) ||
         !testfile_mounted(FAT_MOUNT, 0x4d44, true, true)) stop("read-only test FAT mount failed");
-    struct pw3_recovery_release recovery;
-    if (!recovery_read_release(&recovery,&cfg,&data))
+    struct pw3_recovery_release recovery; unsigned char recovery_record_sha[32];
+    if (!recovery_read_release(&recovery,&cfg,&data,recovery_record_sha))
         stop("managed recovery independent release unavailable or rejected");
     snprintf(system_path, sizeof(system_path), "%s/%s", FAT_MOUNT, cfg.system_path);
     snprintf(data_path, sizeof(data_path), "%s/%s", FAT_MOUNT, data.path);
@@ -302,7 +316,7 @@ int main(void) {
     datafd = open(data_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (datafd < 0 || fstat(datafd, &before) || !S_ISREG(before.st_mode) || before.st_nlink != 1 ||
         (uint64_t)before.st_size != data.size || pread(datafd, sb, sizeof(sb), 1024) != (ssize_t)sizeof(sb) ||
-        !pw3_ext4_in_use(sb, data.size) || memcmp(sb + 0x68, data.uuid, 16)) stop("test data image format, size, state or UUID rejected");
+        !pw3_ext4_clean(sb, data.size) || memcmp(sb + 0x68, data.uuid, 16)) stop("test data image format, size, state or UUID rejected");
     /* The report area, which is a diagnostic and therefore optional: an
      * installation from before it existed has none, the installer makes none on
      * a store with no room to spare, and a file at that name that is not ours
@@ -427,8 +441,16 @@ int main(void) {
     if (verified_system<0 || !sha_fd(verified_system,cfg.system_size,cfg.system_sha,NULL))
         stop("managed recovery complete system hash rejected");
     close(verified_system);
-    if (!testfile_physical(&cfg) || !recovery_consume_release(&recovery))
-        stop("managed recovery one-use release consumption unavailable or rejected");
+    if (pread(systemfd,sb,sizeof(sb),1024)!=(ssize_t)sizeof(sb)||!pw3_ext4_clean(sb,cfg.system_size))
+        stop("managed recovery system superblock rejected");
+    close(systemfd);
+    if (!mkdir_ram("/system",0755)||mount(system,"/system","ext4",MS_RDONLY|MS_NODEV,"noload,errors=remount-ro")||
+        !mounted_readonly("/system",0xef53,false,false)||!hash_regular("/init",cfg.init_sha)||
+        (cfg.adb_key&&!hash_regular("/adb_keys",cfg.adb_sha))||!testfile_physical(&cfg))
+        stop("managed recovery read-only system or init rejected");
+    if (reportfd<0) stop("managed recovery report area required");
+    if (!recovery_consume_release(&recovery)||!recovery_publish_evidence(&recovery,recovery_record_sha))
+        stop("managed recovery one-use release or RAM evidence unavailable or rejected");
     if (!testfile_mounted(FAT_MOUNT, 0x4d44, true, true) ||
         lstat(data_path, &after) || after.st_dev != before.st_dev || after.st_ino != before.st_ino ||
         after.st_size != before.st_size || !S_ISREG(after.st_mode) || after.st_nlink != 1 ||
@@ -443,8 +465,7 @@ int main(void) {
         if (!pw3_file_map_create(control, PW3_FILE_REPORT, major(parent_st.st_rdev), minor(parent_st.st_rdev),
                 p4_size / 512, &maps.map[PW3_FILE_REPORT], &dm_major, &dm_minor) ||
             !testfile_mapped_node("dm-3", dm_major, dm_minor, PW3_REPORT_BYTES, false, reportnode)) {
-            report("the report area was not mapped; this start writes no report");
-            memset(&maps.map[PW3_FILE_REPORT], 0, sizeof(maps.map[PW3_FILE_REPORT]));
+            stop("managed recovery report area mapping rejected");
         } else {
             /* From here on, a stop writes its reason where the next tap can
              * read it (report_stop in PreInit.c). The checks that follow are
@@ -467,29 +488,6 @@ int main(void) {
      * mapped hash was checked before writable mapping; refresh stamp only now. */
     if (!testfile_stamp_write(&cfg, &system_stat, &maps.map[PW3_FILE_SYSTEM]))
         report("managed recovery system stamp not written");
-    /* The superblock, after the hash and not before the report area. Whenever
-     * the hash runs it finds a damaged image first and says so in the sentence
-     * the installer acts on, so this is reached either by an image the hash
-     * passed -- one this kernel cannot mount although it is the right image,
-     * which is a build problem and now at least leaves a reason behind -- or by
-     * one whose stamp let the hash be skipped, which is where bit rot under an
-     * unchanged size and mtime lands. Both ask for the same answer, and
-     * ReportArea.h holds this sentence and the installer's match together. */
-    if (pread(systemfd, sb, sizeof(sb), 1024) != (ssize_t)sizeof(sb))
-        /* The same two findings the hash above keeps apart, for the same
-         * reason. A superblock that was not read says nothing about the image:
-         * the store may be momentarily unwell and the image perfectly good, and
-         * the sentence below would have the next tap throw it away and ask for
-         * 196 MB the reader may be offline for. Reading it again is all that is
-         * ever needed, so this one is not a sentence the installer acts on. */
-        stop("test system image superblock could not be read");
-    if (!pw3_ext4_clean(sb, cfg.system_size))
-        stop("test system image format rejected");
-    close(systemfd);
-    if (!mkdir_ram("/system", 0755) || mount(system, "/system", "ext4", MS_RDONLY | MS_NODEV, "noload,errors=remount-ro") ||
-        !mounted_readonly("/system", 0xef53, false, false) || !hash_regular("/init", cfg.init_sha) ||
-        (cfg.adb_key && !hash_regular("/adb_keys", cfg.adb_sha)) || !testfile_physical(&cfg))
-        stop("test system, AOSP init, authentication or protected-area check failed");
     int receipt = open(PW3_FILEMAP_PATH, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0400);
     if (receipt < 0 || fchmod(receipt, 0400) || fchown(receipt, 0, 0) ||
         write(receipt, &maps, sizeof(maps)) != (ssize_t)sizeof(maps) || close(receipt))

@@ -12,10 +12,12 @@ def check():
     p=(ROOT/"device/amazon/pw3/preinit/TestFileInit.h").read_text()
     main=p[p.index("int main(void) {"):]
     needles=["recovery_read_release(&recovery","pw3_fat_cross_check","sha_fd(datafd,data.size",
-             "verified_system=open","recovery_consume_release(&recovery",
+             "verified_system=open","mount(system,\"/system\"","recovery_consume_release(&recovery",
+             "recovery_publish_evidence(&recovery",
              "pw3_file_map_create(control, PW3_FILE_DATA","mount(userdata,","execve("]
     positions=[main.index(n) for n in needles]
     rom.need(positions==sorted(positions),"managed preinit gate ordering")
+    rom.need("!pw3_ext4_clean(sb, data.size)" in main and "managed recovery report area required" in main,"clean checkpoint/report requirement")
     rom.need("testfile_stamp_matches(" not in p and "testfile_recheck_write(" not in p,"managed cache bypass")
     rom.need("PW3_MANAGED_RECOVERY_CANDIDATE_V11_INHIBITED" in p and
              "return false;\n}\nstatic bool recovery_consume_release" in p,"unavailable trust source")

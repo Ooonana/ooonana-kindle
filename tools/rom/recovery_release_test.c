@@ -20,6 +20,15 @@ int main(void){
     memcpy(bad,line,(size_t)n);bad[0]='X';assert(!pw3_recovery_parse(bad,(size_t)n,&r));
     memcpy(bad,line,(size_t)n);bad[21]='A';assert(!pw3_recovery_parse(bad,(size_t)n,&r));
     memcpy(bad,line,(size_t)n);bad[21]='\0';assert(!pw3_recovery_parse(bad,(size_t)n,&r));
-    memcpy(bad,line,(size_t)n);char *seq=strstr(bad," 5 ");assert(seq);seq[1]='0';assert(!pw3_recovery_parse(bad,(size_t)n,&r));
+    memcpy(bad,line,(size_t)n+1);char *seq=strstr(bad," 5 ");assert(seq);seq[1]='0';assert(!pw3_recovery_parse(bad,(size_t)n,&r));
+    const char boot[]="12345678-1234-1234-1234-123456789abc";
+    const char stale[]="22345678-1234-1234-1234-123456789abc";
+    const char zero[]="00000000-0000-0000-0000-000000000000";
+    n=snprintf(line,sizeof(line),"managed_recovery_evidence=1 %s %s 5 %s %s %s\n",a,b,b,a,boot);
+    assert(n>0&&(size_t)n<sizeof(line));
+    assert(pw3_recovery_evidence_valid(line,(size_t)n,boot,36));
+    assert(!pw3_recovery_evidence_valid(line,(size_t)n,stale,36));
+    assert(!pw3_recovery_evidence_valid(line,(size_t)n,zero,36));
+    assert(!pw3_recovery_evidence_valid(line,(size_t)n-1,boot,36));
     puts("RECOVERY RELEASE NATIVE FIXTURES PASS");
 }

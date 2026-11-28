@@ -44,7 +44,8 @@ static inline bool pw3_rr_num(const char **p,const char *end,uint64_t *out) {
 }
 static inline bool pw3_recovery_parse(const char *text,size_t n,struct pw3_recovery_release *out) {
     const char prefix[]="PW3-RECOVERY-TRIAL-1 ";
-    struct pw3_recovery_release r={0};
+    struct pw3_recovery_release r;
+    memset(&r,0,sizeof(r));
     memset(out,0,sizeof(*out));
     if(!text||n<=sizeof(prefix)||n>=PW3_RECOVERY_RELEASE_MAX||memcmp(text,prefix,sizeof(prefix)-1)||text[n-1]!='\n')return false;
     // Final field has a literal space delimiter before the LF. Canonical only.
@@ -64,4 +65,39 @@ static inline bool pw3_recovery_bind(const struct pw3_recovery_release *r,
     return !strcmp(system_path,"android/system.img")&&!strcmp(data_path,"android/data.img")&&
         r->system_size==system_size&&r->data_size==data_size&&!memcmp(r->system,system,32)&&
         !memcmp(r->uuid,uuid,16);
+}
+
+#define PW3_RECOVERY_EVIDENCE_PATH "/pw3-recovery-evidence"
+#define PW3_RECOVERY_EVIDENCE_MAX 384
+static inline bool pw3_recovery_bootid(const char *s,size_t n) {
+    if(n!=36)return false;
+    unsigned nonzero=0;
+    for(size_t i=0;i<n;i++){
+        unsigned char c=(unsigned char)s[i];
+        if(i==8||i==13||i==18||i==23){if(c!='-')return false;}
+        else{
+            if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return false;
+            nonzero|=(unsigned)(c!='0');
+        }
+    }
+    return nonzero!=0;
+}
+static inline void pw3_rr_encode(const unsigned char *d,size_t n,char *out) {
+    const char h[]="0123456789abcdef";
+    for(size_t i=0;i<n;i++){out[2*i]=h[d[i]>>4];out[2*i+1]=h[d[i]&15];}
+    out[2*n]=0;
+}
+// The report is diagnostic evidence only. The stock verifier must separately
+// compare all fields to its independently retained one-use challenge and pins.
+static inline bool pw3_recovery_evidence_valid(const char *text,size_t n,const char *boot,size_t bn) {
+    const char prefix[]="managed_recovery_evidence=1 ";
+    unsigned char tx[32],gen[32],challenge[32],digest[32];uint64_t seq;
+    if(!text||n<=sizeof(prefix)||n>=PW3_RECOVERY_EVIDENCE_MAX||
+       memcmp(text,prefix,sizeof(prefix)-1)||text[n-1]!='\n'||
+       !pw3_recovery_bootid(boot,bn))return false;
+    const char *p=text+sizeof(prefix)-1,*end=text+n-1;
+    return pw3_rr_hex(&p,end,tx,32)&&pw3_rr_hex(&p,end,gen,32)&&
+           pw3_rr_num(&p,end,&seq)&&pw3_rr_hex(&p,end,challenge,32)&&
+           pw3_rr_hex(&p,end,digest,32)&&memcmp(tx,challenge,32)!=0&&
+           end-p==36&&memcmp(p,boot,36)==0;
 }

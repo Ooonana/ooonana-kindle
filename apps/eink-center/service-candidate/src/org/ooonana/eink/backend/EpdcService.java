@@ -18,6 +18,8 @@ import org.ooonana.eink.RecoveryEpoch;
 import org.ooonana.eink.CandidateIdentity;
 import org.ooonana.eink.OwnerSession;
 import org.ooonana.eink.RollbackBudget;
+import org.ooonana.eink.AsyncOperation;
+import org.ooonana.eink.RuntimeEvidence;
 import java.io.ByteArrayOutputStream;
 import java.util.concurrent.TimeUnit;
 
@@ -36,9 +38,85 @@ public final class EpdcService extends Service {
     private RollbackBudget budget;
     private String requestIdentity;
     private final OwnerSession ownerSession=new OwnerSession();
+    private static volatile EpdcService live;
+    private volatile boolean closed;
+    private final AsyncOperation mailbox=new AsyncOperation(java.util.UUID.randomUUID().toString());
+    private final java.util.concurrent.ExecutorService operations=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
+    private IBinder ownerToken;
+    private final IBinder.DeathRecipient death=()->revokeAndRecover();
+    private final Runnable leaseExpired=()->revokeAndRecover();
+    private volatile boolean recoveryRequested;
+    static boolean ownerInterfaceAvailable(){EpdcService s=live;return s!=null&&!s.closed&&s.deploymentVerified();}
+    static String grantLocal(boolean automatic){
+        EpdcService s=live;
+        if(s==null||s.closed||!s.deploymentVerified()||s.mailbox.running())return "Authorization unavailable";
+        try{
+            s.ownerSession.grant(s.observedIdentity(),SystemClock.elapsedRealtime(),true,automatic,s.recovery()==RecoveryEpoch.State.EMPTY);
+            s.main.removeCallbacks(s.leaseExpired);s.main.postDelayed(s.leaseExpired,OwnerSession.LEASE_MS);
+            return "Owner authorization granted for 15 minutes";
+        }catch(Exception e){return "Authorization refused; inspect recovery state";}
+    }
+    static void revokeLocal(){EpdcService s=live;if(s!=null)s.revokeAndRecover();}
+    static String restoreLocal(){
+        EpdcService s=live;
+        if(s==null||s.closed||!s.deploymentVerified())return "Recovery unavailable; reconnect approved controller";
+        s.revokeAndRecover();return "Recovery requested; reconnect to inspect actual readback";
+    }
+    @Override public void onCreate(){super.onCreate();live=this;}
+    @Override public boolean onUnbind(Intent intent){revokeAndRecover();return false;}
+    @Override public void onDestroy(){
+        closed=true;ownerSession.revoke();main.removeCallbacks(leaseExpired);unlinkOwner();
+        if(live==this)live=null;
+        operations.shutdown();super.onDestroy();
+    }
+    private synchronized void unlinkOwner(){
+        if(ownerToken!=null){ownerToken.unlinkToDeath(death,0);ownerToken=null;}
+    }
+    private synchronized boolean linkOwner(IBinder token){
+        if(token==null)return false;
+        if(ownerToken==token)return true;
+        if(ownerToken!=null)return false;
+        try{token.linkToDeath(death,0);ownerToken=token;return true;}
+        catch(android.os.RemoteException e){return false;}
+    }
+    private void revokeAndRecover(){
+        ownerSession.revoke();main.removeCallbacks(leaseExpired);
+        synchronized(this){if(closed)return;recoveryRequested=true;}
+        // If a request owns the single slot, its worker drains recovery before publishing completion.
+        if(!mailbox.running())submitRecovery();
+    }
+    private synchronized void submitRecovery(){
+        if(closed||!recoveryRequested||mailbox.running())return;
+        String ticket=mailbox.accept();if(ticket==null)return;
+        try{operations.execute(()->finishOperation(ticket,EpdcProtocol.RESTORE,null));}
+        catch(java.util.concurrent.RejectedExecutionException e){mailbox.finish(ticket,"Recovery pending; reconnect");}
+    }
+    private void finishOperation(String ticket,int op,String arg){
+        String result;
+        try{result=handle(op,arg);}catch(Exception e){result="Property operation failed; inspect recovery journal";}
+        // Revocation/death during forward work must leave no new active profile if safe restore is possible.
+        boolean recover;
+        synchronized(this){recover=recoveryRequested;recoveryRequested=false;}
+        if(recover&&op!=EpdcProtocol.RESTORE){
+            try{if(recovery()==RecoveryEpoch.State.CURRENT){String restored=handle(EpdcProtocol.RESTORE,null);
+                result="OK".equals(restored)?"Authorization revoked; original values read back":"Authorization revoked; recovery pending";}}
+            catch(Exception e){result="Authorization revoked; recovery pending";}
+        }
+        mailbox.finish(ticket,result);
+        synchronized(this){if(recoveryRequested&&!closed)submitRecovery();}
+    }
+    private synchronized String submit(int op,String arg,IBinder token){
+        if(closed||!deploymentVerified())return "LOCKED";
+        if(!linkOwner(token))return "Caller session unavailable";
+        if(mailbox.running()||recoveryRequested)return "BUSY";
+        String ticket=mailbox.accept();if(ticket==null)return "BUSY";
+        try{operations.execute(()->finishOperation(ticket,op,arg));return "ACCEPTED:"+ticket;}
+        catch(java.util.concurrent.RejectedExecutionException e){mailbox.finish(ticket,"Operation unavailable");return "LOCKED";}
+    }
     // No approved trusted runtime boot/domain evidence provider exists yet. Fail closed.
     // Do not replace this with a client-supplied value or compiled expected hash.
-    private CandidateIdentity observedIdentity(){return null;}
+    private CandidateIdentity observedIdentity(){return RuntimeEvidence.verify(RuntimeEvidence.UNAVAILABLE,APPROVED_BUILD_FINGERPRINT,APPROVED_INCREMENTAL,APPROVED_POLICY_ID,APPROVED_SIGNER_SHA256);}
     private long lastRequest;
     private final PropertyTransaction tx=new PropertyTransaction(new PropertyTransaction.Transport(){
         public String read(Policy.Field f) throws Exception { return command("/system/bin/getprop",Policy.PREFIX+f.key); }
@@ -161,13 +239,18 @@ public final class EpdcService extends Service {
     private final Binder binder=new Binder() {
         @Override protected boolean onTransact(int code,Parcel data,Parcel reply,int flags) throws android.os.RemoteException {
             if(code==INTERFACE_TRANSACTION)return super.onTransact(code,data,reply,flags);
-            if(code<1||code>5||reply==null||(flags&IBinder.FLAG_ONEWAY)!=0||data.dataSize()>EpdcProtocol.MAX_PARCEL_BYTES)return false;
+            if(code<1||code>6||reply==null||(flags&IBinder.FLAG_ONEWAY)!=0||data.dataSize()>EpdcProtocol.MAX_PARCEL_BYTES)return false;
             authorize(); data.enforceInterface(EpdcProtocol.DESCRIPTOR);
             int version=data.readInt();
-            String arg=code==EpdcProtocol.APPLY?data.readString():null;
+            String arg=(code==EpdcProtocol.APPLY||code==EpdcProtocol.QUERY)?data.readString():null;
+            IBinder token=code==EpdcProtocol.HELLO||code==EpdcProtocol.QUERY?null:data.readStrongBinder();
             String result;
             if(version!=EpdcProtocol.VERSION||data.dataAvail()!=0) result="Protocol mismatch";
-            else { long identity=Binder.clearCallingIdentity();try { result=handle(code,arg); } catch(Exception e){result="Property request failed; recovery state may require review";} finally{Binder.restoreCallingIdentity(identity);} }
+            else { long identity=Binder.clearCallingIdentity();try {
+                if(code==EpdcProtocol.HELLO)result=mailbox.running()?"LOCKED":readiness().name();
+                else if(code==EpdcProtocol.QUERY)result=mailbox.query(arg);
+                else result=submit(code,arg,token);
+            } catch(Exception e){result="Property request failed; recovery state may require review";} finally{Binder.restoreCallingIdentity(identity);} }
             reply.writeNoException(); reply.writeString(result); return true;
         }
     };

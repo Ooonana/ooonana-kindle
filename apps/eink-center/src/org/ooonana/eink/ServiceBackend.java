@@ -20,6 +20,7 @@ final class ServiceBackend implements DisplayBackend {
     private final Context context;
     private final Runnable changed;
     private volatile IBinder remote;
+    private final IBinder clientToken=new android.os.Binder();
     private boolean bound;
     private volatile EpdcProtocol.Readiness readiness=EpdcProtocol.Readiness.LOCKED;
     private final java.util.concurrent.ExecutorService handshake=java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -77,6 +78,11 @@ final class ServiceBackend implements DisplayBackend {
     boolean canRestore(){return CLIENT_DEPLOYMENT_APPROVED&&remote!=null&&readiness==EpdcProtocol.Readiness.RECOVERY_CURRENT;}
     boolean canDiscard(){return CLIENT_DEPLOYMENT_APPROVED&&remote!=null&&readiness==EpdcProtocol.Readiness.RECOVERY_STALE;}
     void disconnect(){close();changed.run();}
+    void openOwner(android.app.Activity activity){
+        if(!CLIENT_DEPLOYMENT_APPROVED||remote==null)return;
+        activity.startActivityForResult(new Intent().setComponent(new ComponentName(EpdcProtocol.PACKAGE,EpdcProtocol.PACKAGE+".OwnerControlActivity")),72);
+    }
+    void refresh(){IBinder target=remote;if(target==null)return;handshake.execute(()->{EpdcProtocol.Readiness next=EpdcProtocol.Readiness.LOCKED;try{next=EpdcProtocol.Readiness.valueOf(exchange(target,EpdcProtocol.HELLO,null));}catch(Exception ignored){}final EpdcProtocol.Readiness value=next;ui.post(()->{if(remote==target){readiness=value;state="EPDC service: "+value.name()+"; hardware unverified.";changed.run();}});});}
     private String exchange(IBinder target,int op,String arg) {
         if(!CLIENT_DEPLOYMENT_APPROVED)throw new SecurityException("Client deployment not approved");
         if(target==null) throw new IllegalStateException("EPDC service disconnected");
@@ -84,6 +90,7 @@ final class ServiceBackend implements DisplayBackend {
         try {
             data.writeInterfaceToken(EpdcProtocol.DESCRIPTOR); data.writeInt(EpdcProtocol.VERSION);
             if(arg!=null) data.writeString(arg);
+            if(op!=EpdcProtocol.HELLO&&op!=EpdcProtocol.QUERY)data.writeStrongBinder(clientToken);
             if(!target.transact(op,data,reply,0)) throw new IllegalStateException("Unsupported service protocol");
             reply.readException();
             String result=reply.readString();
@@ -94,7 +101,19 @@ final class ServiceBackend implements DisplayBackend {
     }
     private void request(int op,String arg) {
         IBinder target=remote;
-        try {String result=exchange(target,op,arg);if(!"OK".equals(result))throw new IllegalStateException(result);}
+        try {
+            String accepted=exchange(target,op,arg);
+            if(!accepted.startsWith("ACCEPTED:"))throw new IllegalStateException(accepted);
+            String ticket=accepted.substring(9);
+            long end=android.os.SystemClock.elapsedRealtime()+45000;
+            while(remote==target&&android.os.SystemClock.elapsedRealtime()<end){
+                String result=exchange(target,EpdcProtocol.QUERY,ticket);
+                if(result.startsWith("DONE:")){if(!"DONE:OK".equals(result))throw new IllegalStateException(result.substring(5));return;}
+                if(!"RUNNING".equals(result))break;
+                try{Thread.sleep(250);}catch(InterruptedException e){Thread.currentThread().interrupt();break;}
+            }
+            throw new IllegalStateException("Completion unknown; inspect recovery, do not retry automatically");
+        }
         finally {
             // Re-handshake on the same worker, never assume journal state after a failed request.
             EpdcProtocol.Readiness next=EpdcProtocol.Readiness.LOCKED;

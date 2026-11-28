@@ -16,17 +16,18 @@
     "enabled": false,
     "integrated": false,
     "requires": "Team 1 policy and signer review; Team 2 separate compilation; HQ approval",
-    "protocol": 2,
+    "protocol": 3,
     "deploymentGate": false,
     "recovery": "boot epoch + build/policy identity; stale discard without writes",
     "clientDeploymentGate": false,
     "ownerAuthorizationGate": false,
     "continuation": {
       "candidateIdentity": "expected incremental/fingerprint/policy hash/signer plus trusted observed domain, enforcing and boot ID; provider unavailable",
-      "ownerConsent": "backend-local expiring lease; trusted grant path pending; recovery independent of consent",
+      "ownerConsent": "backend-owned signature-protected credential-confirmation activity, ephemeral grant/revoke; owner gate false",
       "rollback": "separate 20s forward and 20s recovery allowances; 250ms command cap; actual recovery not guaranteed",
       "foreground": "host adapter only, source/actuator unverified",
-      "refresh": "host transport adapter only, compositor ABI and authorization pending"
+      "refresh": "host transport adapter only, compositor ABI and authorization pending",
+      "ipc": "single-slot asynchronous operation mailbox, process-epoch ticket, bounded action-only client status checks; Android Binder IPC not hard cancellable"
     }
   },
   "globalBrightness": "user-granted WRITE_SETTINGS; manual mode; reversible setting request; hardware unverified",

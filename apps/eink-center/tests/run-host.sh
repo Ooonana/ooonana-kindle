@@ -5,11 +5,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-javac -d "$tmp" src/org/ooonana/eink/{Policy,DisplayBackend,PropertyTransaction,StateCodec,BrightnessTransaction,EpdcProtocol,RecoveryEpoch,ForegroundPlanner,RefreshCompletion,CandidateIdentity,RollbackBudget,OwnerSession,ForegroundCoordinator,CompositorRefreshBridge}.java tests/PolicyTest.java tests/ExtendedTest.java tests/AdvancedTest.java tests/BackendContinuationTest.java
+javac -d "$tmp" src/org/ooonana/eink/{Policy,DisplayBackend,PropertyTransaction,StateCodec,BrightnessTransaction,EpdcProtocol,RecoveryEpoch,ForegroundPlanner,RefreshCompletion,CandidateIdentity,RollbackBudget,OwnerSession,ForegroundCoordinator,CompositorRefreshBridge,AsyncOperation,RuntimeEvidence}.java tests/PolicyTest.java tests/ExtendedTest.java tests/AdvancedTest.java tests/BackendContinuationTest.java tests/AsyncBackendTest.java
 java -cp "$tmp" org.ooonana.eink.PolicyTest > "$tmp/profiles"
 java -cp "$tmp" org.ooonana.eink.ExtendedTest
 java -cp "$tmp" org.ooonana.eink.AdvancedTest
 java -cp "$tmp" org.ooonana.eink.BackendContinuationTest
+java -cp "$tmp" org.ooonana.eink.AsyncBackendTest
 python3 -B -m unittest discover -s tests -p 'test_*.py' -v
 python3 -B tools/adb_policy.py profiles | diff -u "$tmp/profiles" -
 echo "E Ink host tests passed (no device access)"

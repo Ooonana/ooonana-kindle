@@ -102,7 +102,26 @@ class ManifestContract(unittest.TestCase):
     def test_backend_continuation_gates_and_identity(self):
         base=Path(__file__).resolve().parents[1]
         svc=(base/"service-candidate/src/org/ooonana/eink/backend/EpdcService.java").read_text()
-        for marker in ("DEPLOYMENT_APPROVED=false;","OWNER_AUTHORIZATION_IMPLEMENTED=false;","APPROVED_INCREMENTAL=\"\";","observedIdentity(){return null;}","budget.beginRecovery()"):
+        for marker in ("DEPLOYMENT_APPROVED=false;","OWNER_AUTHORIZATION_IMPLEMENTED=false;","APPROVED_INCREMENTAL=\"\";","RuntimeEvidence.verify(RuntimeEvidence.UNAVAILABLE","budget.beginRecovery()"):
             self.assertIn(marker,svc)
-        self.assertNotIn("ownerSession.grant(",svc)
+        self.assertNotIn("EpdcProtocol.GRANT",svc)
+        self.assertIn("static String grantLocal",svc)
         self.assertIn("CLIENT_DEPLOYMENT_APPROVED=false;",(base/"src/org/ooonana/eink/ServiceBackend.java").read_text())
+
+    def test_owner_interface_and_async_contract(self):
+        import xml.etree.ElementTree as ET
+        base=Path(__file__).resolve().parents[1]
+        ns="{http://schemas.android.com/apk/res/android}"
+        a=ET.parse(base/"service-candidate/AndroidManifest.xml").getroot().find("application/activity")
+        self.assertEqual(a.get(ns+"name"),".OwnerControlActivity")
+        self.assertEqual(a.get(ns+"permission"),"org.ooonana.eink.backend.CONTROL_EPDC")
+        self.assertEqual(a.get(ns+"exported"),"true")
+        owner=(base/"service-candidate/src/org/ooonana/eink/backend/OwnerControlActivity.java").read_text()
+        self.assertIn("createConfirmDeviceCredentialIntent",owner)
+        self.assertIn("getCallingPackage()",owner)
+        self.assertIn("setFilterTouchesWhenObscured(true)",owner)
+        self.assertIn("result!=RESULT_OK",owner)
+        svc=(base/"service-candidate/src/org/ooonana/eink/backend/EpdcService.java").read_text()
+        self.assertIn("linkToDeath(death,0)",svc)
+        self.assertIn("operations.execute",svc)
+        self.assertIn("RuntimeEvidence.UNAVAILABLE",svc)

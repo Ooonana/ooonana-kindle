@@ -66,6 +66,7 @@ public final class MainActivity extends Activity {
         button("Restore upstream defaults locally",()->choose(Policy.Profile.BALANCED));
         Button connect=button("Connect approved EPDC service",()->confirm("Connect EPDC service?","Connect for this app session only. No settings will be written automatically.",()->backend.connect()));
         connect.setEnabled(ServiceBackend.connectionAvailable());
+        button("Owner authorization and recovery",()->{try{backend.openOwner(this);}catch(Exception e){status.setText("Owner interface unavailable.");}}).setEnabled(ServiceBackend.connectionAvailable());
         if(!ServiceBackend.connectionAvailable())text("Panel controls are locked in this build. Saved profiles do not change the display.",15);
         button("Disconnect EPDC service",()->{if(!busy)backend.disconnect();}).setEnabled(ServiceBackend.connectionAvailable());
         apply=button("Apply saved profile to panel",()->confirm("Apply saved profile?","Writes all 11 EPDC properties through the approved service; hardware response is unverified.",()->runBackend(0)));
@@ -137,6 +138,7 @@ public final class MainActivity extends Activity {
             else {if(!store.removeApp(name))throw new IllegalStateException("Remove failed");status.setText("Package assignment removed.");}
         } catch(Exception e){status.setText("Package profile request failed: "+e.getMessage());}
     }
+    @Override protected void onActivityResult(int request,int result,android.content.Intent data){super.onActivityResult(request,result,data);if(request==72&&!busy)backend.refresh();}
     @Override protected void onDestroy(){backend.destroy();worker.shutdown();super.onDestroy();}
     private void restoreBrightness() {
         WindowManager.LayoutParams a=getWindow().getAttributes();

@@ -9,7 +9,7 @@ import statistics
 from pathlib import Path
 
 HEX = re.compile(r"[0-9a-f]{64}\Z")
-TOKEN = re.compile(r"[0-9a-f-]{36}\Z")
+TOKEN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 
 
 def integer(v, lo=0, hi=2**63-1):
@@ -64,6 +64,55 @@ def standby(a, b, evidence):
             "suspended_fraction_lower": suspended_lower, "charge_used_uah": used,
             "current_ma_lower": used*3600/upper, "current_ma_upper": used*3600/lower,
             "eight_hour_duration_met": lower >= 28800000,
+            "evidence_requires_owner_review": True, "release_approved": False}
+
+
+def standby_comparison(manifest):
+    """Conservative discharge comparison, independently reviewed isolation required."""
+    if manifest.get("schema") != 1 or not TOKEN.fullmatch(manifest.get("device_token", "")):
+        raise ValueError("invalid campaign")
+    conditions = manifest.get("conditions", {})
+    if any(conditions.get(k) is None or conditions[k] == "" for k in
+           ("radio_state", "frontlight", "thermal_band", "battery_band", "workload")):
+        raise ValueError("missing matched conditions")
+    builds = manifest.get("builds", {})
+    if set(builds) != {"baseline", "candidate"} or any(not HEX.fullmatch(x) for x in builds.values()) or builds["baseline"] == builds["candidate"]:
+        raise ValueError("distinct fingerprint pins required")
+    pairs = manifest.get("pairs", [])
+    if not isinstance(pairs, list) or not 3 <= len(pairs) <= 20:
+        raise ValueError("need 3–20 matched interval pairs")
+    lower, upper = [], []
+    failures = 0
+    for i, pair in enumerate(pairs):
+        order = ["baseline", "candidate"] if i % 2 == 0 else ["candidate", "baseline"]
+        if len(pair) != 2 or [x.get("arm") for x in pair] != order:
+            raise ValueError("incorrect order")
+        for trial in pair:
+            if trial.get("conditions") != conditions:
+                raise ValueError("unmatched interval")
+            if trial.get("status") != "ok":
+                if trial.get("status") not in ("invalid", "reboot", "charging", "wake_failure"):
+                    raise ValueError("unknown failure")
+                failures += 1
+                continue
+            a, b = trial["begin"], trial["end"]
+            if a.get("device_token") != manifest["device_token"] or a.get("build_sha256") != builds[trial["arm"]]:
+                raise ValueError("unmatched endpoint identity")
+            result = standby(a, b, trial["isolation"])
+            if not result["eight_hour_duration_met"]:
+                failures += 1
+                continue
+            if trial["arm"] == "baseline":
+                lower.append(result["current_ma_lower"])
+            else:
+                upper.append(result["current_ma_upper"])
+    if failures:
+        return {"failures": failures, "within_proposed_guardrails": False, "release_approved": False}
+    base, cand = statistics.median(lower), statistics.median(upper)
+    return {"failures": 0, "baseline_current_ma_lower_median": base,
+            "candidate_current_ma_upper_median": cand,
+            "conservative_change_pct": 100*(cand-base)/base,
+            "within_proposed_guardrails": cand <= base*1.05,
             "evidence_requires_owner_review": True, "release_approved": False}
 
 
@@ -142,7 +191,7 @@ def memory_budget(record):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("mode", choices=("standby", "launch", "memory"))
+    p.add_argument("mode", choices=("standby", "standby-compare", "launch", "memory"))
     p.add_argument("files", type=Path, nargs="+")
     args = p.parse_args()
     try:
@@ -150,7 +199,7 @@ def main():
         if len(args.files) != expected:
             raise ValueError("wrong number of input files")
         inputs = [json.loads(x.read_text()) for x in args.files]
-        print(json.dumps({"standby": standby, "launch": launch_comparison,
+        print(json.dumps({"standby": standby, "standby-compare": standby_comparison, "launch": launch_comparison,
                           "memory": memory_budget}[args.mode](*inputs), indent=2, allow_nan=False))
     except (ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
         p.exit(1, "campaign refused: " + str(exc) + "\n")

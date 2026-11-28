@@ -168,3 +168,77 @@ backup; do not assume SAF grant validity or migrate signer/UID data. Retain
 owner-selected exports separately, never inject grants. Actual data recovery,
 production signer trust and independent physical media identity remain
 unimplemented. Team 2/3 must review interface before touching shared files.
+
+
+## Storage-constrained PW3 recovery (v4)
+
+HQ accepted 56/0/21 host CI at a7e7175, run 46115472291. Two complete local
+generations require 4.5 GiB before overhead; they cannot fit on a 4 GB PW3.
+Do not shrink existing data or make destructive space. Use one active
+generation and two independent off-device snapshots (before upgrade and after
+candidate trial), plus separately retained source package/entry/receipts.
+Normal USB copy by the owner from stock Kindle OS is the intended transport.
+No development or build on the owner's computer is required; verification
+commands are source deliverables for a later authorized recovery tool, not
+instructions to perform physical testing now.
+
+tools/recovery/offdevice.py is read-only. capture emits a manifest from
+quiescent collected files (system.img, data.img, state, Readom.sh in a
+single verification directory); it reads them twice and checks state/system
+identity. Entry script lives in documents on device; copy it separately
+into this directory, do not move it on the Kindle. transfer verifies source
+and independent copy against the independently retained manifest pin; rejects
+same-file aliases. Different st_dev is informational, not physical independence
+proof (partitions can share hardware); owner must confirm independent media,
+stock reboot and exclusive access. No private snapshots, manifests, device
+identifiers, app contents or keys in GitHub. Snapshot pins are integrity
+evidence, not signatures. Stock documents and jailbreak backup/recovery
+materials remain separately verified; no stock modifications.
+
+binding consumes the pinned schema-3 entry receipt and schema-1/2 launcher
+receipt, verifies actual snapshot system/entry digest, state version/boot hash,
+installer metadata, incremental, exact payload name, system/data paths,
+geometry and kernel/initramfs receipt identity. Current production
+boot/build_launcher.py installer_inputs explicitly requires android/system.img
+and android/data.img: for one resident generation preserve those paths and
+select the exact matching immutable entry/config generation by hashes, not by
+a writable slot pointer or new filename. Team 2 must bind the generation
+transaction and verified package/signature/embedded binary evidence; Team 3
+must bind preinit mapping, report epoch and actual system digest. Current
+report incremental alone is not a transaction acceptance token. Receipt
+binding is not ELF parsing, signature verification or authorization to boot.
+
+Capacity: one local 2304 MiB image set; calculate additional payload (unless
+verified already present), entry allowance, 64 MiB stock reserve, journal
+and report allowance. Credit existing system allocation only when exact
+size, FAT ownership/extent mapping and exclusive access were verified.
+Otherwise charge full system size and refuse if insufficient. No credit for
+deleting documents/data; existing C checks remain mandatory. Off-device floor
+reserves two complete snapshots, payload and metadata allowance; stock backup
+and additional package sizes must be assessed separately. No local instant
+rollback. A failed in-place upgrade can leave the old system unavailable.
+
+Recovery: before trial verify previous snapshot and preserve its matching
+entry and package outside Kindle; keep a pinned transaction record outside
+the writable user store. During interrupted write, stop, preserve all
+surviving files, reverify independent backups and require owner review.
+restore-status compares each file against the pinned backup and marks
+missing, partial/different, unsafe alias or verified; it never copies or
+authorizes boot. Do not launch Android with an incomplete restore. Only
+after full readback, actual package verification, safe mapping, stock
+identity, journal/transaction and entry binding can Teams 2/3 review boot.
+Restore system/data/state/entry as a matched set, not independent selection
+by filename. Physical restore order and durability barriers still need owner
+approval and implementation. The host fixtures exercise partial manual
+copies, completion, corrupt backup and hardlink aliases; no real FAT claim.
+
+If the candidate ran, take a fresh independently verified candidate snapshot
+before any restore; compare current data digest with the captured candidate.
+A stale snapshot stops. Any data change from previous snapshot returns
+PRESERVE_CANDIDATE_AND_RECONCILE; no automatic overwrite or silent merge.
+An interrupted candidate without ready state cannot use the full generation
+snapshot gate; preserve its raw files and seek separate reviewed salvage.
+Even unchanged data yields RESTORE_REVIEW_ONLY. Team 7 library index and
+signer/UID state remain in the image; exported documents may be reconciled
+only via owner-approved app-level paths; copied SAF grants are not trusted.
+No device writes, deletion, signing or physical media verification here.

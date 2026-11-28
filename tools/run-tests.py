@@ -69,6 +69,7 @@ TESTS = [
     ('ooonana-branding', 'python', ['docs/ooonana/branding/verify.py'], False),
     ('ooonana-recovery', 'python', ['tools/recovery/test_recovery.py'], False),
     ('ooonana-recovery-transaction', 'python', ['tools/recovery/test_transaction.py'], False),
+    ('ooonana-recovery-offdevice', 'python', ['tools/recovery/test_offdevice.py'], False),
     ('doc-links', 'python', ['tools/tests/test_doc_links.py'], False),
     # The kernel configuration is two files -- what this port needs of any
     # kernel, and what is true of one machine -- and nothing in a build notices

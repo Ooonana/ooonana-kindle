@@ -9,6 +9,7 @@ different frozen version. Fonts must be supplied from Team2's verified reference
 import argparse
 import hashlib
 import importlib.util
+import inspect
 import json
 import re
 import subprocess
@@ -61,7 +62,68 @@ def load_renderer(path):
     spec.loader.exec_module(rs)
     return rs
 
-def audit(rs, manifest, profile, fonts, generated=None):
+def wrapped_filename(text, lines, name):
+    """Recover original text exactly, allowing only existing spaces at line breaks.
+    Breaks inside the filename must follow an existing '-' or '.'; no spaces
+    may be inserted inside the name. Return the actual break offsets.
+    """
+    at=0
+    breaks=[]
+    spans=[(m.start(),m.end()) for m in re.finditer(re.escape(name),text)]
+    for i,line in enumerate(lines):
+        if not line or line!=line.strip(" "):
+            raise ValueError("empty or padded wrapped line")
+        while at<len(text) and text[at]==" ":
+            at+=1
+        if not text.startswith(line,at):
+            raise ValueError("wrapped line changes original text")
+        at+=len(line)
+        if i+1<len(lines):
+            for start,end in spans:
+                if start<at<end:
+                    if text[at-1] not in ".-":
+                        raise ValueError("filename break outside existing separator")
+                    breaks.append(at-start)
+    if text[at:].strip(" "):
+        raise ValueError("wrapped text is incomplete")
+    return breaks
+
+def call_wrap(rs, draw, text, font, width, cjk, name):
+    if "payload_name" in inspect.signature(rs.wrap).parameters:
+        return rs.wrap(draw,text,font,width,cjk,name)
+    return rs.wrap(draw,text,font,width,cjk)
+
+def call_text(rs, fonts, zh, en, paras, name):
+    if "payload_name" in inspect.signature(rs.text_block).parameters:
+        return rs.text_block(fonts,zh,en,paras,name)
+    return rs.text_block(fonts,zh,en,paras)
+
+def decode_boot_header(path):
+    header=path.read_text()
+    def number(key):
+        match=re.search(r"^#define "+key+r" (\d+)u?$",header,re.M)
+        if not match:
+            raise ValueError("missing header constant: "+key)
+        return int(match[1])
+    w,h=number("PW3_START_W"),number("PW3_START_H")
+    if (w,h,number("PW3_START_PANEL_W"),number("PW3_START_PANEL_H"),
+            number("PW3_START_TOP"),number("PW3_START_PIXELS"))!=(944,1193,1072,1448,176,w*h):
+        raise ValueError("original BOOT header geometry mismatch")
+    data=header.split("pw3_start_runs[] = {",1)[1].split("};",1)[0]
+    values=[int(x) for x in re.findall(r"\d+",data)]
+    if len(values)%2:
+        raise ValueError("odd BOOT RLE length")
+    decoded=bytearray()
+    for grey,count in zip(values[::2],values[1::2]):
+        if grey not in range(0,256,17) or not 1<=count<=255 or len(decoded)+count>w*h:
+            raise ValueError("invalid BOOT RLE pair")
+        decoded.extend(bytes((grey,))*count)
+    if len(decoded)!=w*h:
+        raise ValueError("incomplete BOOT RLE")
+    return (w,h),bytes(decoded)
+
+def audit(rs, manifest, profile, fonts, generated=None, *, manifest_bytes=None,
+          original_renderer=None, original_header=None, candidate_header=None):
     from PIL import Image, ImageDraw, ImageChops
     name=exact_name(manifest)
     supported=(profile["supported_zh"],profile["supported_en"])
@@ -74,8 +136,9 @@ def audit(rs, manifest, profile, fonts, generated=None):
         advance=draw.textlength(name,font=font)
         bbox=draw.textbbox((0,0),name,font=font)
         widths[lang]={"advance_px":advance,"ink_bbox":list(bbox)}
-        if advance>rs.REGION_W or bbox[0]<0 or bbox[2]>rs.REGION_W:
-            raise ValueError("filename does not fit intact in "+lang+": "+name)
+        # Measure the intact name for diagnosis; the corrected renderer may
+        # split it only at existing separators when it exceeds the region.
+        widths[lang]["intact_fits"]=advance<=rs.REGION_W and bbox[0]>=0 and bbox[2]<=rs.REGION_W
     glyph,chars,xs,ws=rs.glyphs(fonts)
     if len(chars)!=len(xs) or len(chars)!=len(ws) or any(w<=0 for w in ws) or sum(ws)!=glyph.width:
         raise ValueError("numeric glyph geometry")
@@ -83,6 +146,7 @@ def audit(rs, manifest, profile, fonts, generated=None):
         raise ValueError("numeric glyph offsets")
     texts=[]
     metrics={}
+    filename_breaks={}
     for key,zh,en,paras,progress,number in defs:
         # The existing renderer orders these rows Chinese-first. Preserve all
         # content and check actual ink bounds, not just nominal advance width.
@@ -91,11 +155,15 @@ def audit(rs, manifest, profile, fonts, generated=None):
         for a,b in paras:
             for text,font,size,cjk,gap in ((a,fonts.cjk[rs.BODY_ZH],rs.BODY_ZH,True,rs.GAP_PARA),
                                            (b,fonts.latin[rs.BODY_EN],rs.BODY_EN,False,rs.GAP_LANG)):
-                lines=rs.wrap(draw,text,font,rs.REGION_W,cjk)
-                if "".join(lines).replace(" ","")!=text.replace(" ",""):
-                    raise ValueError(key+": wrap lost or duplicated visible characters")
-                if name in text and sum(line.count(name) for line in lines)!=text.count(name):
-                    raise ValueError(key+": filename split or altered")
+                lines=call_wrap(rs,draw,text,font,rs.REGION_W,cjk,name)
+                breaks=wrapped_filename(text,lines,name)
+                if name in text:
+                    lang="zh" if cjk else "en"
+                    if breaks and widths[lang]["intact_fits"]:
+                        raise ValueError(key+": fitting filename unnecessarily split")
+                    if not breaks and sum(line.count(name) for line in lines)!=text.count(name):
+                        raise ValueError(key+": filename missing or altered")
+                    filename_breaks[key+"/"+lang]=breaks
                 for i,line in enumerate(lines):
                     rows.append((line,font,size,gap if i==0 else 0))
         # A separate future English-first renderer needs an explicit matching
@@ -116,7 +184,7 @@ def audit(rs, manifest, profile, fonts, generated=None):
             canvas.text((0,top),line,font=font,fill=0)
             max_advance=max(max_advance,advance)
             y+=round(size*rs.LINE)
-        img=rs.text_block(fonts,zh,en,paras)
+        img=call_text(rs,fonts,zh,en,paras,name)
         if img.size!=expected.size or img.tobytes()!=expected.tobytes():
             raise ValueError(key+": audited and rendered pixels differ")
         extra=(rs.BAR_GAP+rs.BAR_H+rs.NUMBER_GAP+glyph.height if progress else
@@ -130,12 +198,41 @@ def audit(rs, manifest, profile, fonts, generated=None):
     region_h=max(x["total_height"] for x in metrics.values())
     report={"status":"geometry-only-not-release-approval","payload_name":name,
             "payload_mb":payload_mb,"filename_widths":widths,"filename_occurrences":hits,
+            "filename_separator_breaks":filename_breaks,
             "region":[rs.REGION_X,rs.REGION_Y,rs.REGION_W,region_h],
             "remaining_vertical_px":rs.SCREEN_H-rs.REGION_Y-region_h,"screens":metrics,
             "generated_bytes_verified":False}
+    if set(filename_breaks)!={k+"/"+lang for k in FILENAME_SCREENS for lang in ("zh","en")}:
+        raise ValueError("wrapped filename coverage incomplete")
+    if original_renderer is not None:
+        if original_header is None or candidate_header is None:
+            raise ValueError("both BOOT headers required for baseline comparison")
+        if original_header.read_bytes()!=candidate_header.read_bytes():
+            raise ValueError("committed BOOT header changed")
+        orig_defs=original_renderer.screens(payload_mb,name,supported)
+        if orig_defs!=defs:
+            raise ValueError("original recovery copy, screen flags or order changed")
+        idx=next(i for i,x in enumerate(defs) if x[0]=="BOOT")
+        _,zh,en,paras,_,_=defs[idx]
+        original=original_renderer.text_block(fonts,zh,en,paras)
+        actual=texts[idx]
+        if original.size!=actual.size or original.tobytes()!=actual.tobytes():
+            raise ValueError("BOOT bitmap changed relative to original renderer")
+        quantised=bytes((v+8)//17*17 for v in actual.tobytes())
+        geometry,committed=decode_boot_header(original_header)
+        if geometry!=actual.size:
+            raise ValueError("BOOT region differs from committed header")
+        report["boot"]={"original_candidate_pixels_equal":True,
+                        "committed_header_unchanged":True,"geometry":list(geometry),
+                        "bitmap_sha256":sha(actual.tobytes()),
+                        "quantised_sha256":sha(quantised),
+                        "committed_header_sha256":sha(original_header.read_bytes()),
+                        "committed_decoded_sha256":sha(committed),
+                        "matches_committed_quantised_pixels":quantised==committed}
     if generated is not None:
         receipt=json.loads((generated/"build-result.json").read_text())
-        if (receipt["payload_name"]!=name or receipt["payload_mb"]!=payload_mb or
+        if (manifest_bytes is None or receipt.get("manifest_sha256")!=sha(manifest_bytes)
+                or receipt.get("schema")!=2 or receipt["payload_name"]!=name or receipt["payload_mb"]!=payload_mb or
                 receipt["supported"]!=list(supported) or receipt["region"]!=report["region"] or
                 receipt["screens"]!=[x[0] for x in defs]):
             raise ValueError("generated receipt identity or geometry mismatch")
@@ -195,12 +292,18 @@ def main():
         p.add_argument("--"+name,type=Path,required=True)
     p.add_argument("--renderer",type=Path,default=ROOT/"installer/screens/render_screens.py")
     p.add_argument("--generated",type=Path,help="actual renderer output directory")
+    p.add_argument("--original-renderer",type=Path)
+    p.add_argument("--original-header",type=Path)
+    p.add_argument("--candidate-header",type=Path)
     a=p.parse_args()
-    manifest=json.loads(a.manifest.read_text())
+    manifest_bytes=a.manifest.read_bytes()
+    manifest=json.loads(manifest_bytes)
     profile=json.loads(a.profile.read_text())
     rs=load_renderer(a.renderer)
     fonts=rs.Fonts(a.cjk_font,a.latin_font,a.latin_title_font)
-    report=audit(rs,manifest,profile,fonts,a.generated)
+    report=audit(rs,manifest,profile,fonts,a.generated,manifest_bytes=manifest_bytes,
+                 original_renderer=load_renderer(a.original_renderer) if a.original_renderer else None,
+                 original_header=a.original_header,candidate_header=a.candidate_header)
     report["font_sha256"]={x.name:sha(x.read_bytes()) for x in (a.cjk_font,a.latin_font,a.latin_title_font)}
     report["renderer_sha256"]=sha(a.renderer.read_bytes())
     report["manifest_sha256"]=sha(a.manifest.read_bytes())

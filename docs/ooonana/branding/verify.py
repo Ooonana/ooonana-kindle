@@ -186,6 +186,21 @@ class Branding(unittest.TestCase):
         self.assertEqual(ops["weread"]["status"], "prepared-source-transform-only")
         self.assertTrue(all(op["gates"] for op in ops.values()))
 
+    def test_separator_wrapped_filename(self):
+        from installer_geometry import wrapped_filename, FAILED_CONTROL
+        name=FAILED_CONTROL
+        text="copy "+name+" into documents"
+        left,right=name.split("-phase4-",1)
+        self.assertEqual(wrapped_filename(text,["copy "+left+"-","phase4-"+right,"into documents"],name),[len(left)+1])
+        self.assertEqual(wrapped_filename(text,["copy",name,"into documents"],name),[])
+        for bad in (["copy "+name[:5],name[5:],"into documents"],
+                    ["copy "+name[:-1],"into documents"],
+                    ["copy "+name.replace("-phase4-","- phase4-"),"into documents"],
+                    ["copy "+name,"into document"],
+                    ["copy "+name+" extra","into documents"]):
+            with self.assertRaises(ValueError):
+                wrapped_filename(text,bad,name)
+
     def test_installer_geometry_contract(self):
         from installer_geometry import exact_name, candidate_versions, filename_occurrences, FAILED_CONTROL
         # Use existing host ruler; no Pillow/reference image download.

@@ -95,6 +95,7 @@ TESTS = [
     # tree and in nothing's list of what to run is a hole in a green suite,
     # which is how a wrong assertion about the refresh policy survived a day
     # of work on the refresh policy.
+    ('phase7-performance', 'python', ['tools/performance/test_diagnostics.py'], False),
     ('every-test-runs', 'python', ['tools/tests/test_every_test_runs.py'], False),
     # Where the installer's screens break a line. The rule ran only inside a
     # full render, which needs Pillow and the AOSP tree's fonts, so nothing

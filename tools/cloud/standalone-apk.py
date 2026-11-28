@@ -212,10 +212,11 @@ def prepare_java8(sdk,jdk,actual,w):
                          timeout=30,env=compiler_env())
         need(p.returncode==1 and ("does not exist" in p.stdout or "cannot find symbol" in p.stdout)
              and not list(rejected.rglob("*.class")),"API27 isolation probe failed")
+    dex_evidence=lower_lambda_canary(sdk,jdk,w,canary,classes)
     evidence={"stub_sha256":stub_hash,"bootstrap_class_sha256":hashlib.sha256(data).hexdigest(),
               "overlay_sha256":sha(overlay),"bootclasspath_order":["lambda-bootstrap-only.jar","android.jar"],
               "lambda_canary":True,"desktop_api_rejected":True,"post_api27_rejected":True,
-              "stub_classes":sorted(classes)}
+              "stub_classes":sorted(classes),"d8_canary":dex_evidence}
     print("SDK_LAMBDA_COMPILER_PASS "+json.dumps(evidence,sort_keys=True))
     return boot,empty,classes,evidence
 
@@ -256,6 +257,27 @@ def verify_dex_no_stubs(path,stub_classes):
     need(LAMBDA_DESCRIPTOR.encode("ascii") not in data,"unlowered lambda bootstrap in DEX")
     return cc
 
+def lower_lambda_canary(sdk,jdk,w,canary,stub_classes):
+    # The exact real javac canary is the only D8 program input. The original
+    # SDK jar, not the overlay or stub archive, remains its library input.
+    names=check_compiler_classes(canary,stub_classes)
+    program=w/"lambda-canary.jar"
+    with zipfile.ZipFile(program,"x") as z:
+        for name in names:
+            z.writestr(zipfile.ZipInfo(name,(1980,1,1,0,0,0)),(canary/name).read_bytes())
+    dex=w/"canary-dex"; dex.mkdir()
+    jar=sdk/"platforms"/PLATFORM/"android.jar"
+    bt=sdk/"build-tools"/BUILD_TOOLS
+    env=compiler_env()
+    env.update(JAVA_HOME=str(jdk),PATH=str(jdk/"bin")+":"+os.environ["PATH"])
+    run(bt/"d8","--min-api","27","--lib",jar,"--output",dex,program,env=env)
+    files=sorted(dex.glob("*.dex"))
+    need([p.name for p in files]==["classes.dex"],"lambda canary DEX closure")
+    count=verify_dex_no_stubs(files[0],stub_classes)
+    need(count>=3,"expected lambda and method-reference synthetic classes")
+    return {"program_sha256":sha(program),"dex_sha256":sha(files[0]),"class_count":count,
+            "min_api":27,"stub_definitions_excluded":True,"bootstrap_reference_excluded":True}
+
 def source_dir(app):
     source=ROOT/APPS[app][0]
     need(source.is_dir() and source.resolve()==source,"app missing or symlink: "+APPS[app][0])
@@ -293,6 +315,7 @@ def compile_apk(app,sdk,jdk,lock,out,source,host_command,source_commit,allow_no_
         w=Path(tmp)
         (w/"classes").mkdir(); (w/"dex").mkdir(); (w/"gen").mkdir()
         run(*host_command,env=dict(os.environ,JAVA_HOME=str(jdk),PATH=str(jdk/"bin")+":"+os.environ["PATH"]))
+        boot,empty,stub_classes,compiler=prepare_java8(sdk,jdk,actual,w/"compiler")
         resources=[]
         if (source/"res").is_dir():
             need(not allow_no_resources,"unexpected resources in resource-free endpoint")
@@ -302,7 +325,6 @@ def compile_apk(app,sdk,jdk,lock,out,source,host_command,source_commit,allow_no_
             need(allow_no_resources,"missing app resources")
         run(bt/"aapt2","link","-I",jar,"--manifest",source/"AndroidManifest.xml","--java",w/"gen","-o",w/"resources.apk",*resources)
         generated=sorted((w/"gen").rglob("*.java"))
-        boot,empty,stub_classes,compiler=prepare_java8(sdk,jdk,actual,w/"compiler")
         compiled=compile_java8(jdk,boot,empty,w/"classes",java+generated,stub_classes)
         with zipfile.ZipFile(w/"classes.jar","x") as z:
             for name in sorted(compiled):

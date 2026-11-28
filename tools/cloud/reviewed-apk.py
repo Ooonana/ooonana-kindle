@@ -20,7 +20,7 @@ SPEC.loader.exec_module(apk)
 # Immutable HQ-accepted source revisions, not moving PR branch heads.
 # The backend uses only the reviewed compile-only contract, no privileged APK.
 TARGETS={
-    "launcher":("436a3badce91cc360ba31697096fd9afc779a6a7","apps/launcher",
+    "launcher":("0957744d32eb3c039d2f28c3bd8c705fda0f1771","apps/launcher",
                 "org.ooonana.launcher",".HomeActivity","apps/launcher/tests/test_launcher.py"),
     "reader-hub":("4385997291d79468986a396321b8f6a0c9c6cd0f","apps/reader-hub",
                   "org.ooonana.readerhub",".MainActivity","apps/reader-hub/tests/run-host.sh"),
@@ -38,6 +38,46 @@ BACKEND_BLOBS={
     "platform-contract/run-host.sh":"99307df187b04d2408584d50a75b7f5c5f88e6f5",
     "service-candidate/check-api27.sh":"bdde2298f9c1032db38fdd42964d4a1e917f7fee",
     "tests/run-host.sh":"85c15fd7c57e7c4fa1631608c69d916b9f38331d",
+}
+BACKEND_JAVA_BLOBS={
+    "platform-contract/src/org/ooonana/platform/epdc/wire/AndroidParcelWire.java":"d981ab7b519193e05e278e897fb8c66513ff89e1",
+    "platform-contract/src/org/ooonana/platform/epdc/wire/BrokerWire.java":"510269db69a26bb45dfe2d41f5aa4e4b3da9dd1b",
+    "service-candidate/src/org/ooonana/eink/backend/BootReceiptProvider.java":"b77d099cf6392332f01b784a321e4e573c0eaf08",
+    "service-candidate/src/org/ooonana/eink/backend/EpdcService.java":"e08d3b9b40b688e906928bb642339587fc50040b",
+    "service-candidate/src/org/ooonana/eink/backend/LocalRuntimeEvidence.java":"507b154973cfc572dabd3b3fc18a09fbad6d1631",
+    "service-candidate/src/org/ooonana/eink/backend/OwnerControlActivity.java":"2a3844f4b61a441f200bb13f45d4ffaf05317ef8",
+    "service-candidate/src/org/ooonana/eink/backend/PlatformBinderPort.java":"15405450ac4743f3a99528eaec7b887a683e67bb",
+    "service-candidate/src/org/ooonana/eink/backend/PlatformBinderReceiver.java":"6cdb1a2976c7746176fca01e4d1dd65a186c809f",
+    "service-candidate/src/org/ooonana/eink/backend/PlatformEvents.java":"e70e7263b11aef1f7a33ad165f4521e0ec5aba93",
+    "service-candidate/src/org/ooonana/eink/backend/PlatformPort.java":"b13d742a68c511336a049994e44ced908ace87c4",
+    "service-candidate/src/org/ooonana/eink/backend/PlatformRuntime.java":"14b0dc2b0acef00dcb28049405d5088b928ebd74",
+    "src/org/ooonana/eink/AsyncOperation.java":"a6a97a0f2a2d12c5917420f2da404384697201de",
+    "src/org/ooonana/eink/BootEvidence.java":"9bc845c45a895ee3dcf941da02057041fa62d3f8",
+    "src/org/ooonana/eink/BrightnessTransaction.java":"766fcef337ad7dec403278059a5a2260fc4b0483",
+    "src/org/ooonana/eink/CandidateIdentity.java":"844eba3ccd368fa11b8811dfcc82e336309a0605",
+    "src/org/ooonana/eink/CenterTile.java":"b6bfcc8947a98bc735255be24c97e198a8134940",
+    "src/org/ooonana/eink/CompositorRefreshBridge.java":"9c830909f8f8dccf31f1c28a9ae8bf3e38ad611c",
+    "src/org/ooonana/eink/DisplayBackend.java":"fbc2a465e15b48efcc54ff0c33a6cf26df970e60",
+    "src/org/ooonana/eink/EpdcProtocol.java":"7c5ebd32d481a2efae254d2a4d7e973f65749200",
+    "src/org/ooonana/eink/FocusFence.java":"7f1bb98a64310c4c431303a877a1748adf8e3376",
+    "src/org/ooonana/eink/ForegroundCoordinator.java":"51670edcaed2932f553a5315be16e22a64c2b8f5",
+    "src/org/ooonana/eink/ForegroundPlanner.java":"e951e6a6dd27b64d9e00c8d01f50e785f2557621",
+    "src/org/ooonana/eink/GlobalBrightness.java":"b6f4920685d7954ae31ecc628fbd9506c577daba",
+    "src/org/ooonana/eink/MainActivity.java":"f5560f900ccbc1203727eddfc1b45568d2d2ff38",
+    "src/org/ooonana/eink/OwnerSession.java":"0dcbeba37d9efaa264f604202a87066d0fdb6b2d",
+    "src/org/ooonana/eink/PlatformEvidence.java":"40245e9af81e11987663022e25ad1e469deb79ab",
+    "src/org/ooonana/eink/Policy.java":"019a17543576dbb11e83f31cb8e13a0231260e2f",
+    "src/org/ooonana/eink/PolicyStore.java":"2879fd0683a076e8836bf2de60f7b1dc72c0c377",
+    "src/org/ooonana/eink/PropertyTransaction.java":"4827d8778c9696c2aec98fa22fde29b1c11ba7e6",
+    "src/org/ooonana/eink/ReadingWatch.java":"c29e788f82db72185f21ce6693a2ee821659d5eb",
+    "src/org/ooonana/eink/RecoveryEpoch.java":"cf177252c92a63edeb585bc7decf46220f76ad1a",
+    "src/org/ooonana/eink/RecoveryRecord.java":"a94ac5ed8290159e36421f989e5fa5e1dc5ff685",
+    "src/org/ooonana/eink/RefreshCompletion.java":"19b4fdcf968b17803a673d61f5fe9fb911976b32",
+    "src/org/ooonana/eink/RollbackBudget.java":"9abc59dd0dc4b89d8b0058ba8c15f1420acf4bb5",
+    "src/org/ooonana/eink/RuntimeEvidence.java":"f2994820ff55d179ad57ec8e325c52ce2f4c765a",
+    "src/org/ooonana/eink/ServiceBackend.java":"18d451fb0a41fdbb167a444a53b27f13153c7ff3",
+    "src/org/ooonana/eink/SessionFence.java":"064760c965b9f9837099e0e119371b40e1978fb4",
+    "src/org/ooonana/eink/StateCodec.java":"911ff6c1cbff6930752499a664227dc9688b8883",
 }
 MAIN="android.intent.action.MAIN"
 CAT="android.intent.category."
@@ -108,7 +148,7 @@ def ordinary_manifest(path,app):
         filters.append((actions[0],frozenset(categories)))
     need(len(filters)==len(set(filters)) and set(filters)==FILTERS[app],"activity filter contract")
 
-def compile_pinned_backend(source,sdk,jdk,actual):
+def backend_source_groups(source):
     # The immutable Team5 adapter is still hash-verified; mirror its exact
     # source groups, but use the shared locked compiler instead of its old
     # android.jar-only javac commands. No packaging or persistent output.
@@ -123,14 +163,26 @@ def compile_pinned_backend(source,sdk,jdk,actual):
     shared=[source/"src/org/ooonana/eink"/(n+".java") for n in shared_names]
     need(bool(client) and bool(backend) and len(wire)==2 and
          all(p.is_file() and p.resolve()==p for p in client+wire+backend+shared),"backend compile closure")
+    script=(source/"service-candidate/check-api27.sh").read_text()
+    expected=re.findall(r"^for n in (.+); do$",script,re.M)
+    need(len(expected)==1 and tuple(expected[0].split())==shared_names,"pinned script shared source order")
+    groups={"client":client,"backend":shared+wire+backend}
+    need((len(client),len(shared),len(wire),len(backend))==(27,20,2,9),"pinned source group counts")
+    actual={p.relative_to(source).as_posix():git_blob(p) for p in client+wire+backend}
+    need(actual==BACKEND_JAVA_BLOBS,"pinned complete Java source inventory mismatch")
+    return groups
+
+def compile_pinned_backend(source,sdk,jdk,actual):
+    groups=backend_source_groups(source)
     with tempfile.TemporaryDirectory(prefix="reviewed-backend-compile-") as tmp:
         w=Path(tmp)
         boot,empty,stubs,compiler=apk.prepare_java8(sdk,jdk,actual,w/"compiler")
-        for name,inputs in (("client",client),("backend",shared+wire+backend)):
+        for name,inputs in groups.items():
             out=w/name; out.mkdir()
             classes=apk.compile_java8(jdk,boot,empty,out,inputs,stubs)
             compiler[name]={"sources":{p.relative_to(source).as_posix():apk.sha(p) for p in inputs},
                             "classes":classes}
+    need(backend_source_groups(source)==groups,"backend source groups changed")
     return compiler
 
 def main():

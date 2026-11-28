@@ -44,7 +44,7 @@ jobs:
         if: inputs.app == 'launcher'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 436a3badce91cc360ba31697096fd9afc779a6a7
+          ref: 0957744d32eb3c039d2f28c3bd8c705fda0f1771
           path: .reviewed-app
           sparse-checkout: apps/launcher
           persist-credentials: false

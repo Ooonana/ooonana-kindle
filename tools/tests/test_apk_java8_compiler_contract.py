@@ -68,6 +68,7 @@ class CompilerContract(unittest.TestCase):
                 (out/"LambdaProbe.class").write_bytes(b"synthetic")
             with (patch.object(apk,"lambda_input",return_value=(jar,payload,classes,"synthetic")),
                   patch.object(apk,"check_lambda_signatures"), patch.object(apk,"run",side_effect=positive),
+                  patch.object(apk,"lower_lambda_canary",return_value={"class_count":3}),
                   patch.object(apk.subprocess,"run") as negative):
                 negative.return_value.returncode=1
                 negative.return_value.stdout="error: package does not exist"
@@ -118,6 +119,23 @@ class CompilerContract(unittest.TestCase):
             with self.assertRaises(ValueError): apk.verify_dex_no_stubs(path,{apk.LAMBDA_CLASS})
             path.write_bytes(b"broken")
             with self.assertRaises(ValueError): apk.verify_dex_no_stubs(path,{apk.LAMBDA_CLASS})
+    def test_d8_canary_program_boundary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); canary=root/"canary"; canary.mkdir()
+            (canary/"LambdaProbe.class").write_bytes(b"synthetic")
+            sdk=root/"sdk"; jdk=root/"jdk"
+            def fake_d8(*args,**kw):
+                self.assertEqual(args[1:5],("--min-api","27","--lib",sdk/"platforms"/apk.PLATFORM/"android.jar"))
+                self.assertEqual(args[-1],root/"lambda-canary.jar")
+                with zipfile.ZipFile(args[-1]) as z:
+                    self.assertEqual(z.namelist(),["LambdaProbe.class"])
+                (args[-2]/"classes.dex").write_bytes(b"synthetic")
+            with (patch.object(apk,"run",side_effect=fake_d8),
+                  patch.object(apk,"verify_dex_no_stubs",return_value=3)):
+                result=apk.lower_lambda_canary(sdk,jdk,root,canary,{apk.LAMBDA_CLASS})
+                self.assertEqual(result["class_count"],3)
+                self.assertTrue(result["stub_definitions_excluded"])
+
     def test_packaging_and_backend_boundaries(self):
         source=(ROOT/"tools/cloud/standalone-apk.py").read_text()
         self.assertIn('run(bt/"d8","--min-api","27","--lib",jar,"--output",w/"dex",w/"classes.jar"',source)
@@ -128,5 +146,7 @@ class CompilerContract(unittest.TestCase):
         reviewed=(ROOT/"tools/cloud/reviewed-apk.py").read_text()
         self.assertIn("compile_pinned_backend(source,a.sdk,a.jdk,actual)",reviewed)
         self.assertIn("verify_backend_closure(source)==closure and not a.output.exists()",reviewed)
+        self.assertIn("actual==BACKEND_JAVA_BLOBS",reviewed)
+        self.assertIn("backend_source_groups(source)==groups",reviewed)
 
 if __name__=="__main__": unittest.main()

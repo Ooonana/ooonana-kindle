@@ -28,7 +28,7 @@ concurrency:
 jobs:
   packaging:
     name: Reference ${{ inputs.stage }}
-    if: github.event_name == 'workflow_dispatch' && inputs.confirm_free_quota && vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true' && github.ref == 'refs/heads/main' && (inputs.stage == 'control' || inputs.stage == 'alpha-001')
+    if: github.event_name == 'workflow_dispatch' && github.repository_id == '1473245948' && github.actor_id == '155229451' && github.triggering_actor == github.repository_owner && inputs.confirm_free_quota && vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true' && github.ref == 'refs/heads/main' && (inputs.stage == 'control' || inputs.stage == 'alpha-001')
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.stage == 'alpha-001' && 20 || 16 }}
     steps:

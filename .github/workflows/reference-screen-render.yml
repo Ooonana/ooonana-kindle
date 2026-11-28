@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   render:
-    if: github.head_ref == 'team/phase4-render-fix'
+    if: github.event_name == 'pull_request' && github.repository_id == '1473245948' && github.event.pull_request.head.repo.id == github.event.repository.id && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'team/phase4-render-fix'
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:

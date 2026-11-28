@@ -168,3 +168,11 @@ class ManifestContract(unittest.TestCase):
         port=(helper/"PlatformBinderPort.java").read_text()
         self.assertIn("bootEvidence.observe()",port)
         self.assertNotIn("LocalRuntimeEvidence.verify(context,receipt",port)
+
+    def test_focus_epoch_uses_same_dispatch_guard(self):
+        base=Path(__file__).resolve().parents[1]
+        svc=(base/"service-candidate/src/org/ooonana/eink/backend/EpdcService.java").read_text()
+        self.assertNotIn("freshForeground()",svc)
+        self.assertIn("r.freshForeground(automaticFocus,automaticPolicy)",svc)
+        self.assertIn("FOCUS_CANCELLED_RESTORED",svc)
+        self.assertIn("finally{if(fd.valid())Os.close(fd);}",(base/"service-candidate/src/org/ooonana/eink/backend/BootReceiptProvider.java").read_text())

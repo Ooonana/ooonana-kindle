@@ -52,7 +52,7 @@ final class BootReceiptProvider implements RuntimeEvidence.Provider {
                before.st_size!=after.st_size||after.st_size!=out.size()||before.st_mtime!=after.st_mtime||before.st_ctime!=after.st_ctime||
                dir.st_dev!=dirAfter.st_dev||dir.st_ino!=dirAfter.st_ino)return null;
             content=new String(out.toByteArray(),StandardCharsets.US_ASCII);
-        }
+        }finally{if(fd.valid())Os.close(fd);}
         return BootEvidence.parse(content).verify(true,LocalRuntimeEvidence.read("/proc/sys/kernel/random/boot_id",64),
             LocalRuntimeEvidence.read("/proc/self/attr/current",256),"1".equals(LocalRuntimeEvidence.read("/sys/fs/selinux/enforce",8)),
             Build.FINGERPRINT,Build.VERSION.INCREMENTAL,LocalRuntimeEvidence.signer(context),policy,contexts,system,entry,generation,loaded);

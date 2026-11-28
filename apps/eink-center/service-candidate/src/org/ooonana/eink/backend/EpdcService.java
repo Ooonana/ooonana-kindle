@@ -274,8 +274,8 @@ public final class EpdcService extends Service {
         // Recovery must not be delayed by forward-write rate limits or expired consent.
         if(op==EpdcProtocol.APPLY||op==EpdcProtocol.FULL_REFRESH){
             if(closed||!interactive()||session.challenge()<0)return "Session closed or screen asleep";
-            if(!ownerSession.permits(observedIdentity(),now,automaticOperation)||
-               (automaticOperation&&(runtime==null||!runtime.freshForeground())))return "Owner authorization or fresh foreground unavailable";
+            if(!ownerSession.permits(observedIdentity(),now,automaticOperation))return "Owner authorization unavailable";
+            if(automaticOperation&&!focusAllowed())return recovery()==RecoveryEpoch.State.EMPTY?"FOCUS_CANCELLED_RESTORED":"Recovery pending";
             if(lastRequest!=0&&now-lastRequest<1000)return "Rate limited";
             lastRequest=now;budget.beginForward();
         }else if(op==EpdcProtocol.RESTORE)budget.beginRecovery();

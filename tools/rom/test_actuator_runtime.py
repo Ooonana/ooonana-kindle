@@ -24,22 +24,93 @@ public class ActuatorTest {
  static void reject(Runnable action){try{action.run();}catch(IllegalArgumentException expected){return;}throw new AssertionError("identity accepted");}
  static class Authority implements SerializedActuator.Authority {
   long time=1000;SerializedActuator.Identity binding=identity(-1);boolean forward=true;int observations;
+  Raw raw;SerializedActuator.Journal journal;Runnable beforeMutation;
   public SerializedActuator.Identity currentIdentity(){observations++;return binding;} public long elapsed(){return time;}
   public boolean forward(long e,String n){return forward&&e==1&&N.equals(n);}
+  public synchronized void mutate(SerializedActuator.Record r,SessionDeadline s,boolean restoring,Policy.Field f,String expected,String value)throws Exception{
+   if(beforeMutation!=null){Runnable action=beforeMutation;beforeMutation=null;action.run();}
+   if(binding==null||!binding.binding().equals(r.binding)||!r.same(journal.read(r.binding))||
+      !raw.read(f).equals(expected)||(!restoring&&(s==null||!s.allows(time)||!forward(r.epoch,r.nonce)))||
+      !value.equals((restoring?r.before:r.target).split(",",-1)[f.ordinal()]))throw new SecurityException("mutation denied");
+   raw.write(f,value);
+  }
  }
  static class Store implements SerializedActuator.Journal {
   SerializedActuator.Record r;boolean refuseClear;
-  public SerializedActuator.Record read(){return r;}
+  public SerializedActuator.Record read(String binding){return r;}
   public void persist(SerializedActuator.Record x){check(r==null);r=x;}
   public void clear(SerializedActuator.Record x){check(x.same(r));if(refuseClear)throw new IllegalStateException();r=null;}
  }
  static class Raw implements PropertyTransaction.Transport {
   final String[] v=PropertyTransaction.desired(Policy.preset(Policy.Profile.QUALITY));int writes;
-  Store store;Runnable onWrite;
+  Store store;SerializedActuator.Journal durable;Runnable onWrite;
   public String read(Policy.Field f){return v[f.ordinal()];}
-  public void write(Policy.Field f,String x){check(store.r!=null);v[f.ordinal()]=x;writes++;if(onWrite!=null){Runnable r=onWrite;onWrite=null;r.run();}}
+  public void write(Policy.Field f,String x)throws Exception{check(store!=null?store.r!=null:durable.read(identity(-1).binding())!=null);v[f.ordinal()]=x;writes++;if(onWrite!=null){Runnable r=onWrite;onWrite=null;r.run();}}
  }
- public static void main(String[] args){
+ static class Disk implements DurableActuatorJournal.Storage {
+  byte[] bytes;boolean failRead,failReplace,failAfterReplace;
+  public byte[] read()throws Exception{if(failRead)throw new java.io.IOException();return bytes==null?null:bytes.clone();}
+  public void replace(byte[] data)throws Exception{if(failReplace)throw new java.io.IOException();bytes=data.clone();if(failAfterReplace)throw new java.io.IOException();}
+ }
+ static class Anchor implements DurableActuatorJournal.Anchor {
+  String digest;boolean owner=true,failAdvance;
+  public boolean exclusive(String binding){return owner;}
+  public String current(String binding){return digest;}
+  public boolean advance(String binding,String old,String next){if(failAdvance||!owner||!old.equals(digest))return false;digest=next;return true;}
+ }
+ static void denied(Throwing action)throws Exception{try{action.run();}catch(Exception expected){return;}throw new AssertionError("unverified state accepted");}
+ interface Throwing{void run()throws Exception;}
+ static void durableCases()throws Exception{
+  String binding=identity(-1).binding();
+  Disk disk=new Disk();Anchor anchor=new Anchor();
+  DurableActuatorJournal j=new DurableActuatorJournal(disk,anchor);
+  denied(()->j.read(binding)); // no implicit commissioning
+  byte[] initial=DurableActuatorJournal.initialState(binding);
+  disk.bytes=initial.clone();denied(()->j.read(binding)); // unanchored clean
+  anchor.digest=DurableActuatorJournal.digest(initial);
+  check(j.read(binding)==null);
+  Authority a=new Authority();Raw p=new Raw();p.durable=j;a.raw=p;a.journal=j;
+  String[] baseline=p.v.clone();
+  SerializedActuator act=new SerializedActuator(a,j,p::read);
+  check(act.admit(new SessionDeadline(1,N,1000,901000)));
+  a.beforeMutation=()->act.invalidate(1,N);
+  check(!act.apply(1,N,1,Policy.preset(Policy.Profile.FAST))&&p.writes==0&&j.read(binding)!=null);
+  check(act.recover()&&j.read(binding)==null);
+  byte[] terminal=disk.bytes.clone();
+  check(!java.util.Arrays.equals(initial,terminal));
+  disk.bytes=initial.clone();denied(()->new DurableActuatorJournal(disk,anchor).read(binding)); // rollback
+  disk.bytes=terminal.clone();
+  check(act.admit(new SessionDeadline(1,N,1000,901000)));
+  check(act.apply(1,N,1,Policy.preset(Policy.Profile.FAST)));
+  byte[] pending=disk.bytes.clone();String pendingAnchor=anchor.digest;
+  disk.bytes=null;denied(()->new DurableActuatorJournal(disk,anchor).read(binding));
+  disk.bytes=terminal.clone();denied(()->new DurableActuatorJournal(disk,anchor).read(binding));
+  disk.bytes=pending.clone();anchor.owner=false;denied(()->new DurableActuatorJournal(disk,anchor).read(binding));
+  anchor.owner=true;disk.failRead=true;denied(()->new DurableActuatorJournal(disk,anchor).read(binding));
+  disk.failRead=false;
+  disk.failAfterReplace=true;check(!act.recover()); // restored bytes visible but directory sync failed
+  check(anchor.digest.equals(pendingAnchor)&&java.util.Arrays.equals(baseline,p.v));
+  disk.failAfterReplace=false;
+  DurableActuatorJournal restart=new DurableActuatorJournal(disk,anchor);
+  denied(()->restart.read(binding)); // new process cannot accept unanchored terminal
+  a.journal=restart;p.durable=restart;
+  SerializedActuator restarted=new SerializedActuator(a,restart,p::read);
+  check(!restarted.recover()&&!restarted.admit(new SessionDeadline(1,N,1000,901000)));
+  // Simulate crash retaining old pending state, not automatic reconciliation.
+  disk.bytes=pending.clone();check(restarted.recover()&&restart.read(binding)==null);
+  byte[] validTerminal=disk.bytes.clone();
+  check(!java.util.Arrays.equals(validTerminal,pending));
+  check(new DurableActuatorJournal(disk,anchor).read(binding)==null);
+  disk.bytes=null;denied(()->new DurableActuatorJournal(disk,anchor).read(binding));disk.bytes=validTerminal;
+  // Anchor commit failure after durable local replacement also inhibits.
+  check(restarted.admit(new SessionDeadline(1,N,1000,901000)));
+  anchor.failAdvance=true;int count=p.writes;
+  check(!restarted.apply(1,N,1,Policy.preset(Policy.Profile.FAST))&&p.writes==count);
+  denied(()->new DurableActuatorJournal(disk,anchor).read(binding));anchor.failAdvance=false;
+  System.out.println("DURABLE_ACTUATOR_HOST_PASS anchored terminal, restart, missing, rollback, fsync and mutation fence");
+ }
+ public static void main(String[] args)throws Exception{
+  durableCases();
   String full=identity(-1).binding();
   check(full.equals(identity(-1).binding())&&!full.equals(B));
   for(int i=0;i<13;i++)check(!full.equals(identity(i).binding()));
@@ -50,14 +121,14 @@ public class ActuatorTest {
   check(!d.observe("org.example.reader",true,31000,31000));check(!d.allows(31001));
   SessionDeadline regression=new SessionDeadline(1,N,1000,901000);check(regression.allows(2000));check(!regression.allows(1999));check(!regression.allows(2001));
   SessionDeadline zero=new SessionDeadline(1,N,1000,901000);check(!zero.allows(0));
-  Authority a=new Authority();Store j=new Store();Raw p=new Raw();p.store=j;String[] baseline=p.v.clone();
-  SerializedActuator first=new SerializedActuator(a,j,p);
+  Authority a=new Authority();Store j=new Store();Raw p=new Raw();p.store=j;a.raw=p;a.journal=j;String[] baseline=p.v.clone();
+  SerializedActuator first=new SerializedActuator(a,j,p::read);
   check(first.admit(new SessionDeadline(1,N,1000,901000)));check(a.observations==1);
   check(first.apply(1,N,1,Policy.preset(Policy.Profile.FAST)));check(j.r!=null&&p.writes>0);
   first.invalidate(2,N);check(!first.apply(1,N,2,Policy.preset(Policy.Profile.FAST))); // pending journal blocks
   first.invalidate(1,N);a.forward=false;a.time=999999;
   // Simulated exclusive owner restart: never use the old instance again.
-  SerializedActuator act=new SerializedActuator(a,j,p);
+  SerializedActuator act=new SerializedActuator(a,j,p::read);
   for(int i=0;i<13;i++){a.binding=identity(i);int writes=p.writes;check(!act.recover()&&j.r!=null&&p.writes==writes);}
   a.binding=identity(-1);
   check(act.recover()&&j.r==null&&java.util.Arrays.equals(baseline,p.v));
@@ -77,8 +148,8 @@ public class ActuatorTest {
   a.binding=identity(-1);check(act.recover()&&java.util.Arrays.equals(baseline,p.v));
   check(act.admit(new SessionDeadline(1,N,1000,901000)));check(act.apply(1,N,1,Policy.preset(Policy.Profile.FAST)));
   p.v[Policy.Field.DIRECT.ordinal()]="7";int count=p.writes;check(!act.recover()&&j.r!=null&&p.writes==count);
-  Authority a2=new Authority();Store j2=new Store();Raw p2=new Raw();p2.store=j2;
-  SerializedActuator act2=new SerializedActuator(a2,j2,p2);java.util.ArrayList<Runnable> queue=new java.util.ArrayList<>();
+  Authority a2=new Authority();Store j2=new Store();Raw p2=new Raw();p2.store=j2;a2.raw=p2;a2.journal=j2;
+  SerializedActuator act2=new SerializedActuator(a2,j2,p2::read);java.util.ArrayList<Runnable> queue=new java.util.ArrayList<>();
   RecoverySupervisor supervisor=new RecoverySupervisor(act2,queue::add);SessionDeadline s1=new SessionDeadline(1,N,1000,901000);
   check(supervisor.admit(s1));check(act2.apply(1,N,1,Policy.preset(Policy.Profile.FAST)));
   check(supervisor.lost(s1)&&queue.size()==1&&!s1.allows(1001));check(!supervisor.admit(new SessionDeadline(1,N,1000,901000)));
@@ -98,7 +169,7 @@ def main():
         for name in ("Policy","PropertyTransaction","RecoveryRecord"):
             f=w/(name+".java"); f.write_bytes(subprocess.check_output(["git","show",PIN+":apps/eink-center/src/org/ooonana/eink/"+name+".java"],cwd=ROOT));files.append(str(f))
         t=w/"ActuatorTest.java";t.write_text(JAVA)
-        subprocess.run(["javac","--release","8","-d",str(w),*files,str(C/"SessionDeadline.java"),str(C/"SerializedActuator.java"),str(C/"RecoverySupervisor.java"),str(t)],check=True)
+        subprocess.run(["javac","--release","8","-d",str(w),*files,str(C/"SessionDeadline.java"),str(C/"SerializedActuator.java"),str(C/"DurableActuatorJournal.java"),str(C/"RecoverySupervisor.java"),str(t)],check=True)
         subprocess.run(["java","-cp",str(w),"ActuatorTest"],check=True)
         # Compile actual HWC transport against a small host ABI shape fixture;
         # not an Android headers/linker/SELinux test.

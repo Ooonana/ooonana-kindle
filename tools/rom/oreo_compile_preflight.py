@@ -23,7 +23,7 @@ COPY={"frameworks/base":{"Pw3LifecycleFence.java":AM+"Pw3LifecycleFence.java",
 PATCHES={"frameworks/base":("foreground-observation.patch","direct-lifecycle-fence.patch"),
          "frameworks/native":("hwc1-live-transport.patch","hwc1-power-fence.patch")}
 BROKER=("Pw3PlatformBroker","FocusOrder","RefreshDelivery","SessionDeadline","SerializedActuator",
-        "ProtectedActuatorJournal","RecoverySupervisor","ActuatorBackendLifetime","Hwc1BinderPort")
+        "ProtectedActuatorJournal","DurableActuatorJournal","RecoverySupervisor","ActuatorBackendLifetime","Hwc1BinderPort")
 POLICY=("Policy","PropertyTransaction","RecoveryRecord")
 WIRE=("BrokerWire.java","AndroidParcelWire.java")
 MODULES=("services","surfaceflinger","hwcomposer.pw3","gralloc.pw3","pw3-boottime-probe")

@@ -18,6 +18,11 @@ public final class SerializedActuator {
         Identity currentIdentity();
         long elapsed();
         boolean forward(long epoch,String nonce); // actual independently scoped grant/focus
+        // No raw write fallback. The exclusive owner must linearize current
+        // identity, exact durable journal, expected value and authoritative
+        // revocation with this mutation; recovery only restores the baseline.
+        void mutate(Record record,SessionDeadline session,boolean restoring,
+                    Policy.Field field,String expected,String value)throws Exception;
     }
     /**
      * Candidate private identity format, not a public wire or a trust provider.
@@ -49,9 +54,9 @@ public final class SerializedActuator {
         public String binding(){return binding;}
     }
     public interface Journal {
-        Record read() throws Exception; // null only when authenticated absence
+        Record read(String binding) throws Exception; // null only for authenticated durable clean/terminal state
         void persist(Record r) throws Exception; // durable before first mutation
-        void clear(Record r) throws Exception; // exact record, durable deletion
+        void clear(Record r) throws Exception; // exact durable RESTORED record, never deletion
     }
     public static final class Record {
         public final String binding,nonce,before,target;
@@ -66,13 +71,14 @@ public final class SerializedActuator {
     }
     private final Authority authority;
     private final Journal journal;
-    private final PropertyTransaction.Transport raw;
+    public interface Reader { String read(Policy.Field f)throws Exception; }
+    private final Reader raw;
     private long lastTransaction;
     private String admittedBinding;
     private Record expectedPending; // in-process disappearance/mismatch must never prove clean state
     private volatile SessionDeadline session;
     private boolean uncertain;
-    public SerializedActuator(Authority a,Journal j,PropertyTransaction.Transport p){authority=a;journal=j;raw=p;}
+    public SerializedActuator(Authority a,Journal j,Reader p){authority=a;journal=j;raw=p;}
     private boolean current(String binding){
         Identity identity=authority.currentIdentity();
         return identity!=null&&Record.binding(binding)&&binding.equals(identity.binding());
@@ -80,9 +86,9 @@ public final class SerializedActuator {
     // Called from authenticated protected registration only after verified clean state.
     public synchronized boolean admit(SessionDeadline s){
         try{
-            if(s==null||session!=null||uncertain||expectedPending!=null||journal.read()!=null||!s.allows(authority.elapsed()))return false;
+            if(s==null||session!=null||uncertain||expectedPending!=null||!s.allows(authority.elapsed()))return false;
             Identity identity=authority.currentIdentity(); // one immutable admission observation
-            if(identity==null||!s.allows(authority.elapsed()))return false;
+            if(identity==null||journal.read(identity.binding())!=null||!s.allows(authority.elapsed()))return false;
             admittedBinding=identity.binding();
             session=s;lastTransaction=0;return true;
         }catch(Exception e){uncertain=true;return false;}
@@ -94,13 +100,18 @@ public final class SerializedActuator {
         return new PropertyTransaction(new PropertyTransaction.Transport(){
             private boolean restoring=recovery;
             private void check()throws Exception{
-                if(!current(record.binding)||!record.same(journal.read()))throw new SecurityException("unverified journal");
+                if(!current(record.binding)||!record.same(journal.read(record.binding)))throw new SecurityException("unverified journal");
                 if(!restoring&&(s!=session||!s.allows(authority.elapsed())||!authority.forward(record.epoch,record.nonce)))throw new SecurityException("forward fenced");
             }
-            public String read(Policy.Field f)throws Exception{check();return raw.read(f);}
-            // Host candidate only: check + raw.write is not an atomic platform
-            // authorization boundary. A selected exclusive owner must enforce it.
-            public void write(Policy.Field f,String value)throws Exception{check();raw.write(f,value);}
+            private Policy.Field lastField;
+            private String lastValue;
+            public String read(Policy.Field f)throws Exception{check();lastValue=raw.read(f);lastField=f;return lastValue;}
+            public void write(Policy.Field f,String value)throws Exception{
+                check();
+                if(lastField!=f||lastValue==null)throw new SecurityException("missing expected value");
+                authority.mutate(record,s,restoring,f,lastValue,value);
+                lastField=null;lastValue=null;
+            }
             public void beginRollback()throws Exception{restoring=true;check();}
         });
     }
@@ -108,17 +119,20 @@ public final class SerializedActuator {
         SessionDeadline s=session;
         if(s==null||!s.matches(epoch,nonce)||id<=lastTransaction||uncertain)return false;
         try{
-            if(!s.allows(authority.elapsed())||!authority.forward(epoch,nonce)||journal.read()!=null)return false;
-            String binding=admittedBinding;if(!current(binding))return false;
-            String[] before=new PropertyTransaction(raw).snapshot();
+            String binding=admittedBinding;
+            if(!current(binding)||!s.allows(authority.elapsed())||!authority.forward(epoch,nonce)||journal.read(binding)!=null)return false;
+            String[] before=new PropertyTransaction(new PropertyTransaction.Transport(){
+                public String read(Policy.Field f)throws Exception{return raw.read(f);}
+                public void write(Policy.Field f,String value)throws Exception{throw new SecurityException("read only");}
+            }).snapshot();
             Record record=new Record(binding,epoch,nonce,id,String.join(",",before),String.join(",",PropertyTransaction.desired(policy)));
             if(!current(binding)||!s.allows(authority.elapsed())||!authority.forward(epoch,nonce))return false;
             expectedPending=record; // persist can fail after a partial durable change
             journal.persist(record);lastTransaction=id;
-            if(!record.same(journal.read()))throw new SecurityException("journal readback");
+            if(!record.same(journal.read(binding)))throw new SecurityException("journal readback");
             PropertyTransaction tx=transaction(record,s,false);
             tx.apply(policy,before);
-            if(!current(binding)||!record.same(journal.read())||!s.allows(authority.elapsed())||!authority.forward(epoch,nonce))
+            if(!current(binding)||!record.same(journal.read(binding))||!s.allows(authority.elapsed())||!authority.forward(epoch,nonce))
                 throw new SecurityException("unverified completion");
             return true; // journal deliberately stays until independent restore
         }catch(Exception e){s.invalidate();uncertain=true;return false;}
@@ -133,16 +147,18 @@ public final class SerializedActuator {
     public synchronized boolean recover(){
         SessionDeadline s=session;if(s!=null)s.invalidate();
         try{
-            Record record=journal.read();
+            Identity identity=authority.currentIdentity();
+            if(identity==null)throw new SecurityException("identity unavailable");
+            Record record=journal.read(identity.binding());
             if(expectedPending!=null&&!expectedPending.same(record))throw new SecurityException("pending journal changed");
             if(record!=null){
                 if(!current(record.binding))throw new SecurityException("boot mismatch");
                 PropertyTransaction tx=transaction(record,null,true);
                 RecoveryRecord.parse(record.before,record.target).restore(tx);
-                if(!Arrays.equals(record.before.split(",",-1),tx.snapshot())||!current(record.binding)||!record.same(journal.read()))
+                if(!Arrays.equals(record.before.split(",",-1),tx.snapshot())||!current(record.binding)||!record.same(journal.read(record.binding)))
                     throw new SecurityException("restore readback");
                 journal.clear(record);
-                if(journal.read()!=null)throw new SecurityException("clear readback");
+                if(journal.read(record.binding)!=null||!current(record.binding))throw new SecurityException("terminal readback");
             }else if(uncertain){return false;} // absence cannot prove a failed persist/write was safe
             expectedPending=null;uncertain=false;session=null;admittedBinding=null;return true;
         }catch(Exception e){uncertain=true;return false;}

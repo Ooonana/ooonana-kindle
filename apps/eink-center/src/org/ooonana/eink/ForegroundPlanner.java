@@ -37,7 +37,7 @@ public final class ForegroundPlanner {
     private Decision observeInternal(long now,long eventTime,String packageName,Policy desired,boolean trusted,boolean unlockedAwake,boolean ordered){
         if(failed) return new Decision(Kind.BLOCKED,null);
         if(!enabled) return none();
-        boolean fresh=now>=0&&eventTime>=0&&now>=eventTime&&now-eventTime<=MAX_AGE_MS&&now>=lastTime&&eventTime>lastEvent;
+        boolean fresh=now>=0&&eventTime>=0&&now>=eventTime&&now-eventTime<=MAX_AGE_MS&&now>=lastTime&&(ordered?eventTime>=lastEvent:eventTime>lastEvent);
         boolean gap=!ordered&&lastTime>=0&&fresh&&now-lastTime>MAX_AGE_MS;
         if(!fresh||!trusted||!unlockedAwake||packageName==null||gap) {
             candidate=null;candidatePolicy=null;

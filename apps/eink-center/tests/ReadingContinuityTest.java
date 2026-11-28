@@ -22,6 +22,8 @@ public final class ReadingContinuityTest {
         check(w.expired(31602)&&!w.accept(4,op,31602,31602));
         ReadingWatch bad=new ReadingWatch();check(bad.accept(1,0,0,0));check(!bad.accept(3,0,1,1));
         ReadingWatch replay=new ReadingWatch();check(replay.accept(1,0,0,0));check(!replay.accept(2,999,1,1));
+        ReadingWatch sameMs=new ReadingWatch();check(sameMs.accept(1,0,1,1)&&sameMs.accept(2,0,1,1));
+        long ticket=sameMs.request(100,2000);check(ticket>0&&!sameMs.accept(3,ticket,99,100)); // sample predates request
         ReadingWatch late=new ReadingWatch();check(late.accept(1,0,0,0));check(!late.accept(2,0,1,2001));
         ForegroundPlanner p=new ForegroundPlanner();Policy fast=Policy.preset(Policy.Profile.FAST),quality=Policy.preset(Policy.Profile.QUALITY);
         p.enable(true,true);p.observeOrdered(0,0,"org.reader.app",fast,true,true);
@@ -38,6 +40,8 @@ public final class ReadingContinuityTest {
         check(p.observeOrdered(34502,34502,"org.reader.app",quality,true,true).kind==ForegroundPlanner.Kind.APPLY);
         p.acknowledge(true,quality,34503);
         check(p.observeOrdered(35000,35000,"org.other.reader",fast,true,true).kind==ForegroundPlanner.Kind.RESTORE);
+        FocusFence f=new FocusFence();f.updateOrdered(1,"org.reader.app",fast);long f1=f.capture(fast,1);
+        f.updateOrdered(1,"org.other.reader",fast);check(!f.allows(f1,fast,1)&&f.capture(fast,1)>0);
         System.out.println("Reading continuity passed: ordered samples, active-only checkpoints, missed replies, launcher return and sustained profiles.");
     }
 }

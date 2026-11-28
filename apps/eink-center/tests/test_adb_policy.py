@@ -200,3 +200,13 @@ class ManifestContract(unittest.TestCase):
         self.assertIn("port.requestFocus(epoch,ticket)",events)
         self.assertIn("deliveredSequence==watch.sequence()",events)
         self.assertIn("enableAutomation&&!port.orderedFocusApproved()",events)
+
+    def test_oreo_oneway_and_unique_owner_peer(self):
+        base=Path(__file__).resolve().parents[1]
+        helper=base/"service-candidate/src/org/ooonana/eink/backend"
+        receiver=(helper/"PlatformBinderReceiver.java").read_text()
+        self.assertNotIn("reply!=null",receiver)
+        self.assertIn("flags!=IBinder.FLAG_ONEWAY",receiver)
+        self.assertIn("Binder.getCallingUid()!=uid",receiver)
+        self.assertIn("closed=true;sink.lost(epoch)",receiver)
+        self.assertIn("getUserHandleForUid(si.applicationInfo.uid)",(helper/"PlatformBinderPort.java").read_text())

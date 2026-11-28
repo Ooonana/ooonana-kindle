@@ -9,8 +9,11 @@ public final class FocusFence {
     private long epoch=0,time=-1;
     private String pkg;
     private Policy desired;
-    public synchronized void update(long observed,String packageName,Policy policy){
-        if(observed<0||observed<=time||packageName==null||policy==null){invalidate();return;}
+    public synchronized void update(long observed,String packageName,Policy policy){updateInternal(observed,packageName,policy,false);}
+    /** Only after strict event sequence verification; same elapsed millisecond is legitimate. */
+    public synchronized void updateOrdered(long observed,String packageName,Policy policy){updateInternal(observed,packageName,policy,true);}
+    private void updateInternal(long observed,String packageName,Policy policy,boolean ordered){
+        if(observed<0||(ordered?observed<time:observed<=time)||packageName==null||policy==null){invalidate();return;}
         if(!packageName.equals(pkg)||!policy.equals(desired))advance();
         pkg=packageName;desired=policy;time=observed;
     }

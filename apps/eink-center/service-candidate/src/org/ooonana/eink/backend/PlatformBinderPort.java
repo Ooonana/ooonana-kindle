@@ -12,7 +12,6 @@ import android.os.IBinder;
 import android.os.Parcel;
 import android.os.Handler;
 import org.ooonana.eink.CandidateIdentity;
-import org.ooonana.eink.PlatformEvidence;
 import org.ooonana.eink.Policy;
 import org.ooonana.eink.RuntimeEvidence;
 
@@ -51,7 +50,8 @@ final class PlatformBinderPort implements PlatformPort {
         if(certs==null||certs.length!=1)throw new SecurityException("Unexpected signer");
         StringBuilder digest=new StringBuilder();for(byte b:java.security.MessageDigest.getInstance("SHA-256").digest(certs[0].toByteArray()))digest.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
         String[] names=pm.getPackagesForUid(si.applicationInfo.uid);
-        if(!signer.equals(digest.toString())||names==null||names.length!=1||!component.getPackageName().equals(names[0]))
+        if(!signer.equals(digest.toString())||!android.os.UserHandle.getUserHandleForUid(si.applicationInfo.uid).equals(android.os.UserHandle.getUserHandleForUid(0))||
+           names==null||names.length!=1||!component.getPackageName().equals(names[0]))
             throw new SecurityException("Unapproved platform peer");
         return si.applicationInfo.uid;
     }
@@ -93,7 +93,6 @@ final class PlatformBinderPort implements PlatformPort {
         int uid=approvedUid();listener=e;
         try{
                 receiver=new PlatformBinderReceiver(uid,epoch,nonce,new PlatformBinderReceiver.Sink(){
-                    public void evidence(PlatformEvidence p){/* Legacy callback is not boot authority. */}
                     public void foreground(long g,long seq,long request,long time,String pkg,boolean awake){Events l=listener;if(l!=null)l.foreground(g,seq,request,time,pkg,awake);}
                     public void lost(long g){handler.post(()->{if(g==epoch)PlatformBinderPort.this.lost();});}
                     public void refreshAccepted(long g,long id,int m,boolean ok){Events l=listener;if(l!=null)l.refreshAccepted(g,id,m,ok);}

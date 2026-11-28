@@ -65,7 +65,7 @@ final class PlatformRuntime implements PlatformEvents.Sink {
     boolean freshForeground(long token,Policy policy){return active&&automaticEnabled&&events.delivered()&&focusFence.allows(token,policy,SystemClock.elapsedRealtime());}
     public void focus(long now,long observed,String pkg,Policy desired,boolean awake){
         if(!active)return;
-        if(awake)focusFence.update(observed,pkg,desired);else focusFence.invalidate();
+        if(awake)focusFence.updateOrdered(observed,pkg,desired);else focusFence.invalidate();
         foreground.orderedEvent(now,observed,pkg,desired,true,awake,permits(identity(),true));
         if(foreground.blocked())host.revoke();
     }

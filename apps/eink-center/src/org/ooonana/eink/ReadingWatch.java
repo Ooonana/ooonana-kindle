@@ -7,12 +7,12 @@ package org.ooonana.eink;
  * Active-only checkpoint is provisional, not a substitute for transition events. */
 public final class ReadingWatch {
     public static final long FRESH_MS=2000, RETAIN_MS=30000, WRITE_CHECK_MS=1000;
-    private long sequence,observed=-1,ticket,pending,replyBy;
+    private long sequence,observed=-1,ticket,pending,replyBy,requestedAt;
     private boolean broken;
     public synchronized boolean accept(long seq,long request,long time,long now){
         if(broken||sequence==Long.MAX_VALUE||seq!=sequence+1||time<0||now<time||now-time>=FRESH_MS||
-           time<=observed||(pending!=0&&now>=replyBy)||request<0||
-           (request!=0&&(request!=pending||now>=replyBy))){
+           time<observed||now>Long.MAX_VALUE-RETAIN_MS||(pending!=0&&now>=replyBy)||request<0||
+           (request!=0&&(request!=pending||time<requestedAt||now>=replyBy))){
             broken=true;return false;
         }
         sequence=seq;observed=time;
@@ -21,7 +21,7 @@ public final class ReadingWatch {
     }
     public synchronized long request(long now,long limit){
         if(broken||pending!=0||now<0||now>Long.MAX_VALUE-FRESH_MS||limit<=now||ticket==Long.MAX_VALUE)return -1;
-        pending=++ticket;replyBy=Math.min(now+FRESH_MS,limit);return pending;
+        pending=++ticket;requestedAt=now;replyBy=Math.min(now+FRESH_MS,limit);return pending;
     }
     public synchronized boolean pending(){return pending!=0;}
     public synchronized long sequence(){return sequence;}

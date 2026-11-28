@@ -31,6 +31,41 @@ def reject(fn, *args):
         return
     raise AssertionError('unsafe mutation accepted')
 
+# Exact job-level predicates; no merely textual occurrence elsewhere may
+# satisfy first-attempt enforcement. Preserve diagnostic pushes unchanged.
+ATTEMPT = "github.run_attempt == '1'"
+MANUAL = "github.event_name == 'workflow_dispatch' && " + ATTEMPT + " && " + OWNER
+QUOTA = "inputs.confirm_free_quota && vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true'"
+MAIN = "github.ref == 'refs/heads/main'"
+MANUAL_GATES = {
+    'standalone-apk.yml': MANUAL + " && " + QUOTA + " && " + MAIN,
+    'phase4-reference-build.yml': MANUAL + " && " + QUOTA + " && " + MAIN
+        + " && (inputs.stage == 'control' || inputs.stage == 'alpha-001')",
+    'reviewed-apk.yml': MANUAL + " && " + MAIN + " && " + QUOTA
+        + " && vars.REVIEWED_APK_TRIAL_AUTHORIZED == 'true'",
+}
+DIAGNOSTIC_GATE = ("github.repository_id == '1473245948' && " + MAIN
+    + " && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && "
+    + ATTEMPT + " && " + ' && '.join(OWNER.split(' && ')[1:]) + "))")
+
+
+def check_manual(source, expected):
+    assert job_gate(source) == expected
+    assert re.search(r'^  workflow_dispatch:', source, re.M)
+
+
+def check_attempt_mutations(source, expected):
+    check_manual(source, expected)
+    # Reject missing, inverted, widened, wrong-attempt and misplaced guards.
+    for bad in ("", "github.run_attempt == '2' && ",
+                "github.run_attempt != '1' && ",
+                "(github.run_attempt == '1' || github.run_attempt == '2') && ",
+                "github.run_attempt >= '1' && "):
+        reject(check_manual, source.replace(ATTEMPT + " && ", bad, 1), expected)
+    reject(check_manual, source.replace(ATTEMPT + " && ", "", 1)
+           + "\n# " + ATTEMPT + "\n", expected)
+
+
 def main():
     for name, branch in PR_GATES.items():
         source = (ROOT / name).read_text()
@@ -38,21 +73,36 @@ def main():
         for clause in PR_PREFIX.rstrip().split(' && ')[:-1]:
             reject(check_pr, source.replace(clause + ' && ', '', 1), branch)
         reject(check_pr, source.replace("head.ref == '" + branch + "'", "head.ref != '" + branch + "'"), branch)
-    for name in ('standalone-apk.yml', 'phase4-reference-build.yml'):
+    for name, expected in MANUAL_GATES.items():
         source = (ROOT / name).read_text()
-        gate = job_gate(source)
-        assert gate.startswith("github.event_name == 'workflow_dispatch' && " + OWNER + " && inputs.confirm_free_quota")
-        assert "vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true'" in gate
-        assert "github.ref == 'refs/heads/main'" in gate
+        check_attempt_mutations(source, expected)
+        for clause in (OWNER.split(' && ') + QUOTA.split(' && ') + [MAIN]):
+            reject(check_manual, source.replace(clause + " && ", "", 1)
+                   if clause + " && " in source else source.replace(" && " + clause, "", 1), expected)
         assert source.index('EXPECTED_SHA:') < source.index('uses: actions/checkout')
+    # The Alpha control prerequisite and dedicated reviewed APK authorization
+    # remain part of their respective exact job predicates.
+    for name, clause in (
+        ('phase4-reference-build.yml', " && (inputs.stage == 'control' || inputs.stage == 'alpha-001')"),
+        ('reviewed-apk.yml', " && vars.REVIEWED_APK_TRIAL_AUTHORIZED == 'true'"),
+    ):
+        source = (ROOT / name).read_text()
+        reject(check_manual, source.replace(clause, "", 1), MANUAL_GATES[name])
     retired = (ROOT / 'team-cloud-build.yml').read_text()
     assert job_gate(retired) == '${{ false }}'
     assert 'permissions: {}' in retired
     assert 'uses:' not in retired and 'run: exit 1' in retired
     assert 'upload-artifact' not in retired and 'download-artifact' not in retired
-    diag = job_gate((ROOT / 'cloud-diagnostics.yml').read_text())
-    assert "github.ref == 'refs/heads/main'" in diag and OWNER.split(' && ')[0] in diag
-    assert "github.event_name == 'workflow_dispatch' && " + ' && '.join(OWNER.split(' && ')[1:]) in diag
+    diag = (ROOT / 'cloud-diagnostics.yml').read_text()
+    check_attempt_mutations(diag, DIAGNOSTIC_GATE)
+    assert re.search(r'^  push:', diag, re.M)
+    reject(check_manual, diag.replace("github.event_name == 'push' || ", "", 1),
+           DIAGNOSTIC_GATE)
+    # Inventory every active or retired manual entrypoint; fail if a new
+    # dispatch lane is added without an explicit reviewed contract.
+    dispatch = {p.name for p in ROOT.glob('*.yml')
+                if re.search(r'^  workflow_dispatch:', p.read_text(), re.M)}
+    assert dispatch == set(MANUAL_GATES) | {'cloud-diagnostics.yml', 'team-cloud-build.yml'}
     # All currently active main workflow definitions retain pinned actions,
     # standard hosted runners and no privileged PR trigger or write grants.
     for path in ROOT.glob('*.yml'):
@@ -64,7 +114,7 @@ def main():
         for runner in re.findall(r'^\s*runs-on: (.+)$', source, re.M):
             assert runner == 'ubuntu-24.04', path.name
         assert source.count('uses: actions/checkout@') == source.count('persist-credentials: false'), path.name
-    print('PUBLIC_WORKFLOW_CONTRACT_PASS four trusted PR jobs, two manual build lanes, retired legacy lane and diagnostics')
+    print('PUBLIC_WORKFLOW_CONTRACT_PASS four trusted PR jobs, three first-attempt manual build lanes, retired legacy lane and first-attempt manual diagnostics')
 
 if __name__ == '__main__':
     main()

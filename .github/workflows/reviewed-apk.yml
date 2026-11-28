@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   compile:
-    if: github.event_name == 'workflow_dispatch' && github.repository_id == '1473245948' && github.actor_id == '155229451' && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main' && inputs.confirm_free_quota && vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true' && vars.REVIEWED_APK_TRIAL_AUTHORIZED == 'true'
+    if: github.event_name == 'workflow_dispatch' && github.run_attempt == '1' && github.repository_id == '1473245948' && github.actor_id == '155229451' && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main' && inputs.confirm_free_quota && vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true' && vars.REVIEWED_APK_TRIAL_AUTHORIZED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

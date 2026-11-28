@@ -55,7 +55,7 @@ final class PlatformRuntime implements PlatformEvents.Sink {
     boolean automaticEnabled(){return active&&automaticEnabled;}
     private void cancelOutstanding(){long id=outstandingRefresh;if(id>0)try{port.cancelRefresh(epoch,id);}catch(Exception ignored){}}
     void stop(){
-        active=false;automaticEnabled=false;focusFence.invalidate();events.stop();cancelOutstanding();refresh.tick(SystemClock.elapsedRealtime(),false,false,false);
+        active=false;automaticEnabled=false;focusFence.invalidate();cancelOutstanding();events.stop();refresh.tick(SystemClock.elapsedRealtime(),false,false,false);
         CountDownLatch latch=waiting;if(latch!=null)latch.countDown();
         // The service owns restoration via its durable journal; do not enqueue a duplicate here.
     }

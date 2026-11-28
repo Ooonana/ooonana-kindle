@@ -176,3 +176,14 @@ class ManifestContract(unittest.TestCase):
         self.assertIn("r.freshForeground(automaticFocus,automaticPolicy)",svc)
         self.assertIn("FOCUS_CANCELLED_RESTORED",svc)
         self.assertIn("finally{if(fd.valid())Os.close(fd);}",(base/"service-candidate/src/org/ooonana/eink/backend/BootReceiptProvider.java").read_text())
+
+    def test_subscription_only_during_owner_runtime(self):
+        base=Path(__file__).resolve().parents[1]
+        helper=base/"service-candidate/src/org/ooonana/eink/backend"
+        port=(helper/"PlatformBinderPort.java").read_text()
+        connection=port.split("public void onServiceConnected",1)[1].split("public void onServiceDisconnected",1)[0]
+        self.assertNotIn("send(REGISTER",connection)
+        self.assertIn("send(REGISTER,0,receiver)",port.split("public void register",1)[1])
+        self.assertIn("public void unregister(){listener=null;close();}",port)
+        runtime=(helper/"PlatformRuntime.java").read_text()
+        self.assertIn("cancelOutstanding();events.stop()",runtime)

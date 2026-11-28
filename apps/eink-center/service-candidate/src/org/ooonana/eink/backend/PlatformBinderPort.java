@@ -64,14 +64,7 @@ final class PlatformBinderPort implements PlatformPort {
             try{
                 int uid=approvedUid();if(generation==Long.MAX_VALUE)throw new SecurityException("Epoch exhausted");
                 epoch=++generation;nonce=java.util.UUID.randomUUID().toString();peer=binder;
-                receiver=new PlatformBinderReceiver(uid,epoch,nonce,new PlatformBinderReceiver.Sink(){
-                    public void evidence(PlatformEvidence p){/* Legacy callback is not boot authority. */}
-                    public void foreground(long g,long time,String pkg,boolean awake){Events l=listener;if(l!=null)l.foreground(g,time,pkg,awake);}
-                    public void lost(long g){handler.post(()->{if(g==epoch)PlatformBinderPort.this.lost();});}
-                    public void refreshAccepted(long g,long id,int m,boolean ok){Events l=listener;if(l!=null)l.refreshAccepted(g,id,m,ok);}
-                    public void refreshFinished(long g,long id,int m,boolean ok){Events l=listener;if(l!=null)l.refreshFinished(g,id,m,ok);}
-                });
-                binder.linkToDeath(death,0);send(REGISTER,0,receiver);
+                binder.linkToDeath(death,0);
             }catch(Exception e){lost();}
         }
         public void onServiceDisconnected(ComponentName name){lost();}
@@ -93,12 +86,26 @@ final class PlatformBinderPort implements PlatformPort {
     }
     public long epoch(){return epoch;}
     public boolean authorized(CandidateIdentity id){CandidateIdentity actual=identity();return id!=null&&actual!=null&&id.journalIdentity().equals(actual.journalIdentity());}
-    public void register(Events e){if(e==null||peer==null||listener!=null)throw new IllegalStateException("Platform not ready");listener=e;}
-    public void unregister(){listener=null;}
+    public void register(Events e)throws Exception{
+        if(e==null||peer==null||listener!=null||receiver!=null||identity()==null)throw new IllegalStateException("Platform not ready");
+        int uid=approvedUid();listener=e;
+        try{
+                receiver=new PlatformBinderReceiver(uid,epoch,nonce,new PlatformBinderReceiver.Sink(){
+                    public void evidence(PlatformEvidence p){/* Legacy callback is not boot authority. */}
+                    public void foreground(long g,long time,String pkg,boolean awake){Events l=listener;if(l!=null)l.foreground(g,time,pkg,awake);}
+                    public void lost(long g){handler.post(()->{if(g==epoch)PlatformBinderPort.this.lost();});}
+                    public void refreshAccepted(long g,long id,int m,boolean ok){Events l=listener;if(l!=null)l.refreshAccepted(g,id,m,ok);}
+                    public void refreshFinished(long g,long id,int m,boolean ok){Events l=listener;if(l!=null)l.refreshFinished(g,id,m,ok);}
+                });
+
+            send(REGISTER,0,receiver);
+        }catch(Exception ex){listener=null;close();throw ex;}
+    }
+    public void unregister(){listener=null;close();}
     public Policy assigned(String pkg)throws Exception{return assignments.get(pkg);}
     public void enqueueRefresh(long g,long id)throws Exception{if(g!=epoch||id<=0||identity()==null)throw new SecurityException("Unverified refresh channel");send(REFRESH,id,null);}
     public void cancelRefresh(long g,long id)throws Exception{if(g==epoch&&id>0&&peer!=null)send(CANCEL,id,null);}
-    void close(){try{if(peer!=null)send(UNREGISTER,0,null);}catch(Exception ignored){}lost();}
+    void close(){try{if(peer!=null&&receiver!=null)send(UNREGISTER,0,null);}catch(Exception ignored){}lost();}
     private void lost(){
         long old=epoch;Events l=listener;listener=null;IBinder p=peer;peer=null;epoch=0;nonce=null;
         if(receiver!=null){receiver.close();receiver=null;}

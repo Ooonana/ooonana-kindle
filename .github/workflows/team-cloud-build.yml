@@ -27,7 +27,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   experiment:
-    if: github.event_name == 'workflow_dispatch' && inputs.confirm_free_quota && vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true' && vars.PHASE5_KERNEL_TRIAL_AUTHORIZED == 'true' && github.ref == 'refs/heads/team/phase5-build'
+    if: github.event_name == 'workflow_dispatch' && github.repository_id == '1473245948' && github.actor_id == '155229451' && github.triggering_actor == github.repository_owner && inputs.confirm_free_quota && vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true' && vars.PHASE5_KERNEL_TRIAL_AUTHORIZED == 'true' && github.ref == 'refs/heads/team/phase5-build'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -49,6 +49,8 @@ jobs:
       - name: Verify exact historical compiler archive (no compilation)
         if: inputs.stage == 'compiler'
         timeout-minutes: 8
+        env:
+          COMPILER_TREE_DIAGNOSE: '1'
         run: bash tools/cloud/measure.sh compiler timeout 7m bash tools/cloud/compiler-preflight.sh "$RUNNER_TEMP/compiler/aosp-arm-gcc49-0390252.tar.gz"
       - name: Compile independent ARM unpacker and test public reference image
         if: inputs.stage == 'unpacker'

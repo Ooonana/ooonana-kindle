@@ -72,10 +72,41 @@ def main():
     ap.add_argument('--public-initramfs', type=Path, required=True)
     ap.add_argument('--cmdline', type=Path, required=True)
     ap.add_argument('--output', type=Path, required=True)
+    ap.add_argument('--reference-launcher', type=Path, help='Exact public upstream launcher for stock ABI check')
+    ap.add_argument('--stock-kbuild-manifest', type=Path, help='Independently HQ-approved stock Kbuild manifest')
     a = ap.parse_args()
     if platform.node() != 'lima-pw3' or os.geteuid() == 0:
         sys.exit('Run as the builder in the build VM (tools/vm.sh shell).')
-    profile = json.loads(a.profile.read_text())
+    profile_bytes=a.profile.read_bytes()
+    profile = json.loads(profile_bytes)
+    known={1: HERE/'profiles/pw3-5.16.2.1.1.json', 2: HERE/'profiles/qemu-vexpress.json'}
+    selected=known.get(profile.get('module_profile'))
+    if selected is None or profile_bytes!=selected.read_bytes():
+        sys.exit('Only exact reviewed stock and QEMU profiles are accepted.')
+    stock=profile['module_profile']==1
+    abi_command=None
+    before=None
+    def stock_abi(candidate=None):
+        args=list(abi_command)
+        if candidate is not None:
+            args.extend(['--candidate-module',str(candidate)])
+        line=subprocess.check_output(args,text=True).strip()
+        prefix='STOCK_KBUILD_ABI_INTAKE_PASS '
+        if not line.startswith(prefix):
+            sys.exit('Stock ABI gate did not return a receipt.')
+        evidence=json.loads(line[len(prefix):])
+        if evidence.get('schema')!=2 or evidence.get('independently_reviewed_manifest_matched') is not True or evidence.get('execute_allowed') is not False:
+            sys.exit('Stock ABI approval receipt invalid.')
+        return evidence
+    if stock:
+        if not a.reference_launcher or not a.stock_kbuild_manifest:
+            sys.exit('Stock module requires reference launcher and independently approved Kbuild manifest.')
+        abi_command=[sys.executable,str(HERE.parent/'tools/cloud/verify-stock-kbuild.py'),
+                     '--reference-launcher',str(a.reference_launcher),
+                     '--approved-manifest',str(a.stock_kbuild_manifest)]
+        before=stock_abi()
+    elif a.reference_launcher or a.stock_kbuild_manifest:
+        sys.exit('Stock inputs may not be passed to the QEMU profile.')
     kernel, public = a.kernel.read_bytes(), a.public_initramfs.read_bytes()
     cmdline = a.cmdline.read_text().rstrip('\n')
     if kernel[0x24:0x28] != bytes.fromhex('18286f01'):
@@ -100,7 +131,6 @@ def main():
     for name in SOURCES:
         shutil.copyfile(HERE / 'handoff' / name, work / name)
     (work / 'target-lock.h').write_text(target_lock(profile, kernel, public, cmdline, envelope))
-    stock = profile['module_profile'] == 1
     make = 'obj-m := pw3_first_kernel.o' + ('' if stock else ' pw3_qemu_pm.o') + '\n'
     make += 'pw3_first_kernel-y := stage.o sha256.o pw3_plan.o backend.o transition.o cache-ops.o' + ('' if stock else ' stack.o') + '\n'
     if not stock:
@@ -112,6 +142,11 @@ def main():
                'CROSS_COMPILE=' + TOOLS + 'arm-linux-androidkernel-', 'M=' + str(work), 'modules']
     with (a.output / 'build.log').open('w') as log:
         subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, check=True)
+    after=None
+    if stock:
+        after=stock_abi(work/'pw3_first_kernel.ko')
+        if after.get('candidate') is None or {k:v for k,v in after.items() if k!='candidate'}!={k:v for k,v in before.items() if k!='candidate'}:
+            sys.exit('Stock inputs or ABI approval changed during compilation.')
     modules = ['pw3_first_kernel'] + ([] if stock else ['pw3_qemu_pm'])
     for name in modules:
         shutil.copyfile(work / (name + '.ko'), a.output / (name + '.ko'))
@@ -127,6 +162,10 @@ def main():
         'target_lock_sha256': sha((a.output / 'target-lock.h').read_bytes()),
         'contains_device_data': False,
     }
+    if stock:
+        if receipt['modules_sha256']['pw3_first_kernel']!=after['candidate']['file']['sha256']:
+            sys.exit('Copied stock module differs from verified candidate.')
+        receipt['stock_abi']=after
     (a.output / 'build-result.json').write_text(json.dumps(receipt, indent=2) + '\n')
     print(json.dumps({k: receipt[k] for k in ['module_profile', 'modules_sha256', 'contains_device_data']}, indent=1))
 

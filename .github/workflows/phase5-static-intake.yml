@@ -3,11 +3,12 @@ name: Phase 5 static intake fixtures
 on:
   push:
     branches: [team/phase5-build]
-    paths: ['tools/cloud/diagnose-compiler-archive.py','tools/cloud/compiler-tree-inventory.json','tools/cloud/test-compiler-tree.py','tools/cloud/verify-stock-kbuild.py','tools/cloud/test-stock-kbuild.py','tools/cloud/capture-kernel-footprint.py','tools/cloud/test-capture-kernel-footprint.py','.github/workflows/phase5-static-intake.yml','.github/workflows/team-cloud-build.yml']
+    paths: ['tools/cloud/diagnose-compiler-archive.py','tools/cloud/compiler-tree-inventory.json','tools/cloud/test-compiler-tree.py','tools/cloud/verify-stock-kbuild.py','tools/cloud/test-stock-kbuild.py','tools/cloud/stock-abi-gate.py','tools/cloud/stock-kbuild-approvals.json','boot/build_module.py','tools/cloud/capture-kernel-footprint.py','tools/cloud/test-capture-kernel-footprint.py','.github/workflows/phase5-static-intake.yml','.github/workflows/team-cloud-build.yml']
 permissions:
   contents: read
 jobs:
   static-intake:
+    if: github.repository_id == '1473245948'
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -20,6 +21,14 @@ jobs:
           python3 tools/cloud/test-compiler-tree.py
           python3 tools/cloud/test-capture-kernel-footprint.py
           python3 tools/cloud/test-stock-kbuild.py
+          python3 -m py_compile boot/build_module.py tools/cloud/stock-abi-gate.py
+          python3 - <<'PY'
+          from pathlib import Path
+          b=Path('boot/build_module.py').read_text()
+          assert b.index('before=stock_abi()') < b.index('a.output.mkdir') < b.index('subprocess.run(command') < b.index("after=stock_abi(work/'pw3_first_kernel.ko')") < b.index("receipt['stock_abi']=after")
+          assert 'Only exact reviewed stock and QEMU profiles' in b
+          print('STOCK_BUILD_MANDATORY_GATE_CONTRACT_PASS')
+          PY
           bash -n tools/cloud/kernel-stage.sh tools/cloud/compiler-preflight.sh
           python3 - <<'PY'
           from pathlib import Path

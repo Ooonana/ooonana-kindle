@@ -15,6 +15,8 @@ ROOT=Path(__file__).resolve().parents[2]
 PROFILE=ROOT/"boot/profiles/pw3-5.16.2.1.1.json"
 spec=importlib.util.spec_from_file_location("bindings",ROOT/"tools/cloud/reference-bindings.py")
 b=importlib.util.module_from_spec(spec);spec.loader.exec_module(b)
+spec=importlib.util.spec_from_file_location("stockgate",ROOT/"tools/cloud/stock-abi-gate.py")
+g=importlib.util.module_from_spec(spec);spec.loader.exec_module(g)
 
 def need(ok,msg):
     if not ok: raise ValueError(msg)
@@ -102,6 +104,7 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--reference-launcher",type=Path,required=True)
     ap.add_argument("--candidate-module",type=Path,help="Optional actual independently compiled module; no loading")
+    ap.add_argument("--approved-manifest",type=Path,required=True,help="Independently HQ-approved stock input manifest")
     a=ap.parse_args()
     profile=json.loads(PROFILE.read_text())
     need(profile["module_profile"]==1 and profile["footprint_profile"]=="pw3","wrong stock profile")
@@ -109,8 +112,14 @@ def main():
     need(source.is_dir() and out.is_dir() and source.resolve()!=out.resolve(),"missing/separate stock build trees required")
     need(source.resolve()==source and out.resolve()==out,"symlinked stock build tree")
     need("android-core" not in str(source) and "android-core" not in str(out),"target tree is not the stock ABI")
+    # Stop before reading expensive inputs if HQ has approved nothing.
+    registry=ROOT/"tools/cloud/stock-kbuild-approvals.json"
+    approvals=json.loads(registry.read_text())
+    need(a.approved_manifest.is_file() and not a.approved_manifest.is_symlink() and
+         g.sha(a.approved_manifest) in approvals["approved_manifest_sha256"],"stock manifest not independently approved")
     files={name:out/name for name in (".config","include/config/auto.conf","include/config/kernel.release",
-                "include/generated/autoconf.h","include/generated/utsrelease.h","Module.symvers")}
+                "include/generated/autoconf.h","include/generated/utsrelease.h","include/generated/compile.h",
+                "Module.symvers","vmlinux","System.map")}
     files["source/Makefile"]=source/"Makefile"
     files["source/include/linux/vermagic.h"]=source/"include/linux/vermagic.h"
     before={n:record(p) for n,p in files.items()}
@@ -123,6 +132,23 @@ def main():
     extracted,_=b.extract(a.reference_launcher)
     original=extracted["pw3_first_kernel.ko"]
     abi=module_abi(original);verify_abi(abi,cfg,generated,exports,release)
+    g.verify_geometry(cfg,generated,source,files["include/generated/compile.h"].read_text(),profile)
+    def trees():
+        return {"stock_source":g.tree_hash(source),"generated_headers":g.tree_hash(out/"include/generated"),
+                "generated_config":g.tree_hash(out/"include/config"),
+                "arch_generated":g.tree_hash(out/"arch/arm/include/generated") if (out/"arch/arm/include/generated").exists() else None}
+    source_trees=trees()
+    lock=json.loads((ROOT/"source-lock.json").read_text())
+    actual={"schema":1,"kind":"approved-stock-kbuild","profile_sha256":b.file_sha(PROFILE),
+            "reference_module_sha256":b.sha(original),"kernel_member_sha256":lock["kernel"]["member_sha256"],
+            "compiler_archive_sha256":lock["cross_compiler"]["archive_sha256"],
+            "stock_image_sha256":"3915c4c0d09566d674a8d2b4ca249292a056e882d5291fe3997f1dc6ca49e02d",
+            "files":before,"trees":source_trees}
+    approval=g.approved_manifest(a.approved_manifest,registry,actual)
+    providers=g.exports(files["Module.symvers"].read_text())
+    native,addresses=g.verify_native(files["vmlinux"].read_bytes(),files["System.map"].read_text(),profile)
+    original_links=g.module_links(original)
+    g.verify_providers(original_links,abi,providers,native,addresses,cfg.get("CONFIG_MODVERSIONS")=="y")
     candidate=None
     if a.candidate_module:
         candidate_record=record(a.candidate_module)
@@ -131,14 +157,19 @@ def main():
         c=module_abi(candidate_bytes)
         need(c["vermagic"]==abi["vermagic"],"candidate full vermagic differs from upstream")
         verify_abi(c,cfg,generated,exports,release)
+        links=g.module_links(candidate_bytes)
+        g.verify_providers(links,c,providers,native,addresses,cfg.get("CONFIG_MODVERSIONS")=="y")
         need(record(a.candidate_module)==candidate_record,"candidate changed after ABI check")
-        candidate={"file":candidate_record,"vermagic":c["vermagic"],"symbol_versions":c["versions"]}
-    need(before=={n:record(p) for n,p in files.items()},"Kbuild files changed")
-    result={"schema":1,"kind":"stock-kbuild-abi-intake","source_tree":str(source),"output_tree":str(out),
+        candidate={"file":candidate_record,"vermagic":c["vermagic"],"symbol_versions":c["versions"],"links":links}
+    need(before=={n:record(p) for n,p in files.items()} and source_trees==trees(),"Kbuild inputs changed")
+    need(g.approved_manifest(a.approved_manifest,registry,actual)==approval,"approval changed")
+    result={"schema":2,"kind":"stock-kbuild-abi-intake","source_tree":str(source),"output_tree":str(out),
             "profile_sha256":b.file_sha(PROFILE),"files":before,"reference_module_sha256":b.sha(original),
             "reference_vermagic":abi["vermagic"],"reference_symbol_versions":abi["versions"],
-            "candidate":candidate,"stock_runtime_function_hashes_verified":False,
-            "source_provenance_verified":False,"handoff_runtime_verified":False,"execute_allowed":False}
+            "candidate":candidate,"approval_manifest_sha256":approval,"source_trees":source_trees,
+            "reference_links":original_links,"stock_vmlinux_function_hashes_verified":True,
+            "stock_runtime_function_hashes_verified":False,"source_provenance_verified":False,
+            "independently_reviewed_manifest_matched":True,"handoff_runtime_verified":False,"execute_allowed":False}
     print("STOCK_KBUILD_ABI_INTAKE_PASS "+json.dumps(result,sort_keys=True))
 
 if __name__=="__main__": main()

@@ -24,6 +24,13 @@ accept() {
     printf 'COMPILER_ARCHIVE_PIN_PASS origin=%s\n' "$origin"
     return 0
   fi
+  if [[ "${COMPILER_TREE_DIAGNOSE:-0}" == 1 ]]; then
+    # Provenance-only: never extract or execute, never promote a mismatch.
+    timeout 30s python3 tools/cloud/diagnose-compiler-archive.py "$candidate" > "$tmp/tree-diagnosis.log" 2>/dev/null || :
+    if ! grep '^COMPILER_ARCHIVE_DIAGNOSIS ' "$tmp/tree-diagnosis.log"; then
+      echo 'COMPILER_TREE_DIAGNOSIS_UNAVAILABLE (archive still rejected)'
+    fi
+  fi
   rm -f "$candidate"
   return 1
 }

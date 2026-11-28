@@ -1,0 +1,129 @@
+{
+  "schema": 1,
+  "baseline": "0f38b4678ad21669dafe2efdd16a80b1dcb8a8ba",
+  "models": {
+    "pw3": {
+      "name": "Kindle Paperwhite 3",
+      "priority": 0,
+      "status": "initial-target",
+      "firmware": "5.16.2.1.1",
+      "kernel": "3.0.35",
+      "stock_release": "3.0.35-lab126",
+      "stock_version": "#8 PREEMPT Tue Aug 1 12:49:59 UTC 2023",
+      "machine": 4091,
+      "soc": "i.MX6SL",
+      "cpu": "Cortex-A9",
+      "ram_mib": 512,
+      "display_px": [
+        1072,
+        1448
+      ],
+      "storage_gib": [
+        4
+      ],
+      "defconfig": "imx60_wario_defconfig",
+      "vm_split": "3G/1G",
+      "wifi": "ath6kl / AR6003",
+      "epdc": "mxc_epdc; portrait FB_ROTATE_CCW",
+      "evidence": [
+        "porting",
+        "pw3-boot",
+        "pw3-config",
+        "pw3-board",
+        "pw3-display",
+        "source-lock"
+      ]
+    },
+    "pw4": {
+      "name": "Kindle Paperwhite 4",
+      "priority": 1,
+      "status": "experimental",
+      "firmware": "5.18.1.1.1",
+      "kernel": "4.1.15",
+      "stock_release": null,
+      "stock_version": null,
+      "machine": null,
+      "soc": "i.MX7D (upstream kernel-group description; verify exact board)",
+      "cpu": "Cortex-A7 (upstream kernel-group description)",
+      "ram_mib": 512,
+      "display_px": [
+        1072,
+        1448
+      ],
+      "storage_gib": [
+        8,
+        32
+      ],
+      "defconfig": null,
+      "vm_split": null,
+      "wifi": null,
+      "epdc": null,
+      "evidence": [
+        "porting"
+      ]
+    },
+    "voyage": {
+      "name": "Kindle Voyage",
+      "priority": 2,
+      "status": "experimental",
+      "firmware": "5.13.6",
+      "kernel": "3.0.35",
+      "stock_release": null,
+      "stock_version": null,
+      "machine": null,
+      "soc": "i.MX6SL (source-level Wario family)",
+      "cpu": null,
+      "ram_mib": 512,
+      "display_px": [
+        1072,
+        1448
+      ],
+      "storage_gib": null,
+      "defconfig": "imx60_wario_defconfig",
+      "vm_split": "3G/1G",
+      "wifi": null,
+      "epdc": null,
+      "evidence": [
+        "porting",
+        "team1"
+      ]
+    },
+    "oasis1": {
+      "name": "Kindle Oasis 1",
+      "priority": 3,
+      "status": "experimental",
+      "firmware": "5.16.2.1.1",
+      "kernel": "3.0.35",
+      "stock_release": null,
+      "stock_version": null,
+      "machine": null,
+      "soc": "i.MX6SL",
+      "cpu": null,
+      "ram_mib": 512,
+      "display_px": [
+        1072,
+        1448
+      ],
+      "storage_gib": null,
+      "defconfig": "imx60_duet_defconfig",
+      "vm_split": "2G/2G",
+      "wifi": "BCM4343W (source board code; usable driver unresolved)",
+      "epdc": null,
+      "evidence": [
+        "porting",
+        "duet-config",
+        "team1"
+      ]
+    }
+  },
+  "sources": {
+    "porting": "https://github.com/Ooonana/ooonana-kindle/blob/0f38b4678ad21669dafe2efdd16a80b1dcb8a8ba/docs/design/porting-to-other-models.en.md",
+    "pw3-boot": "https://github.com/Ooonana/ooonana-kindle/blob/0f38b4678ad21669dafe2efdd16a80b1dcb8a8ba/boot/profiles/pw3-5.16.2.1.1.json",
+    "pw3-config": "https://github.com/Ooonana/ooonana-kindle/blob/0f38b4678ad21669dafe2efdd16a80b1dcb8a8ba/config/models/pw3.config",
+    "pw3-board": "https://github.com/Ooonana/ooonana-kindle/blob/0f38b4678ad21669dafe2efdd16a80b1dcb8a8ba/device/amazon/pw3/BoardConfig.mk",
+    "pw3-display": "https://github.com/Ooonana/ooonana-kindle/blob/0f38b4678ad21669dafe2efdd16a80b1dcb8a8ba/device/amazon/pw3/epdc/EpdcContract.h",
+    "source-lock": "https://github.com/Ooonana/ooonana-kindle/blob/0f38b4678ad21669dafe2efdd16a80b1dcb8a8ba/source-lock.json",
+    "duet-config": "https://github.com/Ooonana/ooonana-kindle/blob/0f38b4678ad21669dafe2efdd16a80b1dcb8a8ba/config/models/duet.config",
+    "team1": "https://github.com/Ooonana/ooonana-kindle/blob/0f38b4678ad21669dafe2efdd16a80b1dcb8a8ba/docs/ooonana/research/upstream-ports.md"
+  }
+}

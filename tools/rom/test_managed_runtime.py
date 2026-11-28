@@ -42,7 +42,7 @@ def check():
              "Binder.getCallingUid()" in broker and "pkgs.length!=1" in broker and "delivery.status(state,marker[0]" in broker and
              "port.claimLease(uid,g,n)" in broker and "handler.postDelayed(leaseExpiry,expires-now)" in broker and
              "g!=epoch||n==null||!n.equals(nonce)" in broker and "port.sourceAuthorized(uid,this,g,n)" in broker and
-             "reply!=null" not in broker and "PlatformV2Wire.decode" in broker,
+             "reply!=null" not in broker and "BrokerWire.readControl(new AndroidParcelWire(data),code)" in broker and "BrokerWire.writeEvent(new AndroidParcelWire(p),e)" in broker,
              "broker unavailable and exact peer/marker gates")
     helper=(ROOT/"boot/launcher/helper.c").read_text()
     rom.need(helper.index("install_prepare();")<helper.index('"managed_recovery_inhibited"')<
@@ -53,6 +53,7 @@ def check():
         exe=Path(d)/"native"
         subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror",str(ROOT/"tools/rom/recovery_release_test.c"),"-o",str(exe)],check=True)
         subprocess.run([str(exe)],check=True)
+    subprocess.run(["bash",str(ROOT/"apps/eink-center/platform-contract/run-host.sh")],check=True)
     subprocess.run(["python3",str(ROOT/"tools/rom/test_platform_v2_interop.py")],check=True)
     print("MANAGED SOURCE GATES PASS: native parser and source ordering; no runtime proof")
 if __name__=="__main__":check()

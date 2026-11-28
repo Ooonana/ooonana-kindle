@@ -37,6 +37,10 @@ SKIP_DIRS = {'.git', 'out', 'work', 'private', '__pycache__'}
 # compiled *into* another test's run belongs here, not in the suite: running it
 # on the host would prove nothing about the machine it is written for.
 ELSEWHERE = {
+    'apps/eink-center/platform-contract/run-host.sh':
+        'test_managed_runtime.py executes canonical shared broker wire vectors in ROM CI.',
+    'apps/eink-center/platform-contract/tests/BrokerWireTest.java':
+        'platform-contract/run-host.sh compiles and runs the shared typed vectors.',
     'tools/rom/test_platform_v2_interop.py':
         'test_managed_runtime.py executes actual cross-team v2 codec/receiver fixtures in ROM CI.',
     'tools/rom/test_managed_runtime.py':

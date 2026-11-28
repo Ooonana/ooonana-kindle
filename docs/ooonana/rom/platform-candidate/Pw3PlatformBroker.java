@@ -13,12 +13,14 @@ import android.os.Parcel;
 import android.os.SystemClock;
 import java.security.MessageDigest;
 import java.util.Locale;
+import org.ooonana.platform.epdc.wire.BrokerWire;
+import org.ooonana.platform.epdc.wire.AndroidParcelWire;
+import static org.ooonana.platform.epdc.wire.BrokerWire.*;
 
 /** Dedicated peer, NOT system_server or a shared UID. All actual authority
  * remains absent. The future protected AM and SF links are represented by Port;
  * never accept a caller-supplied foreground package or completion marker. */
 public final class Pw3PlatformBroker extends Service {
-    private static final int REGISTER=1,UNREGISTER=2,REFRESH=3,CANCEL=4,SAMPLE=5;
     private static final String BACKEND_PACKAGE="org.ooonana.eink.backend";
     private static final String BACKEND_SIGNER=""; // no approved signer
     private static final String PERMISSION=""; // no approved signature permission
@@ -77,9 +79,10 @@ public final class Pw3PlatformBroker extends Service {
             final int uid=Binder.getCallingUid();
             if(port==null||!approvedCaller(uid))return false;
             try{
-                PlatformV2Wire.Command cmd=PlatformV2Wire.decode(code,data,flags);
+                if(flags!=IBinder.FLAG_ONEWAY||data.dataSize()>MAX_BYTES)throw new IllegalArgumentException("control envelope");
+                BrokerWire.Control<IBinder> cmd=BrokerWire.readControl(new AndroidParcelWire(data),code);
                 if(queued.incrementAndGet()>32){queued.decrementAndGet();handler.post(Pw3PlatformBroker.this::closeSession);return false;}
-                boolean posted=handler.post(()->{try{dispatch(uid,cmd.epoch,cmd.nonce,code,cmd.callback,cmd.id);}
+                boolean posted=handler.post(()->{try{dispatch(uid,cmd.header.epoch,cmd.header.nonce,code,cmd.callback,cmd.request);}
                     catch(RuntimeException e){closeSession();}finally{queued.decrementAndGet();}});
                 if(!posted)queued.decrementAndGet();
                 return posted;
@@ -119,7 +122,10 @@ public final class Pw3PlatformBroker extends Service {
         if(callback==null)return false;
         Parcel p=Parcel.obtain();
         try{
-            PlatformV2Wire.event(p,code,epoch,nonce,sequence,snapshot,time,pkg,awake,request,marker,ok);
+            BrokerWire.Header h=new BrokerWire.Header(epoch,nonce);
+            BrokerWire.Event e=code==FOCUS?BrokerWire.Event.focus(h,sequence,snapshot,time,pkg,awake):
+                    code==LOST?BrokerWire.Event.lost(h):BrokerWire.Event.refresh(code,h,request,marker,ok);
+            BrokerWire.writeEvent(new AndroidParcelWire(p),e);
             return callback.transact(code,p,null,IBinder.FLAG_ONEWAY);
         }catch(android.os.RemoteException|RuntimeException e){return false;}
         finally{p.recycle();}
@@ -141,8 +147,9 @@ public final class Pw3PlatformBroker extends Service {
                     if(e!=g||!n.equals(challenge))throw new IllegalArgumentException();
                     long seq=code==2?data.readLong():0,id=code==2?data.readLong():0,time=code==2?data.readLong():0;
                     String pkg=code==2?data.readString():null;int awake=code==2?data.readInt():0;
-                    if(data.dataAvail()!=0||(awake!=0&&awake!=1)||!PlatformV2Wire.packageName(pkg)||(! (awake==1)&&pkg!=null))
+                    if(data.dataAvail()!=0||(awake!=0&&awake!=1))
                         throw new IllegalArgumentException();
+                    if(code==FOCUS)BrokerWire.Event.focus(new BrokerWire.Header(g,n),seq,id,time,pkg,awake==1);
                     if(queued.incrementAndGet()>32){queued.decrementAndGet();sourceLost(g,n);return false;}
                     boolean posted=handler.post(()->{try{
                         if(callback==null||g!=epoch||!n.equals(nonce))return;

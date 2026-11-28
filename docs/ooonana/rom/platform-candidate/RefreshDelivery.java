@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.ooonana.platform.epdc;
+import org.ooonana.platform.epdc.wire.BrokerWire;
 /** Actual broker status-to-wire adapter for PanelOps v4. No ioctl or authority.
  * Called on the serialized broker handler. Only the native sole waiter may
  * cause COMPLETE. A cancel suppresses every subsequent success. */
@@ -11,7 +12,7 @@ public final class RefreshDelivery {
     public int status(int state,int marker,Emit emit){
         if(ended)return -1;
         if(state<0||state>4||state==4){ended=true;
-            if(state==4&&acceptedMarker!=0&&marker==acceptedMarker)emit.send(PlatformV2Wire.FINISHED,marker,false);
+            if(state==4&&acceptedMarker!=0&&marker==acceptedMarker)emit.send(BrokerWire.FINISHED,marker,false);
             return -1;
         }
         if(state<2){
@@ -21,11 +22,11 @@ public final class RefreshDelivery {
         if(marker==0||(acceptedMarker!=0&&marker!=acceptedMarker)){ended=true;return -1;}
         if(acceptedMarker==0){
             acceptedMarker=marker;
-            if(!emit.send(PlatformV2Wire.ACCEPTED,marker,true)){ended=true;return -1;}
+            if(!emit.send(BrokerWire.ACCEPTED,marker,true)){ended=true;return -1;}
         }
         if(state==2)return 0;
         ended=true;
-        return emit.send(PlatformV2Wire.FINISHED,marker,true)?1:-1;
+        return emit.send(BrokerWire.FINISHED,marker,true)?1:-1;
     }
     public void cancel(){ended=true;}
 }

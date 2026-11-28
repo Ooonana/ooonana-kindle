@@ -3,7 +3,7 @@
     <string name="app_name">Ooonana Launcher</string>
     <style name="Mono" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowBackground">#FFFFFF</item>
+        <item name="android:windowBackground">@android:color/white</item>
         <item name="android:colorAccent">#000000</item>
         <item name="android:windowAnimationStyle">@null</item>
         <item name="android:windowLightStatusBar">true</item>

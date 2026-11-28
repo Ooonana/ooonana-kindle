@@ -63,11 +63,11 @@ TESTS = [
     ('usb-gate', 'python', ['tools/tests/test_usb_gate.py'], False),
     ('release-url', 'python', ['tools/tests/test_release_url.py'], False),
     ('launcher-name', 'python', ['tools/tests/test_launcher_name.py'], False),
+    ('ooonana-launcher', 'python', ['apps/launcher/tests/test_launcher.py'], False),
     ('font-config', 'python', ['tools/tests/test_font_config.py'], False),
     ('screens', 'python', ['tools/tests/test_screens.py'], False),
     ('doc-pairs', 'python', ['tools/tests/test_doc_pairs.py'], False),
     ('ooonana-branding', 'python', ['docs/ooonana/branding/verify.py'], False),
-    ('ooonana-launcher', 'python', ['apps/launcher/tests/test_launcher.py'], False),
     ('doc-links', 'python', ['tools/tests/test_doc_links.py'], False),
     # The kernel configuration is two files -- what this port needs of any
     # kernel, and what is true of one machine -- and nothing in a build notices
@@ -151,6 +151,8 @@ TESTS = [
     # publish is checked by the suite that has to pass anyway.
     ('private-data', 'python', ['tools/check-private-data.py'], False),
     ('private-data-scanner', 'python', ['tools/tests/test_private_data_scanner.py'], False),
+    ('public-workflow-contract', 'python', ['tools/tests/test_public_workflow_contract.py'], False),
+    ('reviewed-apk-contract', 'python', ['tools/tests/test_reviewed_apk_contract.py'], False),
     ('preinit-pack', 'python', ['tools/preinit-pack/tests/test_pack.py'], False),
     ('adbd-functions', 'python', ['tools/kernel-hardware/tests/test_adbd.py'], False),
     ('allocation-ranges', 'c', ['-Iboot/handoff', 'boot/handoff/tests/test-allocation-ranges.c',

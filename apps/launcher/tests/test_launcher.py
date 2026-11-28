@@ -49,12 +49,54 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(actual, {frozenset(("android.intent.category.HOME", "android.intent.category.DEFAULT")),
                                   frozenset(("android.intent.category.LAUNCHER",))})
 
+    def assert_window_background(self, manifest, resources):
+        # Check the actual manifest-selected theme, not just an arbitrary style.
+        app = manifest.find("application")
+        self.assertIsNotNone(app)
+        theme = app.get(NS+"theme")
+        self.assertEqual(theme, "@style/Mono")
+        matches = [s for s in resources.findall("style") if s.get("name") == theme[7:]]
+        self.assertEqual(len(matches), 1)
+        backgrounds = [i for i in matches[0].findall("item")
+                       if i.get("name") == "android:windowBackground"]
+        self.assertEqual(len(backgrounds), 1)
+        self.assertEqual(backgrounds[0].text, "@android:color/white")
+
+    def test_api27_window_background_reference(self):
+        manifest = ET.parse(ROOT / "AndroidManifest.xml").getroot()
+        resources = ET.parse(ROOT / "res/values/styles.xml").getroot()
+        self.assert_window_background(manifest, resources)
+
+    def test_api27_window_background_rejects_regressions(self):
+        manifest = ET.parse(ROOT / "AndroidManifest.xml").getroot()
+        source = (ROOT / "res/values/styles.xml").read_text()
+        for value in ("#FFFFFF", "#ffffff", "@android:color/black", "@null", ""):
+            with self.subTest(value=value):
+                resources = ET.fromstring(source.replace(
+                    '@android:color/white', value))
+                with self.assertRaises(AssertionError):
+                    self.assert_window_background(manifest, resources)
+        for duplicate in (False, True):
+            resources = ET.fromstring(source)
+            theme = resources.find("style")
+            item = next(i for i in theme.findall("item")
+                        if i.get("name") == "android:windowBackground")
+            if duplicate:
+                ET.SubElement(theme, "item", {"name": "android:windowBackground"}).text = "@android:color/white"
+            else:
+                theme.remove(item)
+            with self.assertRaises(AssertionError):
+                self.assert_window_background(manifest, resources)
+        manifest.find("application").set(NS+"theme", "@style/Other")
+        with self.assertRaises(AssertionError):
+            self.assert_window_background(manifest, ET.fromstring(source))
+
     def test_resources(self):
         style = ET.parse(ROOT / "res/values/styles.xml").getroot()
         self.assertEqual(style.find("string").text, "Ooonana Launcher")
         items = {i.get("name"): i.text for i in style.find("style")}
         self.assertEqual(items["android:windowAnimationStyle"], "@null")
-        self.assertEqual(items["android:windowBackground"], "#FFFFFF")
+        self.assertEqual(items["android:windowBackground"], "@android:color/white")
         self.assertEqual(items["android:navigationBarColor"], "#FFFFFF")
         icon = ET.parse(ROOT / "res/drawable/ic_launcher.xml").getroot()
         self.assertEqual(icon.tag, "vector")

@@ -18,6 +18,7 @@ concurrency:
 
 jobs:
   inspect:
+    if: github.repository_id == '1473245948' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.actor_id == '155229451' && github.triggering_actor == github.repository_owner))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

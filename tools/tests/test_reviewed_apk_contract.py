@@ -16,7 +16,7 @@ SPEC.loader.exec_module(r)
 
 EXPECTED_BACKEND="337511b88007a8a8639318af2843a91f04cfebb2"
 EXPECTED_CHECKOUTS={
-    "launcher":("436a3badce91cc360ba31697096fd9afc779a6a7","apps/launcher"),
+    "launcher":("0957744d32eb3c039d2f28c3bd8c705fda0f1771","apps/launcher"),
     "reader-hub":("4385997291d79468986a396321b8f6a0c9c6cd0f","apps/reader-hub"),
     "performance-endpoint":("d94a9919bd48fc266bf8011beff4ce98fd2dab1b","tools/performance"),
     "eink-backend-compile-only":(EXPECTED_BACKEND,"apps/eink-center"),
@@ -39,6 +39,13 @@ class ReviewedAPKTests(unittest.TestCase):
     def test_exact_pin_consistency(self):
         source=(ROOT/".github/workflows/reviewed-apk.yml").read_text()
         checkout_contract(source,r.TARGETS)
+        stale_launcher="436a3badce91cc360ba31697096fd9afc779a6a7"
+        with self.assertRaises(AssertionError):
+            checkout_contract(source.replace(EXPECTED_CHECKOUTS["launcher"][0],stale_launcher),r.TARGETS)
+        changed_launcher=dict(r.TARGETS)
+        changed_launcher["launcher"]=(stale_launcher,*changed_launcher["launcher"][1:])
+        with self.assertRaises(AssertionError):
+            checkout_contract(source,changed_launcher)
         old="5cd3ac7af60d55d60df31d21a37c634642a02a6b"
         with self.assertRaises(AssertionError):
             checkout_contract(source.replace(EXPECTED_BACKEND,old),r.TARGETS)

@@ -29,6 +29,12 @@ def check():
              "bool refreshAuthorized(uint64_t epoch) { (void)epoch; return false; }" in f,"disabled transport")
     h=(ROOT/"device/amazon/pw3/gralloc/PanelOps.h").read_text()
     rom.need("ops->version == 4" in h and "Pw3PanelOpsMagic, 4" in f,"matched private ABI")
+    composer=(ROOT/"device/amazon/pw3/composer/composer.cpp").read_text()
+    for name,call in [("pw3_composer_refresh","->refresh("),("pw3_composer_refresh_status","->refreshStatus("),("pw3_composer_refresh_cancel","->refreshCancel(")]:
+        part=composer[composer.index('extern "C" '+("void " if name.endswith("cancel") else "int ")+name+"("):]
+        rom.need(part.index("hold(d->render)")<part.index(call),"render lock before private transport")
+    producer=(ROOT/"docs/ooonana/rom/platform-candidate/Pw3ForegroundProducer.java").read_text()
+    rom.need("authority!=UNAVAILABLE||!authority.stillAuthorized" in producer and "synchronized(am)" in producer and "IBinder.FLAG_ONEWAY" in producer,"candidate producer remains inhibited")
     with tempfile.TemporaryDirectory(prefix="recovery-native-") as d:
         exe=Path(d)/"native"
         subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror",str(ROOT/"tools/rom/recovery_release_test.c"),"-o",str(exe)],check=True)

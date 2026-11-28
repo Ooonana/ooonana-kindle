@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
 #include "../../device/amazon/pw3/preinit/RecoveryRelease.h"
+#include "../../device/amazon/pw3/preinit/ManagedDiagnostics.h"
 #include <assert.h>
 #include <stdio.h>
 int main(void){
@@ -30,5 +31,10 @@ int main(void){
     assert(!pw3_recovery_evidence_valid(line,(size_t)n,stale,36));
     assert(!pw3_recovery_evidence_valid(line,(size_t)n,zero,36));
     assert(!pw3_recovery_evidence_valid(line,(size_t)n-1,boot,36));
+    assert(strcmp(pw3_managed_hash_failure(true,true),pw3_managed_hash_failure(true,false)));
+    assert(strstr(pw3_managed_hash_failure(true,false),"could not be read through"));
+    assert(strstr(pw3_managed_hash_failure(false,true),"checkpoint SHA256 mismatch"));
+    assert(strstr(pw3_managed_format_failure(false),"could not be read"));
+    assert(strstr(pw3_managed_format_failure(true),"format rejected"));
     puts("RECOVERY RELEASE NATIVE FIXTURES PASS");
 }

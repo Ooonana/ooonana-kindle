@@ -5,6 +5,7 @@
 // Only exact integer 1:1 layers are accepted; all other primary frames use
 // GLES and reach the panel through the framebuffer device's post().
 #include "BufferFormat.h"
+#include "RefreshTransport.h"
 #include "LumaCompose.h"
 #include "../gralloc/PanelOps.h"
 #include "../gralloc/gralloc_priv.h"
@@ -684,6 +685,24 @@ int openDevice(const hw_module_t* module,const char* name,hw_device_t** output) 
     *output=&d->api.common;return 0;
 }
 hw_module_methods_t methods={openDevice};
+}
+extern "C" int pw3_composer_refresh(hwc_composer_device_1_t* api,uint64_t epoch,uint64_t request) {
+    if(!api||api->set!=present||!epoch||!request)return -EINVAL;
+    Device* d=device(api);std::lock_guard<std::mutex> hold(d->render);
+    if(!d->displayOn||!d->panel)return -EAGAIN;
+    // v4 gralloc independently refuses until trusted authorization exists.
+    return d->panel->refresh(d->framebuffer,epoch,request);
+}
+extern "C" int pw3_composer_refresh_status(hwc_composer_device_1_t* api,uint64_t epoch,uint64_t request,uint32_t* marker) {
+    if(!api||api->set!=present||!epoch||!request||!marker)return -EINVAL;
+    Device* d=device(api);std::lock_guard<std::mutex> hold(d->render);
+    if(!d->panel)return -ENODEV;
+    return d->panel->refreshStatus(d->framebuffer,epoch,request,marker);
+}
+extern "C" void pw3_composer_refresh_cancel(hwc_composer_device_1_t* api,uint64_t epoch,uint64_t request) {
+    if(!api||api->set!=present||!epoch||!request)return;
+    Device* d=device(api);std::lock_guard<std::mutex> hold(d->render);
+    if(d->panel)d->panel->refreshCancel(d->framebuffer,epoch,request);
 }
 extern "C" {
 hwc_module_t HAL_MODULE_INFO_SYM={

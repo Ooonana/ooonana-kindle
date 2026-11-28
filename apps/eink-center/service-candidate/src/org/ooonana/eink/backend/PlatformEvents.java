@@ -120,7 +120,7 @@ final class PlatformEvents implements PlatformPort.Events {
         try{port.requestFocus(epoch,ticket);reschedule();}
         catch(Exception e){sink.lost();}
     }
-    public void lost(long gen){if(registered&&gen==epoch){sink.invalidateForward();handler.post(()->{if(registered&&gen==epoch)sink.lost();});}}
+    public void lost(long gen){if(registered&&gen==epoch){watch.close();sink.invalidateForward();handler.post(()->{if(registered&&gen==epoch)sink.lost();});}}
     public void refreshAccepted(long gen,long id,int marker,boolean drained){handler.post(()->{if(current(gen,false))sink.accepted(gen,id,marker,drained);});}
     public void refreshFinished(long gen,long id,int marker,boolean success){handler.post(()->{if(current(gen,false))sink.finished(gen,id,marker,success);});}
 }

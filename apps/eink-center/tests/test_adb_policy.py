@@ -210,3 +210,12 @@ class ManifestContract(unittest.TestCase):
         self.assertIn("Binder.getCallingUid()!=uid",receiver)
         self.assertIn("closed=true;sink.lost(epoch)",receiver)
         self.assertIn("getUserHandleForUid(si.applicationInfo.uid)",(helper/"PlatformBinderPort.java").read_text())
+
+    def test_broker_loss_fences_before_handler_cleanup(self):
+        base=Path(__file__).resolve().parents[1]
+        helper=base/"service-candidate/src/org/ooonana/eink/backend"
+        port=(helper/"PlatformBinderPort.java").read_text()
+        signal=port.split("private void signalLoss",1)[1].split("private void send",1)[0]
+        self.assertIn("expected!=peer||generation!=epoch",signal)
+        self.assertLess(signal.index("l.lost(generation)"),signal.index("handler.post("))
+        self.assertIn("watch.close();sink.invalidateForward();handler.post",(helper/"PlatformEvents.java").read_text())

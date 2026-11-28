@@ -30,12 +30,11 @@ final class PlatformBinderPort implements PlatformPort {
     private volatile IBinder peer;private volatile long epoch;private volatile String nonce;
     private volatile Events listener;private PlatformBinderReceiver receiver;
     private boolean bound;private long generation;
-    private final IBinder.DeathRecipient death;
+    private IBinder.DeathRecipient death;
     PlatformBinderPort(Context context,Handler handler,ComponentName component,String signer,String permission,
                        String policy,String contexts,String system,String entry,Assignments assignments,RuntimeEvidence.Provider bootEvidence){
         this.context=context;this.handler=handler;this.component=component;this.signer=signer;this.permission=permission;
         this.policy=policy;this.contexts=contexts;this.system=system;this.entry=entry;this.assignments=assignments;this.bootEvidence=bootEvidence;
-        this.death=()->this.handler.post(this::lost);
     }
     private boolean sha(String s){return s!=null&&s.matches("[0-9a-f]{64}");}
     private int approvedUid()throws Exception{
@@ -66,12 +65,21 @@ final class PlatformBinderPort implements PlatformPort {
             try{
                 int uid=approvedUid();if(generation==Long.MAX_VALUE)throw new SecurityException("Epoch exhausted");
                 epoch=++generation;nonce=java.util.UUID.randomUUID().toString();peer=binder;
-                binder.linkToDeath(death,0);
+                final long connectedEpoch=epoch;
+                IBinder.DeathRecipient recipient=()->signalLoss(binder,connectedEpoch);
+                death=recipient;binder.linkToDeath(recipient,0);
             }catch(Exception e){lost();}
         }
         public void onServiceDisconnected(ComponentName name){lost();}
         @Override public void onBindingDied(ComponentName name){lost();}
     };
+    /** Invalidate the receiver's forward fence immediately, before main-thread
+     * cleanup. A delayed old death callback cannot close a new peer. */
+    private void signalLoss(IBinder expected,long generation){
+        if(expected==null||expected!=peer||generation!=epoch)return;
+        Events l=listener;if(l!=null)l.lost(generation);
+        handler.post(()->{if(expected==peer&&generation==epoch)lost();});
+    }
     private void send(int code,long request,IBinder callback)throws Exception{
         IBinder target=peer;if(target==null)throw new SecurityException("Disconnected platform");
         Parcel data=Parcel.obtain();try{
@@ -94,7 +102,7 @@ final class PlatformBinderPort implements PlatformPort {
         try{
                 receiver=new PlatformBinderReceiver(uid,epoch,nonce,new PlatformBinderReceiver.Sink(){
                     public void foreground(long g,long seq,long request,long time,String pkg,boolean awake){Events l=listener;if(l!=null)l.foreground(g,seq,request,time,pkg,awake);}
-                    public void lost(long g){handler.post(()->{if(g==epoch)PlatformBinderPort.this.lost();});}
+                    public void lost(long g){signalLoss(peer,g);}
                     public void refreshAccepted(long g,long id,int m,boolean ok){Events l=listener;if(l!=null)l.refreshAccepted(g,id,m,ok);}
                     public void refreshFinished(long g,long id,int m,boolean ok){Events l=listener;if(l!=null)l.refreshFinished(g,id,m,ok);}
                 });
@@ -110,9 +118,9 @@ final class PlatformBinderPort implements PlatformPort {
     public void cancelRefresh(long g,long id)throws Exception{if(g==epoch&&id>0&&peer!=null)send(CANCEL,id,null);}
     void close(){try{if(peer!=null&&receiver!=null)send(UNREGISTER,0,null);}catch(Exception ignored){}lost();}
     private void lost(){
-        long old=epoch;Events l=listener;listener=null;IBinder p=peer;peer=null;epoch=0;nonce=null;
+        long old=epoch;Events l=listener;listener=null;IBinder p=peer;IBinder.DeathRecipient oldDeath=death;peer=null;death=null;epoch=0;nonce=null;
         if(receiver!=null){receiver.close();receiver=null;}
-        if(p!=null)try{p.unlinkToDeath(death,0);}catch(java.util.NoSuchElementException ignored){}
+        if(p!=null&&oldDeath!=null)try{p.unlinkToDeath(oldDeath,0);}catch(java.util.NoSuchElementException ignored){}
         if(bound){bound=false;try{context.unbindService(connection);}catch(IllegalArgumentException ignored){}}
         if(l!=null)l.lost(old);
     }

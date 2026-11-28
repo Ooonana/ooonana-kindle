@@ -98,3 +98,38 @@ class ManifestContract(unittest.TestCase):
         self.assertFalse(contract["serviceCandidate"]["enabled"])
         self.assertFalse(contract["serviceCandidate"]["clientDeploymentGate"])
         self.assertFalse(contract["runtimePropertyWriter"])
+
+
+class Api27ResourceContract(unittest.TestCase):
+    """Source regression for the reference-only Oreo windowBackground attribute."""
+
+    def assert_white_window_background(self, root):
+        styles = root.findall("style[@name='Mono']")
+        self.assertEqual(len(styles), 1)
+        items = styles[0].findall("item[@name='android:windowBackground']")
+        self.assertEqual(len(items), 1)
+        self.assertEqual((items[0].text or "").strip(), "@android:color/white")
+
+    def test_ordinary_theme_uses_public_white_resource(self):
+        import xml.etree.ElementTree as ET
+        base = Path(__file__).resolve().parents[1]
+        ns = "{http://schemas.android.com/apk/res/android}"
+        manifest = ET.parse(base / "AndroidManifest.xml").getroot()
+        self.assertEqual(manifest.find("application").get(ns + "theme"), "@style/Mono")
+        self.assert_white_window_background(
+            ET.parse(base / "res/values/styles.xml").getroot())
+
+    def test_reject_literal_missing_duplicate_or_wrong_background(self):
+        import xml.etree.ElementTree as ET
+        def item(value):
+            return '<item name="android:windowBackground">' + value + '</item>'
+        white = item("@android:color/white")
+        self.assert_white_window_background(
+            ET.fromstring('<resources><style name="Mono">' + white + '</style></resources>'))
+        for fragment in (item("#FFFFFF"), item("@android:color/black"),
+                         item("@null"), "", white + white):
+            with self.subTest(fragment=fragment):
+                root = ET.fromstring('<resources><style name="Mono">' +
+                                     fragment + '</style></resources>')
+                with self.assertRaises(AssertionError):
+                    self.assert_white_window_background(root)

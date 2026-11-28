@@ -28,12 +28,14 @@ final class PlatformRuntime implements PlatformEvents.Sink {
     private final Context context;private final PlatformPort port;private final Host host;
     private final PlatformEvents events;private final ForegroundCoordinator foreground;
     private final CompositorRefreshBridge refresh;
-    private volatile boolean active;
+    private volatile boolean active,automaticEnabled;
     private long nextRefresh;
+    private final long epoch;
+    private volatile long outstandingRefresh;
     private volatile CountDownLatch waiting;
     PlatformRuntime(Context context,Handler handler,PlatformPort port,Host host){
         this.context=context;this.port=port;this.host=host;
-        long epoch=port.epoch();
+        epoch=port.epoch();
         if(epoch<=0)throw new SecurityException("No platform epoch");
         foreground=new ForegroundCoordinator((id,kind,policy)->host.automatic(id,kind,policy,this));
         refresh=new CompositorRefreshBridge(port::enqueueRefresh,epoch);
@@ -41,15 +43,17 @@ final class PlatformRuntime implements PlatformEvents.Sink {
     }
     boolean start(boolean automatic){
         if(active)return false;
-        active=true;
+        active=true;automaticEnabled=automatic;
         try{
             if(automatic)foreground.enable(true,true);
             if(events.start(automatic))return true;
         }catch(Exception ignored){}
         stop();return false;
     }
+    boolean automaticEnabled(){return active&&automaticEnabled;}
+    private void cancelOutstanding(){long id=outstandingRefresh;if(id>0)try{port.cancelRefresh(epoch,id);}catch(Exception ignored){}}
     void stop(){
-        active=false;events.stop();refresh.tick(SystemClock.elapsedRealtime(),false,false,false);
+        active=false;automaticEnabled=false;events.stop();cancelOutstanding();refresh.tick(SystemClock.elapsedRealtime(),false,false,false);
         CountDownLatch latch=waiting;if(latch!=null)latch.countDown();
         // The service owns restoration via its durable journal; do not enqueue a duplicate here.
     }
@@ -66,7 +70,7 @@ final class PlatformRuntime implements PlatformEvents.Sink {
     public void lost(){if(active)host.revoke();}
     public void accepted(long g,long id,int marker,boolean drained){if(active)refresh.accepted(g,id,marker,SystemClock.elapsedRealtime(),drained);}
     public void finished(long g,long id,int marker,boolean ok){
-        if(!active)return;
+        if(!active||g!=epoch||id!=outstandingRefresh)return;
         refresh.finished(g,id,marker,ok,SystemClock.elapsedRealtime());
         RefreshCompletion.State s=refresh.state();
         CountDownLatch latch=waiting;
@@ -80,10 +84,11 @@ final class PlatformRuntime implements PlatformEvents.Sink {
         CountDownLatch latch=new CountDownLatch(1);waiting=latch;
         long now=SystemClock.elapsedRealtime();
         try{
-            if(!refresh.request(++nextRefresh,now,true,port.authorized(identity()),true,false))return "Compositor request refused";
+            outstandingRefresh=++nextRefresh;
+            if(!refresh.request(outstandingRefresh,now,true,port.authorized(identity()),true,false))return "Compositor request refused";
             if(!latch.await(Math.max(1,10000-(SystemClock.elapsedRealtime()-now)),TimeUnit.MILLISECONDS))return "Refresh completion unknown";
             return active&&refresh.state()==RefreshCompletion.State.COMPLETE?"OK":"Refresh cancelled or failed";
         }catch(InterruptedException e){Thread.currentThread().interrupt();return "Refresh completion unknown";}
-        finally{waiting=null;refresh.tick(SystemClock.elapsedRealtime(),false,false,false);}
+        finally{if(refresh.state()!=RefreshCompletion.State.COMPLETE)cancelOutstanding();outstandingRefresh=0;waiting=null;refresh.tick(SystemClock.elapsedRealtime(),false,false,false);}
     }
 }

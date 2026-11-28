@@ -14,6 +14,7 @@ public final class SessionFence {
     private void advance(){if(generation==Long.MAX_VALUE){closed=true;throw new IllegalStateException("Epoch exhausted");}generation++;}
     public synchronized long challenge(){return attached&&awake&&!closed?generation:-1;}
     public synchronized boolean accepts(long token){return token>0&&token==challenge();}
+    public synchronized boolean consume(long token){if(!accepts(token))return false;advance();return true;}
     public synchronized void revoke(){advance();}
     public synchronized void sleep(){awake=false;advance();}
     public synchronized void disconnect(){attached=false;awake=false;advance();}

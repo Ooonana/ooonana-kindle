@@ -29,7 +29,7 @@
       "refresh": "host transport adapter only, compositor ABI and authorization pending",
       "ipc": "single-slot asynchronous operation mailbox, process-epoch ticket, bounded action-only client status checks; Android Binder IPC not hard cancellable",
       "runtimeEvidence": "unselected Android consumer: pinned broker receipt, local boot/context/enforcing checks; null default",
-      "lifecycle": "credential challenge bound to live service and client token; process-wide serialization, sleep/disconnect revocation",
+      "lifecycle": "single-use credential challenge bound to live service/client token; process-wide transaction lock; screen interactive check; revoke/death/disconnect restoration; no auto-restart",
       "api27": "compile-only script prepared, approved Android jar/JDK required; not executed"
     }
   },

@@ -5,7 +5,7 @@ public final class PlatformLifecycleTest {
     static void check(boolean b){if(!b)throw new AssertionError();}
     public static void main(String[] args){
         SessionFence f=new SessionFence();check(f.challenge()<0);
-        long a=f.attach();check(f.accepts(a));f.revoke();check(!f.accepts(a));
+        long a=f.attach();check(f.accepts(a));check(f.consume(a)&&!f.consume(a));f.revoke();check(!f.accepts(a));
         long b=f.challenge();check(f.accepts(b));f.sleep();check(!f.accepts(b)&&f.challenge()<0);
         f.disconnect();long c=f.attach();check(c!=a&&c!=b&&f.accepts(c));
         f.close();check(!f.accepts(c));

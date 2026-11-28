@@ -21,6 +21,7 @@ interface PlatformPort {
     void unregister();
     Policy assigned(String packageName) throws Exception;
     void enqueueRefresh(long epoch,long requestId) throws Exception;
+    void cancelRefresh(long epoch,long requestId) throws Exception;
     PlatformPort UNAVAILABLE=new PlatformPort(){
         public long epoch(){return 0;}
         public boolean authorized(CandidateIdentity identity){return false;}
@@ -28,5 +29,6 @@ interface PlatformPort {
         public void unregister(){}
         public Policy assigned(String packageName){return null;}
         public void enqueueRefresh(long epoch,long requestId){throw new SecurityException("Compositor unavailable");}
+        public void cancelRefresh(long epoch,long requestId){}
     };
 }

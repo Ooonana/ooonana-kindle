@@ -66,6 +66,7 @@ public final class EpdcService extends Service {
         synchronized(s){
             if(challenge==null||challenge.service!=s||!s.session.accepts(challenge.epoch)||s.closed||s.ownerToken==null||!s.deploymentVerified()||s.mailbox.running()||s.recoveryRequested||s.runtime!=null)return "Authorization unavailable";
             try{
+                if(!s.interactive()||!s.session.consume(challenge.epoch))return "Owner challenge expired";
                 if(automatic&&!s.platform.authorized(s.observedIdentity()))return "Automatic foreground source unavailable";
                 s.ownerSession.grant(s.observedIdentity(),SystemClock.elapsedRealtime(),true,automatic,s.recovery()==RecoveryEpoch.State.EMPTY);
                 if(s.platform.authorized(s.observedIdentity())){
@@ -76,6 +77,7 @@ public final class EpdcService extends Service {
             }catch(Exception e){return "Authorization refused; inspect recovery state";}
         }
     }
+    private boolean interactive(){android.os.PowerManager p=(android.os.PowerManager)getSystemService(POWER_SERVICE);return p!=null&&p.isInteractive();}
     private boolean startPlatform(boolean automatic){
         if(runtime!=null)return false;
         try{
@@ -100,11 +102,12 @@ public final class EpdcService extends Service {
         String ticket=mailbox.accept();if(ticket==null)throw new IllegalStateException("Operation busy");
         try{operations.execute(()->{
             automaticOperation=true;
+            String result;
             try{
                 int op=kind==org.ooonana.eink.ForegroundPlanner.Kind.APPLY?EpdcProtocol.APPLY:EpdcProtocol.RESTORE;
-                finishOperation(ticket,op,policy==null?null:policy.serialize());
+                result=finishOperation(ticket,op,policy==null?null:policy.serialize());
             }finally{automaticOperation=false;}
-            boolean ok="DONE:OK".equals(mailbox.query(ticket));
+            boolean ok="OK".equals(result);
             main.post(()->{if(source==runtime)source.acknowledge(id,ok,kind==org.ooonana.eink.ForegroundPlanner.Kind.APPLY&&ok?policy:null);});
         });}catch(java.util.concurrent.RejectedExecutionException e){mailbox.finish(ticket,"Automation unavailable");throw e;}
     }
@@ -120,7 +123,7 @@ public final class EpdcService extends Service {
     @Override public void onCreate(){super.onCreate();live=this;registerReceiver(screenOff,new android.content.IntentFilter(Intent.ACTION_SCREEN_OFF));}
     @Override public boolean onUnbind(Intent intent){session.disconnect();revokeAndRecover();unlinkOwner();return false;}
     @Override public void onDestroy(){
-        closed=true;session.close();ownerSession.revoke();stopPlatform();main.removeCallbacks(leaseExpired);unlinkOwner();unregisterReceiver(screenOff);
+        revokeAndRecover();closed=true;session.close();ownerSession.revoke();stopPlatform();main.removeCallbacks(leaseExpired);unlinkOwner();unregisterReceiver(screenOff);
         if(live==this)live=null;
         operations.shutdown();super.onDestroy();
     }
@@ -148,7 +151,7 @@ public final class EpdcService extends Service {
         try{operations.execute(()->finishOperation(ticket,EpdcProtocol.RESTORE,null));}
         catch(java.util.concurrent.RejectedExecutionException e){mailbox.finish(ticket,"Recovery pending; reconnect");}
     }
-    private void finishOperation(String ticket,int op,String arg){
+    private String finishOperation(String ticket,int op,String arg){
         String result;
         try{result=handle(op,arg);}catch(Exception e){result="Property operation failed; inspect recovery journal";}
         // Revocation/death during forward work must leave no new active profile if safe restore is possible.
@@ -162,12 +165,13 @@ public final class EpdcService extends Service {
         }
         mailbox.finish(ticket,result);
         synchronized(this){if(recoveryRequested&&!closed)submitRecovery();}
+        return result;
     }
     private synchronized String submit(int op,String arg,IBinder token){
         if(closed||!DEPLOYMENT_APPROVED||!OWNER_AUTHORIZATION_IMPLEMENTED)return "LOCKED";
         if(!linkOwner(token))return "Caller session unavailable";
         if(mailbox.running()||recoveryRequested)return "BUSY";
-        if(runtime!=null&&op==EpdcProtocol.APPLY)return "Stop automation before manual property apply";
+        if(runtime!=null&&runtime.automaticEnabled()&&(op==EpdcProtocol.APPLY||op==EpdcProtocol.RESTORE))return "Revoke automation before manual property changes or restoration";
         String ticket=mailbox.accept();if(ticket==null)return "BUSY";
         try{operations.execute(()->finishOperation(ticket,op,arg));return "ACCEPTED:"+ticket;}
         catch(java.util.concurrent.RejectedExecutionException e){mailbox.finish(ticket,"Operation unavailable");return "LOCKED";}
@@ -187,7 +191,7 @@ public final class EpdcService extends Service {
             if(budget.recovering()){
                 if(!OwnerSession.permitsRecovery(actual,journal().getString("build",null),true))
                     throw new SecurityException("Recovery identity changed");
-            }else if(closed||session.challenge()<0||!ownerSession.permits(actual,SystemClock.elapsedRealtime(),automaticOperation))
+            }else if(closed||!interactive()||session.challenge()<0||!ownerSession.permits(actual,SystemClock.elapsedRealtime(),automaticOperation))
                 throw new SecurityException("Owner grant revoked or expired");
             command("/system/bin/setprop",Policy.PREFIX+f.key,value);
         }
@@ -250,7 +254,7 @@ public final class EpdcService extends Service {
 
     private String handle(int op,String arg) throws Exception {
         if(!PROCESS_TRANSACTION.tryLock())return "Busy; recovery may be pending";
-        try{return handleLocked(op,arg);}finally{PROCESS_TRANSACTION.unlock();}
+        try{if(live!=null&&live!=this)return "Service epoch changed; inspect recovery";return handleLocked(op,arg);}finally{PROCESS_TRANSACTION.unlock();}
     }
     private String handleLocked(int op,String arg) throws Exception {
         if(op==EpdcProtocol.HELLO)return readiness().name();
@@ -261,7 +265,7 @@ public final class EpdcService extends Service {
         budget=new RollbackBudget(SystemClock::elapsedRealtime);
         // Recovery must not be delayed by forward-write rate limits or expired consent.
         if(op==EpdcProtocol.APPLY||op==EpdcProtocol.FULL_REFRESH){
-            if(closed||session.challenge()<0)return "Session closed";
+            if(closed||!interactive()||session.challenge()<0)return "Session closed or screen asleep";
             if(!ownerSession.permits(observedIdentity(),now,automaticOperation))return "Owner authorization unavailable";
             if(lastRequest!=0&&now-lastRequest<1000)return "Rate limited";
             lastRequest=now;budget.beginForward();

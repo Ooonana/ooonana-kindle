@@ -20,7 +20,7 @@ import org.ooonana.eink.Policy;
 final class PlatformBinderPort implements PlatformPort {
     interface Assignments { Policy get(String pkg) throws Exception; }
     private static final String DESCRIPTOR="org.ooonana.platform.epdc.control.v1";
-    private static final int REGISTER=1,UNREGISTER=2,REFRESH=3;
+    private static final int REGISTER=1,UNREGISTER=2,REFRESH=3,CANCEL=4;
     private final Context context;private final Handler handler;private final ComponentName component;
     private final String signer,permission,policy,contexts,system,entry;
     private final Assignments assignments;
@@ -79,7 +79,7 @@ final class PlatformBinderPort implements PlatformPort {
         IBinder target=peer;if(target==null)throw new SecurityException("Disconnected platform");
         Parcel data=Parcel.obtain();try{
             data.writeInterfaceToken(DESCRIPTOR);data.writeLong(epoch);data.writeString(nonce);
-            if(code==REGISTER)data.writeStrongBinder(callback);else if(code==REFRESH)data.writeLong(request);
+            if(code==REGISTER)data.writeStrongBinder(callback);else if(code==REFRESH||code==CANCEL)data.writeLong(request);
             if(!target.transact(code,data,null,IBinder.FLAG_ONEWAY))throw new SecurityException("Unsupported platform request");
         }finally{data.recycle();}
     }
@@ -95,6 +95,7 @@ final class PlatformBinderPort implements PlatformPort {
     public void unregister(){listener=null;}
     public Policy assigned(String pkg)throws Exception{return assignments.get(pkg);}
     public void enqueueRefresh(long g,long id)throws Exception{if(g!=epoch||id<=0||identity()==null)throw new SecurityException("Unverified refresh channel");send(REFRESH,id,null);}
+    public void cancelRefresh(long g,long id)throws Exception{if(g==epoch&&id>0&&peer!=null)send(CANCEL,id,null);}
     void close(){try{if(peer!=null)send(UNREGISTER,0,null);}catch(Exception ignored){}lost();}
     private void lost(){
         long old=epoch;Events l=listener;listener=null;IBinder p=peer;peer=null;proof=null;epoch=0;nonce=null;

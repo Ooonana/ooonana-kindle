@@ -13,6 +13,7 @@ java -cp "$tmp" org.ooonana.eink.BackendContinuationTest
 java -cp "$tmp" org.ooonana.eink.AsyncBackendTest
 java -cp "$tmp" org.ooonana.eink.ProcessRecoveryTest
 java -cp "$tmp" org.ooonana.eink.PlatformLifecycleTest
+bash -n service-candidate/check-api27.sh
 python3 -B -m unittest discover -s tests -p 'test_*.py' -v
 python3 -B tools/adb_policy.py profiles | diff -u "$tmp/profiles" -
 echo "E Ink host tests passed (no device access)"

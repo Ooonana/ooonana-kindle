@@ -96,6 +96,14 @@ int64_t nanoseconds() {
     clock_gettime(CLOCK_MONOTONIC, &t);
     return int64_t(t.tv_sec) * 1000000000 + t.tv_nsec;
 }
+// Authorization clock includes suspend; never fall back to frame pacing time.
+uint64_t refreshBootMs() {
+    timespec t{};
+    if(clock_gettime(CLOCK_BOOTTIME,&t)!=0||t.tv_sec<0||t.tv_nsec<0||t.tv_nsec>=1000000000)return 0;
+    const uint64_t sec=uint64_t(t.tv_sec);
+    if(sec>(UINT64_MAX-999)/1000)return 0;
+    return sec*1000+uint64_t(t.tv_nsec)/1000000;
+}
 Device* device(framebuffer_device_t* api) { return reinterpret_cast<Device*>(api); }
 uint8_t* visiblePixels(Device* d) { return d->pixels + size_t(d->screen.yoffset) * d->fixed.line_length + d->screen.xoffset; }
 
@@ -303,7 +311,7 @@ void* settleLoop(void* pointer) {
             }
             // Only the existing waiter may acknowledge the exact marker.
             d->refresh.finished(d->refresh.epochValue(),d->refresh.request(),next,
-                uint64_t(nanoseconds()/1000000),ended,collision);
+                refreshBootMs(),ended,collision);
             d->finished = next;
             if (d->finished == d->marker) pthread_cond_broadcast(&d->wake);  // opsSleep may be waiting
             continue;
@@ -493,7 +501,8 @@ bool refreshAuthorized(uint64_t epoch) { (void)epoch; return false; }
 int opsRefresh(framebuffer_device_t* api,uint64_t epoch,uint64_t id) {
     Device* d=device(api); Hold hold(&d->lock);
     if(!refreshAuthorized(epoch))return -EACCES;
-    const uint64_t now=uint64_t(nanoseconds()/1000000);
+    const uint64_t now=refreshBootMs();
+    if(!now){d->refresh.cancel();return -EIO;}
     d->refresh.expire(now);
     if(epoch!=d->refresh.epochValue()&&!d->refresh.epoch(epoch))return -ESTALE;
     if(d->asleep||d->stopping||d->recover||d->panel->needsFull()||d->panel->pending()||
@@ -509,14 +518,14 @@ int opsRefresh(framebuffer_device_t* api,uint64_t epoch,uint64_t id) {
     if(rc){d->refresh.cancel();d->panel->invalidate();d->recover=true;
            pthread_cond_broadcast(&d->wake);return rc;}
     d->lastUpdateNs=nanoseconds();
-    bool accepted=d->refresh.accepted(epoch,id,d->marker,uint64_t(d->lastUpdateNs/1000000),true,true,true,true);
+    bool accepted=d->refresh.accepted(epoch,id,d->marker,refreshBootMs(),true,true,true,true);
     pthread_cond_broadcast(&d->wake);
     return accepted?0:-ETIMEDOUT;
 }
 int opsRefreshStatus(framebuffer_device_t* api,uint64_t epoch,uint64_t id,uint32_t* marker) {
     Device* d=device(api);Hold hold(&d->lock);
     if(!marker||!refreshAuthorized(epoch)||epoch!=d->refresh.epochValue()||id!=d->refresh.request())return -EACCES;
-    d->refresh.expire(uint64_t(nanoseconds()/1000000));
+    d->refresh.expire(refreshBootMs());
     *marker=d->refresh.marker();
     return static_cast<int>(d->refresh.state());
 }

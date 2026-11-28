@@ -6,7 +6,7 @@ Pinned AOSP frameworks/base 7e7ea0991020d15cdb69c5da933c282c92f884ef.
 
 --- a/services/core/java/com/android/server/am/ActivityStackSupervisor.java
 +++ b/services/core/java/com/android/server/am/ActivityStackSupervisor.java
-@@ -938,6 +938,38 @@
+@@ -938,6 +938,42 @@
          return candidateTaskId;
      }
  
@@ -16,6 +16,10 @@ Pinned AOSP frameworks/base 7e7ea0991020d15cdb69c5da933c282c92f884ef.
 +     * or top-running activity (getResumedActivityLocked does both).
 +     * No Binder registration or positive authorization is provided here.
 +     */
++    boolean pw3KeyguardLocked() {
++        return !Thread.holdsLock(mService) || mKeyguardController.isKeyguardLocked();
++    }
++
 +    String pw3SingleResumedPackageLocked() {
 +        if (!Thread.holdsLock(mService) || mService.isSleepingLocked()
 +                || mKeyguardController.isKeyguardLocked()

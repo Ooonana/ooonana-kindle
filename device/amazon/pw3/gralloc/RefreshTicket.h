@@ -10,7 +10,7 @@ namespace ooonana {
 enum class RefreshState { Idle, Queued, Submitted, Complete, Failed };
 class RefreshTicket {
     RefreshState state_ = RefreshState::Idle;
-    uint64_t epoch_=0, id_=0, deadline_=0;
+    uint64_t epoch_=0, id_=0, deadline_=0,last_=0;
     uint32_t marker_=0;
     bool pending() const { return state_==RefreshState::Queued || state_==RefreshState::Submitted; }
 public:
@@ -28,9 +28,9 @@ public:
     bool enqueue(uint64_t ep,uint64_t id,uint64_t now,bool awake,bool stopping,bool authorized) {
         if(!ep||ep!=epoch_||!id||id<=id_||pending()||!awake||stopping||!authorized||
            now>std::numeric_limits<uint64_t>::max()-10000)return false;
-        id_=id;deadline_=now+10000;marker_=0;state_=RefreshState::Queued;return true;
+        id_=id;last_=now;deadline_=now+10000;marker_=0;state_=RefreshState::Queued;return true;
     }
-    void expire(uint64_t now) {if(pending()&&now>=deadline_)state_=RefreshState::Failed;}
+    void expire(uint64_t now) {if((pending()||state_==RefreshState::Complete)&&(!now||now<last_||now>=deadline_))state_=RefreshState::Failed;else if(pending())last_=now;}
     // Called ONLY after exact full-screen GC16 send accepted by driver, with
     // old queue drained, current known canvas and normal frame scheduling paused.
     bool accepted(uint64_t ep,uint64_t id,uint32_t marker,uint64_t now,bool drained,bool canvas,

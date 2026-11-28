@@ -30,6 +30,8 @@ final class Pw3ForegroundProducer {
     private boolean live,registered,receiverRegistered;
     private long sequence,lastRequest;
     private volatile boolean liveSession;
+    private final java.util.concurrent.atomic.AtomicLong generation=new java.util.concurrent.atomic.AtomicLong();
+    private long lastClock;
     private final java.util.concurrent.atomic.AtomicInteger changes=new java.util.concurrent.atomic.AtomicInteger();
     private final TaskStackListener tasks=new TaskStackListener(){
         @Override public void onTaskStackChanged(){changed();}
@@ -61,9 +63,10 @@ final class Pw3ForegroundProducer {
     // sends an immediate uncertain observation before one-shot confirmation.
     void changed(){
         if(!liveSession)return;
-        if(changes.incrementAndGet()>32){changes.decrementAndGet();handler.post(this::stop);return;}
+        if(generation.incrementAndGet()<=0){invalidate();return;}
+        if(changes.incrementAndGet()>32){changes.decrementAndGet();invalidate();return;}
         if(!handler.post(()->{try{if(live){handler.removeCallbacks(confirm);observe(0,false);
-            if(live)handler.postDelayed(confirm,300);}}finally{changes.decrementAndGet();}}))changes.decrementAndGet();
+            if(live)handler.postDelayed(confirm,300);}}finally{changes.decrementAndGet();}})){changes.decrementAndGet();invalidate();}
     }
     private final Runnable confirm;
     // Only the protected internal AM transport may invoke this; it must
@@ -78,6 +81,7 @@ final class Pw3ForegroundProducer {
     private void observe(long request,boolean confirmed){
         if(!live)return;
         if(!authority.stillAuthorized(epoch,nonce)){stop();return;}
+        final long observedGeneration=generation.get();
         try{
             PowerManager pm=(PowerManager)context.getSystemService(Context.POWER_SERVICE);
             KeyguardManager km=(KeyguardManager)context.getSystemService(Context.KEYGUARD_SERVICE);
@@ -87,7 +91,7 @@ final class Pw3ForegroundProducer {
             boolean interactive=pm.isInteractive(), locked=km.isKeyguardLocked();
             String pkg;boolean amAwake;long time;
             synchronized(am){
-                amAwake=!am.isSleepingLocked()&&!stacks.mKeyguardController.isKeyguardLocked();
+                amAwake=!am.isSleepingLocked()&&!stacks.pw3KeyguardLocked();
                 pkg=stacks.pw3SingleResumedPackageLocked();
                 time=SystemClock.elapsedRealtime();
             }
@@ -97,12 +101,13 @@ final class Pw3ForegroundProducer {
             boolean awake=interactive&&!locked&&amAwake;
             // A real transition with an awake/unlocked screen sends null,true.
             // A positive identity requires the one-shot post-change dwell.
-            if(sequence==Long.MAX_VALUE){stop();return;}
+            if(time<=0||time<lastClock||observedGeneration!=generation.get()||!liveSession||sequence==Long.MAX_VALUE){stop();return;}
+            lastClock=time;
             sink.focus(++sequence,request,time,awake&&confirmed?pkg:null,awake);
             if(!awake)stop();
         }catch(RuntimeException e){stop();}
     }
-    void invalidate(){handler.post(this::stop);}
+    void invalidate(){liveSession=false;generation.incrementAndGet();handler.post(this::stop);}
     void stop(){
         if(!live)return;
         live=false;liveSession=false;handler.removeCallbacks(confirm);

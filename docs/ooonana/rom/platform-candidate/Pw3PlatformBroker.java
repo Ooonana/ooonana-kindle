@@ -41,7 +41,8 @@ public final class Pw3PlatformBroker extends Service {
     }
     private final Handler handler=new Handler(android.os.Looper.getMainLooper());
     private final Port port=null; // deliberately unavailable; not injectable
-    private int owner=-1;
+    private volatile SessionDeadline fence;
+    private volatile int owner=-1;
     private long epoch,request,lastRequest,deadline,leaseDeadline;
     private Runnable leaseExpiry;
     private String nonce;
@@ -70,7 +71,12 @@ public final class Pw3PlatformBroker extends Service {
     }
     private boolean authorized(int uid,long g,String challenge){
         return port!=null&&approvedCaller(uid)&&port.authorized(uid,g,challenge)&&
-                (callback==null||SystemClock.elapsedRealtime()<leaseDeadline);
+                (fence==null||fence.matches(g,challenge)&&fence.allows(SystemClock.elapsedRealtime()));
+    }
+    private void invalidate(SessionDeadline expected){
+        if(expected==null)return;
+        expected.invalidate(); // synchronous at ingress, not queued behind operations
+        handler.post(()->{if(fence==expected)closeSession();});
     }
     @Override public IBinder onBind(Intent intent){return port==null?null:control;}
     private final Binder control=new Binder(){
@@ -78,13 +84,15 @@ public final class Pw3PlatformBroker extends Service {
             if(code==INTERFACE_TRANSACTION)return super.onTransact(code,data,reply,flags);
             final int uid=Binder.getCallingUid();
             if(port==null||!approvedCaller(uid))return false;
+            final SessionDeadline ingress=fence;
             try{
                 if(flags!=IBinder.FLAG_ONEWAY||data.dataSize()>MAX_BYTES)throw new IllegalArgumentException("control envelope");
                 BrokerWire.Control<IBinder> cmd=BrokerWire.readControl(new AndroidParcelWire(data),code);
-                if(queued.incrementAndGet()>32){queued.decrementAndGet();handler.post(Pw3PlatformBroker.this::closeSession);return false;}
+                if(ingress!=null&&ingress.matches(cmd.header.epoch,cmd.header.nonce)&&code==UNREGISTER)ingress.invalidate();
+                if(queued.incrementAndGet()>32){queued.decrementAndGet();invalidate(ingress);return false;}
                 boolean posted=handler.post(()->{try{dispatch(uid,cmd.header.epoch,cmd.header.nonce,code,cmd.callback,cmd.request);}
                     catch(RuntimeException e){closeSession();}finally{queued.decrementAndGet();}});
-                if(!posted)queued.decrementAndGet();
+                if(!posted){queued.decrementAndGet();invalidate(ingress);}
                 return posted;
             }catch(RuntimeException e){handler.post(Pw3PlatformBroker.this::closeSession);return false;}
         }
@@ -94,11 +102,13 @@ public final class Pw3PlatformBroker extends Service {
             if(callback!=null||!authorized(uid,g,n))return;
             long now=SystemClock.elapsedRealtime();
             long expires=port.claimLease(uid,g,n);
-            if(expires<=now||expires-now>900000)return;
+            if(now<=0||expires<=now||expires-now>900000)return;
+            final SessionDeadline admitted=new SessionDeadline(g,n,now,expires);
+            fence=admitted;
             owner=uid;epoch=g;nonce=n;callback=cb;lastRequest=0;leaseDeadline=expires;focus=new FocusOrder();
-            leaseExpiry=()->{if(callback==cb&&epoch==g&&n.equals(nonce))closeSession();};
-            handler.postDelayed(leaseExpiry,expires-now);
-            death=()->handler.post(()->{if(callback==cb)closeSession();});
+            leaseExpiry=()->invalidate(admitted);
+            if(!handler.postDelayed(leaseExpiry,expires-now)){closeSession();return;}
+            death=()->invalidate(admitted);
             try{cb.linkToDeath(death,0);port.subscribe(this,g,n);}
             catch(Exception e){closeSession();}
             return;
@@ -115,7 +125,7 @@ public final class Pw3PlatformBroker extends Service {
         if(request!=0||id<=lastRequest){closeSession();return;}
         lastRequest=id;request=id;deadline=SystemClock.elapsedRealtime()+10000;
         delivery=new RefreshDelivery();
-        if(port.refresh(g,id)!=0){closeSession();return;}
+        if(!authorized(uid,g,n)||port.refresh(g,id)!=0){closeSession();return;}
         checkRefresh.run();
     }
     private boolean send(int code,long sequence,long snapshot,long time,String pkg,boolean awake,int marker,boolean ok){
@@ -135,11 +145,13 @@ public final class Pw3PlatformBroker extends Service {
     // unavailable; bind the protected capability + actual UID + independently
     // verified registration/SELinux domain/boot/session, never PID identity.
     IBinder internalFocus(long g,String n){
-        if(port==null||callback==null||g!=epoch||!n.equals(nonce))return null;
+        final SessionDeadline bound=fence;
+        if(port==null||bound==null||!bound.matches(g,n)||!bound.allows(SystemClock.elapsedRealtime()))return null;
         return new Binder(){
             @Override protected boolean onTransact(int code,Parcel data,Parcel reply,int flags){
                 final int uid=Binder.getCallingUid();
                 if(!port.sourceAuthorized(uid,this,g,n))return false;
+                if(fence!=bound||!bound.allows(SystemClock.elapsedRealtime())){invalidate(bound);return false;}
                 try{
                     if(flags!=IBinder.FLAG_ONEWAY||data.dataSize()>1024||(code!=2&&code!=3))throw new IllegalArgumentException();
                     data.enforceInterface("org.ooonana.platform.epdc.internal.focus.v2");
@@ -150,14 +162,15 @@ public final class Pw3PlatformBroker extends Service {
                     if(data.dataAvail()!=0||(awake!=0&&awake!=1))
                         throw new IllegalArgumentException();
                     if(code==FOCUS)BrokerWire.Event.focus(new BrokerWire.Header(g,n),seq,id,time,pkg,awake==1);
-                    if(queued.incrementAndGet()>32){queued.decrementAndGet();sourceLost(g,n);return false;}
+                    if(code==LOST||awake==0){invalidate(bound);return true;}
+                    if(queued.incrementAndGet()>32){queued.decrementAndGet();invalidate(bound);return false;}
                     boolean posted=handler.post(()->{try{
                         if(callback==null||g!=epoch||!n.equals(nonce))return;
                         if(!port.sourceAuthorized(uid,this,g,n)||code==3){closeSession();return;}
                         observed(g,n,seq,id,time,pkg,awake==1);
                     }catch(RuntimeException ex){closeSession();}finally{queued.decrementAndGet();}});
-                    if(!posted)queued.decrementAndGet();return posted;
-                }catch(RuntimeException ex){sourceLost(g,n);return false;}
+                    if(!posted){queued.decrementAndGet();invalidate(bound);}return posted;
+                }catch(RuntimeException ex){invalidate(bound);return false;}
             }
         };
     }
@@ -165,17 +178,23 @@ public final class Pw3PlatformBroker extends Service {
         if(callback==null||g!=epoch||n==null||!n.equals(nonce))return;
         long now=SystemClock.elapsedRealtime();
         if(!authorized(owner,epoch,nonce)||focus==null||!focus.accept(seq,id,time,now)||
-                !send(2,seq,id,time,pkg,awake,0,false)||!awake){closeSession();return;}
+                fence==null||!fence.observe(pkg,awake,time,now)||!send(2,seq,id,time,pkg,awake,0,false)||!awake){closeSession();return;}
         if(id!=0)handler.removeCallbacks(sampleTimeout);
     }
-    private void sourceLost(long g,String n){handler.post(()->{
-        if(callback!=null&&g==epoch&&n!=null&&n.equals(nonce))closeSession();
-    });}
+    private void sourceLost(long g,String n){SessionDeadline s=fence;if(s!=null&&s.matches(g,n))invalidate(s);}
+    // Only future protected actuator readback receipt may call this; never public wire.
+    private boolean retainVerified(SessionDeadline s,String pkg,long observed){
+        if(s==null||s!=fence||!s.retain(pkg,observed,SystemClock.elapsedRealtime())){invalidate(s);return false;}
+        handler.removeCallbacks(leaseExpiry);
+        long remaining=s.expiry()-SystemClock.elapsedRealtime();
+        if(remaining<=0||!handler.postDelayed(leaseExpiry,remaining)){invalidate(s);return false;}return true;
+    }
     private final Runnable checkRefresh=new Runnable(){
         public void run(){
             if(callback==null||request==0)return;
             if(!authorized(owner,epoch,nonce)||SystemClock.elapsedRealtime()>=deadline){closeSession();return;}
             int[] marker={0};int state=port.status(epoch,request,marker);
+            if(!authorized(owner,epoch,nonce)){closeSession();return;}
             int result=delivery==null?-1:delivery.status(state,marker[0],
                     (code,m,ok)->send(code,0,0,0,null,false,m,ok));
             if(result<0){closeSession();return;}
@@ -190,13 +209,14 @@ public final class Pw3PlatformBroker extends Service {
         if(delivery!=null)delivery.cancel();delivery=null;request=0;
     }
     private void closeSession(){
+        SessionDeadline oldFence=fence;if(oldFence!=null)oldFence.invalidate();
         handler.removeCallbacks(sampleTimeout);focus=null;
         if(leaseExpiry!=null){handler.removeCallbacks(leaseExpiry);leaseExpiry=null;}
         cancel();
         IBinder old=callback;IBinder.DeathRecipient oldDeath=death;
         long oldEpoch=epoch;String oldNonce=nonce;
         if(old!=null)send(3,0,0,0,null,false,0,false);
-        callback=null;death=null;owner=-1;epoch=0;nonce=null;lastRequest=0;leaseDeadline=0;
+        callback=null;death=null;owner=-1;epoch=0;nonce=null;fence=null;lastRequest=0;leaseDeadline=0;
         if(port!=null&&old!=null)port.unsubscribe(oldEpoch,oldNonce);
         if(old!=null&&oldDeath!=null)try{old.unlinkToDeath(oldDeath,0);}catch(java.util.NoSuchElementException ignored){}
     }

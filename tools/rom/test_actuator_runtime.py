@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Host exercise of actual candidate actuator and absolute authorization fence.
+No privileged property transport or Android execution."""
+from pathlib import Path
+import tempfile, subprocess
+ROOT=Path(__file__).resolve().parents[2]
+C=ROOT/"docs/ooonana/rom/platform-candidate"
+PIN="337511b88007a8a8639318af2843a91f04cfebb2"
+JAVA=r'''import org.ooonana.platform.epdc.*;
+import org.ooonana.eink.*;
+public class ActuatorTest {
+ static final String N="12345678-1234-1234-1234-123456789abc", B=new String(new char[64]).replace('\0','a');
+ static void check(boolean b){if(!b)throw new AssertionError("actuator fixture");}
+ static class Authority implements SerializedActuator.Authority {
+  long time=1000;String binding=B;boolean forward=true;
+  public String currentBinding(){return binding;} public long elapsed(){return time;}
+  public boolean forward(long e,String n){return forward&&e==1&&N.equals(n);}
+ }
+ static class Store implements SerializedActuator.Journal {
+  SerializedActuator.Record r;boolean refuseClear;
+  public SerializedActuator.Record read(){return r;}
+  public void persist(SerializedActuator.Record x){check(r==null);r=x;}
+  public void clear(SerializedActuator.Record x){check(x.same(r));if(refuseClear)throw new IllegalStateException();r=null;}
+ }
+ static class Raw implements PropertyTransaction.Transport {
+  final String[] v=PropertyTransaction.desired(Policy.preset(Policy.Profile.QUALITY));int writes;
+  Store store;Runnable onWrite;
+  public String read(Policy.Field f){return v[f.ordinal()];}
+  public void write(Policy.Field f,String x){check(store.r!=null);v[f.ordinal()]=x;writes++;if(onWrite!=null){Runnable r=onWrite;onWrite=null;r.run();}}
+ }
+ public static void main(String[] args){
+  SessionDeadline d=new SessionDeadline(1,N,1000,901000);
+  check(d.retain("org.example.reader",1000,1000));check(d.expiry()==31000);
+  check(!d.observe("org.example.reader",true,31000,31000));check(!d.allows(31001));
+  SessionDeadline regression=new SessionDeadline(1,N,1000,901000);check(regression.allows(2000));check(!regression.allows(1999));check(!regression.allows(2001));
+  SessionDeadline zero=new SessionDeadline(1,N,1000,901000);check(!zero.allows(0));
+  Authority a=new Authority();Store j=new Store();Raw p=new Raw();p.store=j;String[] baseline=p.v.clone();
+  SerializedActuator act=new SerializedActuator(a,j,p);
+  check(act.admit(new SessionDeadline(1,N,1000,901000)));
+  check(act.apply(1,N,1,Policy.preset(Policy.Profile.FAST)));check(j.r!=null&&p.writes>0);
+  act.invalidate(2,N);check(!act.apply(1,N,2,Policy.preset(Policy.Profile.FAST))); // pending journal blocks
+  act.invalidate(1,N);a.forward=false;a.time=999999;
+  SerializedActuator restarted=new SerializedActuator(a,j,p); // actual journal survives backend/actuator restart
+  check(restarted.recover()&&j.r==null&&java.util.Arrays.equals(baseline,p.v));
+  a.forward=true;a.time=1000;check(act.recover());check(act.admit(new SessionDeadline(1,N,1000,901000)));
+  p.onWrite=()->act.invalidate(1,N);
+  check(!act.apply(1,N,1,Policy.preset(Policy.Profile.FAST)));check(j.r!=null);
+  check(act.recover()&&java.util.Arrays.equals(baseline,p.v));
+  check(act.admit(new SessionDeadline(1,N,1000,901000)));check(act.apply(1,N,1,Policy.preset(Policy.Profile.FAST)));
+  a.binding=null;check(!act.recover()&&j.r!=null);a.binding=B;
+  j.refuseClear=true;check(!act.recover()&&j.r!=null&&java.util.Arrays.equals(baseline,p.v));j.refuseClear=false;check(act.recover());
+  check(act.admit(new SessionDeadline(1,N,1000,901000)));check(act.apply(1,N,1,Policy.preset(Policy.Profile.FAST)));
+  p.v[Policy.Field.DIRECT.ordinal()]="7";int count=p.writes;check(!act.recover()&&j.r!=null&&p.writes==count);
+  System.out.println("ACTUATOR_HOST_PASS verified journal-first, loss fence, restart restore, readback and conflict cases");
+ }
+}'''
+def main():
+    with tempfile.TemporaryDirectory() as d:
+        w=Path(d); files=[]
+        for name in ("Policy","PropertyTransaction","RecoveryRecord"):
+            f=w/(name+".java"); f.write_bytes(subprocess.check_output(["git","show",PIN+":apps/eink-center/src/org/ooonana/eink/"+name+".java"],cwd=ROOT));files.append(str(f))
+        t=w/"ActuatorTest.java";t.write_text(JAVA)
+        subprocess.run(["javac","--release","8","-d",str(w),*files,str(C/"SessionDeadline.java"),str(C/"SerializedActuator.java"),str(t)],check=True)
+        subprocess.run(["java","-cp",str(w),"ActuatorTest"],check=True)
+        # Compile actual HWC transport against a small host ABI shape fixture;
+        # not an Android headers/linker/SELinux test.
+        inc=w/"hardware";inc.mkdir()
+        (inc/"hwcomposer.h").write_text("struct hw_module_t { void* dso; }; struct hw_device_t { hw_module_t* module; }; struct hwc_composer_device_1_t { hw_device_t common; };")
+        cpp=w/"hwc.cpp"
+        cpp.write_text(r'''#include "Hwc1Transport.h"
+#include <cassert>
+int main(){ooonana::Hwc1Transport t;assert(!t.attach(nullptr));assert(!t.admit(1,1000));uint32_t m=0;assert(t.refresh(1,1)<0);assert(t.status(1,1,&m)<0);t.invalidate();t.detach();}''')
+        exe=w/"hwc"
+        subprocess.run(["c++","-std=c++14","-Wall","-Wextra","-Werror","-I",str(w),"-I",str(C),str(cpp),"-ldl","-pthread","-o",str(exe)],check=True)
+        subprocess.run([str(exe)],check=True)
+        print("HWC1_HOST_PASS disabled live-module adapter rejects unavailable authority")
+if __name__=="__main__":main()

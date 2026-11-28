@@ -22,6 +22,13 @@ final class LocalRuntimeEvidence {
             return new String(out.toByteArray(),StandardCharsets.US_ASCII).replaceFirst("[\\x00\\r\\n]+$","");
         }
     }
+    static String signer(Context context)throws Exception{
+        android.content.pm.Signature[] certs=context.getPackageManager().getPackageInfo(context.getPackageName(),PackageManager.GET_SIGNATURES).signatures;
+        if(certs==null||certs.length!=1)throw new SecurityException("Signer unavailable");
+        StringBuilder digest=new StringBuilder();
+        for(byte b:MessageDigest.getInstance("SHA-256").digest(certs[0].toByteArray()))digest.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
+        return digest.toString();
+    }
     static CandidateIdentity verify(Context context,PlatformEvidence receipt,boolean authenticated,String nonce,long epoch,
                                     String policy,String contexts,String system,String entry){
         try{

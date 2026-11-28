@@ -102,7 +102,7 @@ class ManifestContract(unittest.TestCase):
     def test_backend_continuation_gates_and_identity(self):
         base=Path(__file__).resolve().parents[1]
         svc=(base/"service-candidate/src/org/ooonana/eink/backend/EpdcService.java").read_text()
-        for marker in ("DEPLOYMENT_APPROVED=false;","OWNER_AUTHORIZATION_IMPLEMENTED=false;","APPROVED_INCREMENTAL=\"\";","RuntimeEvidence.verify(RuntimeEvidence.UNAVAILABLE","budget.beginRecovery()"):
+        for marker in ("DEPLOYMENT_APPROVED=false;","OWNER_AUTHORIZATION_IMPLEMENTED=false;","APPROVED_INCREMENTAL=\"\";","RuntimeEvidence.verify(bootEvidence","budget.beginRecovery()"):
             self.assertIn(marker,svc)
         self.assertNotIn("EpdcProtocol.GRANT",svc)
         self.assertIn("static String grantLocal",svc)
@@ -155,3 +155,16 @@ class ManifestContract(unittest.TestCase):
         self.assertIn("PlatformPort.UNAVAILABLE",svc)
         self.assertIn("RuntimeEvidence.UNAVAILABLE",svc)
         self.assertIn("r.fullRefresh()",svc)
+
+    def test_boot_receipt_independent_of_event_channel(self):
+        base=Path(__file__).resolve().parents[1]
+        helper=base/"service-candidate/src/org/ooonana/eink/backend"
+        svc=(helper/"EpdcService.java").read_text()
+        self.assertIn("bootEvidence=RuntimeEvidence.UNAVAILABLE",svc)
+        self.assertIn("PlatformPort.UNAVAILABLE",svc)
+        provider=(helper/"BootReceiptProvider.java").read_text()
+        for marker in ("O_NOFOLLOW","publisherApproved","st_uid==0","BootEvidence.parse"):
+            self.assertIn(marker,provider)
+        port=(helper/"PlatformBinderPort.java").read_text()
+        self.assertIn("bootEvidence.observe()",port)
+        self.assertNotIn("LocalRuntimeEvidence.verify(context,receipt",port)

@@ -44,7 +44,7 @@ public final class ForegroundPlanner {
         }
         if(revokedDuringRequest){revokedDuringRequest=false;return active?request(Kind.RESTORE,null):none();}
         try{StateCodec.packageKey(packageName);}catch(IllegalArgumentException e){candidate=null;candidatePolicy=null;return active?request(Kind.RESTORE,null):none();}
-        if(desired==null){candidate=null;candidatePolicy=null;return active?request(Kind.RESTORE,null):none();}
+        if(desired==null)return uncertain();
         if(!packageName.equals(candidate)||!desired.equals(candidatePolicy)){
             candidate=packageName;candidatePolicy=desired;candidateSince=now;return none();
         }
@@ -58,6 +58,13 @@ public final class ForegroundPlanner {
         if(!enabled||lastEvent<0)return none();
         if(now<lastEvent||now-lastEvent>MAX_AGE_MS){candidate=null;candidatePolicy=null;if(pending){revokedDuringRequest=true;return none();}if(active)return request(Kind.RESTORE,null);}
         return none();
+    }
+    /** Ambiguous focus or expired observation restores baseline, not owner consent. */
+    public Decision uncertain(){
+        if(failed)return new Decision(Kind.BLOCKED,null);
+        candidate=null;candidatePolicy=null;
+        if(pending){revokedDuringRequest=true;return none();}
+        return active?request(Kind.RESTORE,null):none();
     }
     public Decision stop(){
         enabled=false;candidate=null;candidatePolicy=null;

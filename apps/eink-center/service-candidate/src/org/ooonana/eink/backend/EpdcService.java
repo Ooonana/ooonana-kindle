@@ -52,6 +52,7 @@ public final class EpdcService extends Service {
     private final Runnable leaseExpired=()->revokeAndRecover();
     private volatile boolean recoveryRequested;
     private final PlatformPort platform=PlatformPort.UNAVAILABLE;
+    private final RuntimeEvidence.Provider bootEvidence=RuntimeEvidence.UNAVAILABLE;
     private volatile PlatformRuntime runtime;
     private boolean automaticOperation;
     static boolean ownerInterfaceAvailable(){EpdcService s=live;return s!=null&&!s.closed&&s.deploymentVerified();}
@@ -178,7 +179,7 @@ public final class EpdcService extends Service {
     }
     // No approved trusted runtime boot/domain evidence provider exists yet. Fail closed.
     // Do not replace this with a client-supplied value or compiled expected hash.
-    private CandidateIdentity observedIdentity(){return RuntimeEvidence.verify(RuntimeEvidence.UNAVAILABLE,APPROVED_BUILD_FINGERPRINT,APPROVED_INCREMENTAL,APPROVED_POLICY_ID,APPROVED_SIGNER_SHA256);}
+    private CandidateIdentity observedIdentity(){return RuntimeEvidence.verify(bootEvidence,APPROVED_BUILD_FINGERPRINT,APPROVED_INCREMENTAL,APPROVED_POLICY_ID,APPROVED_SIGNER_SHA256);}
     private long lastRequest;
     private final PropertyTransaction tx=new PropertyTransaction(new PropertyTransaction.Transport(){
         public String read(Policy.Field f) throws Exception { return command("/system/bin/getprop",Policy.PREFIX+f.key); }
@@ -191,7 +192,8 @@ public final class EpdcService extends Service {
             if(budget.recovering()){
                 if(!OwnerSession.permitsRecovery(actual,journal().getString("build",null),true))
                     throw new SecurityException("Recovery identity changed");
-            }else if(closed||!interactive()||session.challenge()<0||!ownerSession.permits(actual,SystemClock.elapsedRealtime(),automaticOperation))
+            }else if(closed||!interactive()||session.challenge()<0||!ownerSession.permits(actual,SystemClock.elapsedRealtime(),automaticOperation)||
+                    (automaticOperation&&(runtime==null||!runtime.freshForeground())))
                 throw new SecurityException("Owner grant revoked or expired");
             command("/system/bin/setprop",Policy.PREFIX+f.key,value);
         }
@@ -266,7 +268,8 @@ public final class EpdcService extends Service {
         // Recovery must not be delayed by forward-write rate limits or expired consent.
         if(op==EpdcProtocol.APPLY||op==EpdcProtocol.FULL_REFRESH){
             if(closed||!interactive()||session.challenge()<0)return "Session closed or screen asleep";
-            if(!ownerSession.permits(observedIdentity(),now,automaticOperation))return "Owner authorization unavailable";
+            if(!ownerSession.permits(observedIdentity(),now,automaticOperation)||
+               (automaticOperation&&(runtime==null||!runtime.freshForeground())))return "Owner authorization or fresh foreground unavailable";
             if(lastRequest!=0&&now-lastRequest<1000)return "Rate limited";
             lastRequest=now;budget.beginForward();
         }else if(op==EpdcProtocol.RESTORE)budget.beginRecovery();

@@ -14,6 +14,7 @@ import android.os.Handler;
 import org.ooonana.eink.CandidateIdentity;
 import org.ooonana.eink.PlatformEvidence;
 import org.ooonana.eink.Policy;
+import org.ooonana.eink.RuntimeEvidence;
 
 /** Proposed backend-side connector, not selected by the service. All endpoint
  * pins are required; no discovery/fallback and no public service registration. */
@@ -24,14 +25,15 @@ final class PlatformBinderPort implements PlatformPort {
     private final Context context;private final Handler handler;private final ComponentName component;
     private final String signer,permission,policy,contexts,system,entry;
     private final Assignments assignments;
+    private final RuntimeEvidence.Provider bootEvidence;
     private volatile IBinder peer;private volatile long epoch;private volatile String nonce;
-    private volatile PlatformEvidence proof;private volatile Events listener;private PlatformBinderReceiver receiver;
+    private volatile Events listener;private PlatformBinderReceiver receiver;
     private boolean bound;private long generation;
     private final IBinder.DeathRecipient death;
     PlatformBinderPort(Context context,Handler handler,ComponentName component,String signer,String permission,
-                       String policy,String contexts,String system,String entry,Assignments assignments){
+                       String policy,String contexts,String system,String entry,Assignments assignments,RuntimeEvidence.Provider bootEvidence){
         this.context=context;this.handler=handler;this.component=component;this.signer=signer;this.permission=permission;
-        this.policy=policy;this.contexts=contexts;this.system=system;this.entry=entry;this.assignments=assignments;
+        this.policy=policy;this.contexts=contexts;this.system=system;this.entry=entry;this.assignments=assignments;this.bootEvidence=bootEvidence;
         this.death=()->this.handler.post(this::lost);
     }
     private boolean sha(String s){return s!=null&&s.matches("[0-9a-f]{64}");}
@@ -61,9 +63,9 @@ final class PlatformBinderPort implements PlatformPort {
             if(!bound||peer!=null||!component.equals(name)){lost();return;}
             try{
                 int uid=approvedUid();if(generation==Long.MAX_VALUE)throw new SecurityException("Epoch exhausted");
-                epoch=++generation;nonce=java.util.UUID.randomUUID().toString();peer=binder;proof=null;
+                epoch=++generation;nonce=java.util.UUID.randomUUID().toString();peer=binder;
                 receiver=new PlatformBinderReceiver(uid,epoch,nonce,new PlatformBinderReceiver.Sink(){
-                    public void evidence(PlatformEvidence p){if(p.epoch==epoch&&p.nonce.equals(nonce)&&peer!=null)proof=p;}
+                    public void evidence(PlatformEvidence p){/* Legacy callback is not boot authority. */}
                     public void foreground(long g,long time,String pkg,boolean awake){Events l=listener;if(l!=null)l.foreground(g,time,pkg,awake);}
                     public void lost(long g){handler.post(()->{if(g==epoch)PlatformBinderPort.this.lost();});}
                     public void refreshAccepted(long g,long id,int m,boolean ok){Events l=listener;if(l!=null)l.refreshAccepted(g,id,m,ok);}
@@ -84,10 +86,10 @@ final class PlatformBinderPort implements PlatformPort {
         }finally{data.recycle();}
     }
     CandidateIdentity identity(){
-        IBinder p=peer;PlatformEvidence receipt=proof;long g=epoch;String n=nonce;
+        IBinder p=peer;long g=epoch;
         if(p==null||!p.isBinderAlive())return null;
-        CandidateIdentity actual=LocalRuntimeEvidence.verify(context,receipt,true,n,g,policy,contexts,system,entry);
-        return p==peer&&g==epoch?actual:null;
+        CandidateIdentity actual;try{actual=bootEvidence.observe();}catch(Exception e){return null;}
+        return p==peer&&g==epoch&&actual!=null&&actual.valid()?actual:null;
     }
     public long epoch(){return epoch;}
     public boolean authorized(CandidateIdentity id){CandidateIdentity actual=identity();return id!=null&&actual!=null&&id.journalIdentity().equals(actual.journalIdentity());}
@@ -98,7 +100,7 @@ final class PlatformBinderPort implements PlatformPort {
     public void cancelRefresh(long g,long id)throws Exception{if(g==epoch&&id>0&&peer!=null)send(CANCEL,id,null);}
     void close(){try{if(peer!=null)send(UNREGISTER,0,null);}catch(Exception ignored){}lost();}
     private void lost(){
-        long old=epoch;Events l=listener;listener=null;IBinder p=peer;peer=null;proof=null;epoch=0;nonce=null;
+        long old=epoch;Events l=listener;listener=null;IBinder p=peer;peer=null;epoch=0;nonce=null;
         if(receiver!=null){receiver.close();receiver=null;}
         if(p!=null)try{p.unlinkToDeath(death,0);}catch(java.util.NoSuchElementException ignored){}
         if(bound){bound=false;try{context.unbindService(connection);}catch(IllegalArgumentException ignored){}}

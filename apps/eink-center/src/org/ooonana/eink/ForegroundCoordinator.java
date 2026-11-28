@@ -29,6 +29,7 @@ public final class ForegroundCoordinator {
         dispatch(planner.observe(now,eventTime,pkg,desired,sourceAuthorized,awake));
     }
     public synchronized void tick(long now,boolean ownerGrant){if(!blocked)dispatch(ownerGrant?planner.tick(now):planner.stop());}
+    public synchronized void uncertain(){if(!blocked)dispatch(planner.uncertain());}
     public synchronized void revoke(){if(!blocked)dispatch(planner.stop());}
     public synchronized boolean acknowledge(long id,boolean success,Policy actual,long now){
         if(id<=0||id!=pendingId)return false;

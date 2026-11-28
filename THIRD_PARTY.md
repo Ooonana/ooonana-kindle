@@ -9,15 +9,17 @@
 | Android 开源项目（AOSP） | `android-8.1.0_r81` | 以 Apache-2.0 为主，各项目以自己的 `NOTICE` 为准 | https://android.googlesource.com ，加上 `patches/aosp-*` |
 | 内核模块（随镜像安装在 `/vendor/lib/modules`） | Lab126 Linux 3.0.35（固件 5.16.2.1.1 的 GPL 源码） | GPL-2.0-only | Amazon 的 GPL 源码包，加上 `patches/android-core` |
 | EinkBro | 16.7.1，未修改 | GPL-3.0-or-later | https://github.com/plateaukao/einkbro ，标签 `v16.7.1` |
-| Android System WebView（Chromium） | 128.0.6613.88，未修改的 AOSP 预编译件 | BSD-3-Clause 等；Blink 为 LGPL-2.1 | Chromium 128.0.6613.88；LGPL 部分随发行提供完整源码 |
-| Noto Emoji（单色，装在 `/system/fonts`，替代 AOSP 的彩色版） | google/fonts `8b0a1d0f` 的 `ofl/notoemoji/NotoEmoji[wght].ttf`，未修改 | OFL-1.1 | https://github.com/google/fonts ；`device/amazon/pw3/emoji/PW3-SOURCE.md` |
+| Android System WebView（Chromium） | 128.0.6613.88，未修改的 AOSP 预编译件 | BSD-3-Clause 等；Blink 为 LGPL-2.1 | Chromium 128.0.6613.88；计划在 `SOURCES.md` 中提供源码书面要约（见下文），尚未验证实际源码交付或 LGPL 合规 |
+| Noto Emoji（单色，装在 `/system/fonts`，替代 AOSP 的彩色版） | google/fonts `8b0a1d0f` 的 `ofl/notoemoji/NotoEmoji[wght].ttf` 为未修改的输入；安装的字体已添加 cmap format 14 变体序列表 | OFL-1.1；适用的 Unicode 数据声明 | https://github.com/google/fonts ；`device/amazon/pw3/emoji/PW3-SOURCE.md` |
 | 拼音输入法（AOSP PinyinIME） | `49aebad1`，已修改 | Apache-2.0 | `device/amazon/pw3/apps/PinyinIME` |
 | 拼音词库 | 由 AOSP 词表和 rime-ice `da1fbe60` 生成 | GPL-3.0-only | https://github.com/iDvel/rime-ice ；生成方法 `tools/pinyin-dict/` |
 | SwiftShader / Subzero | AOSP 8.1 自带 | Apache-2.0；Subzero 为 NCSA | AOSP `external/swiftshader`，加上 `patches/aosp-swiftshader` |
 | 休眠画面插图 | GPT 图像模型生成（2026-10-15） | Apache-2.0，随本项目；生成结果的权利归使用者（OpenAI 使用条款） | `device/amazon/pw3/sleep/` |
 | 首页五个图标（Material Symbols） | `@material-symbols/svg-400` 0.37.0 的五个实心图标，未修改；放进黑色圆角底块转成 VectorDrawable | Apache-2.0 | https://registry.npmjs.org/@material-symbols/svg-400 ；`device/amazon/pw3/launcher-icons/PW3-SOURCE.md` |
 
-镜像里"设置 > 关于 > 法律信息"列出每个文件的许可。
+镜像里"设置 > 关于 > 法律信息"展示打包的许可声明；其完整性仍须与实际安装文件清单核对。
+
+Noto Emoji 的转换使用 AOSP `external/unicode` 修订 `1d15b7695581bf8fca39b4486615b014e7b72ce6` 中的 Emoji 5.0 数据（`emoji-variation-sequences.txt`）。仓库中的字体 `NOTICE` 与锁定的上游 OFL 声明一致。生成的字体及相关文档须保留适用的 Unicode 版权及许可声明，并说明转换内容。实际生成字体与这些声明一同打包的情况仍待验证。
 
 ## 入口（`Readom.sh`）
 
@@ -63,11 +65,11 @@
 
 ## 源码提供
 
-- 每个 GitHub Release 附上镜像里全部 copyleft 文件的源码，由 `tools/collect-copyleft-sources.py` 从镜像的 NOTICE 逐个文件追溯生成，并核对就是构建用的那份（`docs/design/release-build.md`「随发行附源码」）：
+- 计划中的发行源码包由 `tools/collect-copyleft-sources.py` 从镜像的 NOTICE 逐个文件追溯生成，并核对就是构建用的那份（`docs/design/release-build.md`「随发行附源码」）：
   - AOSP 项目源码包；
   - 亚马逊内核源码原样；
   - EinkBro、rime-ice 的上游源码（`device/amazon/pw3/apps/sources.json`）；
   - `SOURCES.md`：每个文件对应的源码。
 - 本仓库在发行标签下的内容（补丁、配置、构建脚本、交接模块）是上述源码的其余部分。
-- Chromium 源码包 6.7 GB，超过 GitHub 单个文件的上限，改用书面要约（有效期至少三年），写在 `SOURCES.md` 里。
+- WebView 源码清单记录了 6.7 GB 的 Chromium 源码包，计划在 `SOURCES.md` 中提供有效期至少三年的书面要约，而非随附该压缩包。这仅是拟定的交付方式，并非实际履约、二进制与源码及构建过程准确对应，或满足适用的 LGPL 重新链接、修改及逆向工程条件的证明。再分发前须核实上述要求及完整的安装文件与许可声明清单；本文不代表发行许可审查已通过。
 - 构建工具链：AOSP `arm-linux-androideabi-4.9`（`0390252b`），musl 1.2.5，构建虚拟机 Ubuntu 22.04。

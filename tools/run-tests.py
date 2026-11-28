@@ -153,6 +153,7 @@ TESTS = [
     ('public-workflow-contract', 'python', ['tools/tests/test_public_workflow_contract.py'], False),
     ('reviewed-apk-contract', 'python', ['tools/tests/test_reviewed_apk_contract.py'], False),
     ('apk-java8-compiler-contract', 'python', ['tools/tests/test_apk_java8_compiler_contract.py'], False),
+    ('storage-isolation-research', 'python', ['docs/ooonana/research/phase5/storage-isolation/test_semantic_storage.py'], False),
     ('broker-compile-contract', 'python', ['tools/tests/test_broker_compile_contract.py'], False),
     ('preinit-pack', 'python', ['tools/preinit-pack/tests/test_pack.py'], False),
     ('adbd-functions', 'python', ['tools/kernel-hardware/tests/test_adbd.py'], False),

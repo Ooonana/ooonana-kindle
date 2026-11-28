@@ -63,6 +63,18 @@ jobs:
       - name: Run the host tests
         run: python3 tools/run-tests.py --cc gcc --cxx g++ --zstd-archive "$RUNNER_TEMP/zstd.tar.gz"
 
+      # Detached storage research: compile disposable policy fixtures only.
+      # No policy load, device access, production policy or runtime grant.
+      - name: Storage research compiled SETools fixtures
+        if: ${{ hashFiles('docs/ooonana/research/phase5/storage-isolation/test_semantic_storage.py') != '' }}
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=1 update
+          sudo apt-get -o Acquire::Retries=1 install -y --no-install-recommends checkpolicy setools
+          dpkg-query -W checkpolicy setools python3-setools
+          /usr/bin/python3 docs/ooonana/research/phase5/storage-isolation/test_semantic_storage.py --real-policy
+
       - name: Team 3 baseline verifier synthetic checks
         timeout-minutes: 1
         run: python3 docs/ooonana/baseline/verify.py self-check

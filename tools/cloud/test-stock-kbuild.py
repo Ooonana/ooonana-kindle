@@ -11,7 +11,11 @@ cfg={"CONFIG_MODULES":"y","CONFIG_PREEMPT":"y","CONFIG_MODULE_UNLOAD":"y","CONFI
 abi={"vermagic":"3.0.35-lab126 preempt mod_unload modversions ARMv7 ","versions":{"module_layout":0x12345678}}
 exports=s.symvers("0x12345678\tmodule_layout\tvmlinux\tEXPORT_SYMBOL\n")
 s.verify_abi(abi,cfg,cfg,exports,"3.0.35-lab126")
-cases=[lambda:s.verify_abi(abi,cfg,cfg,exports,"3.0.35-other"),
+header="\n".join("#define "+k+" 1" for k,v in cfg.items() if v=="y")
+s.verify_autoconf(cfg,header)
+cases=[lambda:s.verify_autoconf(cfg,header+"\n#define CONFIG_SMP 1"),
+       lambda:s.verify_autoconf(cfg,header.replace("#define CONFIG_PREEMPT 1","")),
+       lambda:s.verify_abi(abi,cfg,cfg,exports,"3.0.35-other"),
        lambda:s.verify_abi(abi,cfg,dict(cfg,CONFIG_PREEMPT="n"),exports,"3.0.35-lab126"),
        lambda:s.verify_abi(abi,cfg,cfg,{"module_layout":0},"3.0.35-lab126"),
        lambda:s.verify_abi(dict(abi,versions={}),cfg,cfg,exports,"3.0.35-lab126"),

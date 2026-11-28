@@ -3,7 +3,7 @@ name: Phase 5 static intake fixtures
 on:
   push:
     branches: [team/phase5-build]
-    paths: ['tools/cloud/verify-stock-kbuild.py','tools/cloud/test-stock-kbuild.py','tools/cloud/capture-kernel-footprint.py','tools/cloud/test-capture-kernel-footprint.py','.github/workflows/phase5-static-intake.yml','.github/workflows/team-cloud-build.yml']
+    paths: ['tools/cloud/diagnose-compiler-archive.py','tools/cloud/compiler-tree-inventory.json','tools/cloud/test-compiler-tree.py','tools/cloud/verify-stock-kbuild.py','tools/cloud/test-stock-kbuild.py','tools/cloud/capture-kernel-footprint.py','tools/cloud/test-capture-kernel-footprint.py','.github/workflows/phase5-static-intake.yml','.github/workflows/team-cloud-build.yml']
 permissions:
   contents: read
 jobs:
@@ -17,6 +17,7 @@ jobs:
       - name: Offline synthetic fixtures only
         run: |
           set -euo pipefail
+          python3 tools/cloud/test-compiler-tree.py
           python3 tools/cloud/test-capture-kernel-footprint.py
           python3 tools/cloud/test-stock-kbuild.py
           bash -n tools/cloud/kernel-stage.sh tools/cloud/compiler-preflight.sh

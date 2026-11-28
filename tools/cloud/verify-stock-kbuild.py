@@ -80,6 +80,12 @@ def config(text):
     return {k:v for line in text.splitlines() if line.startswith("CONFIG_") and "=" in line
             for k,v in [line.split("=",1)]}
 
+def verify_autoconf(cfg,header):
+    flags=("CONFIG_MODULES","CONFIG_SMP","CONFIG_PREEMPT","CONFIG_MODULE_UNLOAD","CONFIG_MODVERSIONS")
+    for flag in flags:
+        definitions=re.findall(r"^#define[ \t]+"+flag+r"[ \t]+([^\n]+)$",header,re.M)
+        need(definitions==(["1"] if cfg.get(flag)=="y" else []),"stale generated autoconf flag: "+flag)
+
 def verify_abi(abi, cfg, generated, exports, release):
     flags={"CONFIG_SMP":"SMP","CONFIG_PREEMPT":"preempt","CONFIG_MODULE_UNLOAD":"mod_unload","CONFIG_MODVERSIONS":"modversions"}
     words=abi["vermagic"].split()
@@ -112,6 +118,7 @@ def main():
     need(release==profile["stock_kernel_release"],"stock release mismatch")
     need('#define UTS_RELEASE "'+release+'"' in files["include/generated/utsrelease.h"].read_text().splitlines(),"generated release mismatch")
     cfg=config(files[".config"].read_text());generated=config(files["include/config/auto.conf"].read_text())
+    verify_autoconf(cfg,files["include/generated/autoconf.h"].read_text())
     exports=symvers(files["Module.symvers"].read_text())
     extracted,_=b.extract(a.reference_launcher)
     original=extracted["pw3_first_kernel.ko"]

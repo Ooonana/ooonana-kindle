@@ -152,6 +152,7 @@ TESTS = [
     ('private-data-scanner', 'python', ['tools/tests/test_private_data_scanner.py'], False),
     ('public-workflow-contract', 'python', ['tools/tests/test_public_workflow_contract.py'], False),
     ('reviewed-apk-contract', 'python', ['tools/tests/test_reviewed_apk_contract.py'], False),
+    ('apk-java8-compiler-contract', 'python', ['tools/tests/test_apk_java8_compiler_contract.py'], False),
     ('preinit-pack', 'python', ['tools/preinit-pack/tests/test_pack.py'], False),
     ('adbd-functions', 'python', ['tools/kernel-hardware/tests/test_adbd.py'], False),
     ('allocation-ranges', 'c', ['-Iboot/handoff', 'boot/handoff/tests/test-allocation-ranges.c',

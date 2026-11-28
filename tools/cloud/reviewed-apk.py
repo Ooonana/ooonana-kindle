@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import sys
 import xml.etree.ElementTree as ET
 
@@ -107,6 +108,31 @@ def ordinary_manifest(path,app):
         filters.append((actions[0],frozenset(categories)))
     need(len(filters)==len(set(filters)) and set(filters)==FILTERS[app],"activity filter contract")
 
+def compile_pinned_backend(source,sdk,jdk,actual):
+    # The immutable Team5 adapter is still hash-verified; mirror its exact
+    # source groups, but use the shared locked compiler instead of its old
+    # android.jar-only javac commands. No packaging or persistent output.
+    shared_names=("Policy","PropertyTransaction","RecoveryEpoch","CandidateIdentity","OwnerSession",
+                  "RollbackBudget","AsyncOperation","RuntimeEvidence","RecoveryRecord","SessionFence",
+                  "PlatformEvidence","BootEvidence","FocusFence","ReadingWatch","StateCodec",
+                  "EpdcProtocol","ForegroundPlanner","ForegroundCoordinator","CompositorRefreshBridge",
+                  "RefreshCompletion")
+    client=sorted((source/"src").rglob("*.java"))
+    wire=sorted((source/"platform-contract/src").rglob("*.java"))
+    backend=sorted((source/"service-candidate/src").rglob("*.java"))
+    shared=[source/"src/org/ooonana/eink"/(n+".java") for n in shared_names]
+    need(bool(client) and bool(backend) and len(wire)==2 and
+         all(p.is_file() and p.resolve()==p for p in client+wire+backend+shared),"backend compile closure")
+    with tempfile.TemporaryDirectory(prefix="reviewed-backend-compile-") as tmp:
+        w=Path(tmp)
+        boot,empty,stubs,compiler=apk.prepare_java8(sdk,jdk,actual,w/"compiler")
+        for name,inputs in (("client",client),("backend",shared+wire+backend)):
+            out=w/name; out.mkdir()
+            classes=apk.compile_java8(jdk,boot,empty,out,inputs,stubs)
+            compiler[name]={"sources":{p.relative_to(source).as_posix():apk.sha(p) for p in inputs},
+                            "classes":classes}
+    return compiler
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--app",choices=TARGETS,required=True)
@@ -132,12 +158,12 @@ def main():
         env=dict(os.environ,JAVA_HOME=str(a.jdk),PATH=str(a.jdk/"bin")+":"+os.environ["PATH"],
                  ANDROID_SDK_ROOT=str(a.sdk),APPROVED_ANDROID_JAR_SHA256=actual["android_jar_sha256"])
         apk.run(*host,env=env)
-        apk.run("bash",script,env=env)
+        compiler=compile_pinned_backend(source,a.sdk,a.jdk,actual)
         need(verify_backend_closure(source)==closure and not a.output.exists(),"compile-only source/output changed")
         print("REVIEWED_BACKEND_COMPILE_ONLY_PASS "+json.dumps({
               "source_commit":sha,"build_driver_commit":os.environ["GITHUB_SHA"],
               "sdk_lock_sha256":a.lock,"android_jar_sha256":actual["android_jar_sha256"],
-              "canonical_backend_blobs":closure,"apk_created":False,"hardware_verified":False,
+              "canonical_backend_blobs":closure,"compiler":compiler,"apk_created":False,"hardware_verified":False,
               "production_authorized":False},sort_keys=True))
         return
     ordinary_manifest(source/"AndroidManifest.xml",a.app)

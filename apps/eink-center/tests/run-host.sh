@@ -15,6 +15,7 @@ java -cp "$tmp" org.ooonana.eink.ProcessRecoveryTest
 java -cp "$tmp" org.ooonana.eink.PlatformLifecycleTest
 java -cp "$tmp" org.ooonana.eink.BootLifetimeTest
 java -cp "$tmp" org.ooonana.eink.ReadingContinuityTest
+bash platform-contract/run-host.sh
 bash -n service-candidate/check-api27.sh
 python3 -B -m unittest discover -s tests -p 'test_*.py' -v
 python3 -B tools/adb_policy.py profiles | diff -u "$tmp/profiles" -

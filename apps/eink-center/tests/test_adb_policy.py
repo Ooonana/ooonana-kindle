@@ -193,8 +193,11 @@ class ManifestContract(unittest.TestCase):
         helper=base/"service-candidate/src/org/ooonana/eink/backend"
         port=(helper/"PlatformBinderPort.java").read_text()
         self.assertIn("ORDERED_FOCUS_APPROVED=false;",port)
-        self.assertIn("control.v2",port)
-        self.assertIn("events.v2",(helper/"PlatformBinderReceiver.java").read_text())
+        wire=(base/"platform-contract/src/org/ooonana/platform/epdc/wire/BrokerWire.java").read_text()
+        self.assertIn("control.v2",wire)
+        self.assertIn("events.v2",wire)
+        self.assertIn("BrokerWire.writeControl",port)
+        self.assertIn("BrokerWire.readEvent",(helper/"PlatformBinderReceiver.java").read_text())
         events=(helper/"PlatformEvents.java").read_text()
         self.assertIn("watch.accept(sequence,request,time",events)
         self.assertIn("port.requestFocus(epoch,ticket)",events)
@@ -219,3 +222,11 @@ class ManifestContract(unittest.TestCase):
         self.assertIn("expected!=peer||generation!=epoch",signal)
         self.assertLess(signal.index("l.lost(generation)"),signal.index("handler.post("))
         self.assertIn("watch.close();sink.invalidateForward();handler.post",(helper/"PlatformEvents.java").read_text())
+
+    def test_shared_platform_codec_compilation_scope(self):
+        base=Path(__file__).resolve().parents[1]
+        wire=base/"platform-contract"
+        self.assertTrue((wire/"tests/BrokerWireTest.java").is_file())
+        self.assertIn("bash platform-contract/run-host.sh",(base/"tests/run-host.sh").read_text())
+        self.assertIn('"${wire[@]}"',(base/"service-candidate/check-api27.sh").read_text())
+        self.assertFalse(list((base/"src").rglob("BrokerWire.java")))

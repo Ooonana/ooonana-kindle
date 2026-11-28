@@ -11,6 +11,9 @@ import android.content.pm.ServiceInfo;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.os.Handler;
+import org.ooonana.platform.epdc.wire.BrokerWire;
+import org.ooonana.platform.epdc.wire.AndroidParcelWire;
+import static org.ooonana.platform.epdc.wire.BrokerWire.*;
 import org.ooonana.eink.CandidateIdentity;
 import org.ooonana.eink.Policy;
 import org.ooonana.eink.RuntimeEvidence;
@@ -19,8 +22,6 @@ import org.ooonana.eink.RuntimeEvidence;
  * pins are required; no discovery/fallback and no public service registration. */
 final class PlatformBinderPort implements PlatformPort {
     interface Assignments { Policy get(String pkg) throws Exception; }
-    private static final String DESCRIPTOR="org.ooonana.platform.epdc.control.v2";
-    private static final int REGISTER=1,UNREGISTER=2,REFRESH=3,CANCEL=4,SAMPLE=5;
     // No approved ordered producer or broker exists yet.
     private static final boolean ORDERED_FOCUS_APPROVED=false;
     private final Context context;private final Handler handler;private final ComponentName component;
@@ -83,8 +84,8 @@ final class PlatformBinderPort implements PlatformPort {
     private void send(int code,long request,IBinder callback)throws Exception{
         IBinder target=peer;if(target==null)throw new SecurityException("Disconnected platform");
         Parcel data=Parcel.obtain();try{
-            data.writeInterfaceToken(DESCRIPTOR);data.writeLong(epoch);data.writeString(nonce);
-            if(code==REGISTER)data.writeStrongBinder(callback);else if(code==REFRESH||code==CANCEL||code==SAMPLE)data.writeLong(request);
+            BrokerWire.writeControl(new AndroidParcelWire(data),new BrokerWire.Control<>(code,new BrokerWire.Header(epoch,nonce),request,callback));
+            if(data.dataSize()>MAX_BYTES)throw new SecurityException("Oversize control parcel");
             if(!target.transact(code,data,null,IBinder.FLAG_ONEWAY))throw new SecurityException("Unsupported platform request");
         }finally{data.recycle();}
     }

@@ -15,6 +15,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/client" "$tmp/backend"
 mapfile -t client < <(find src -type f -name '*.java' | LC_ALL=C sort)
+mapfile -t wire < <(find platform-contract/src -type f -name '*.java' | LC_ALL=C sort)
+[[ ${#wire[@]} -eq 2 ]]
 mapfile -t backend < <(find service-candidate/src -type f -name '*.java' | LC_ALL=C sort)
 [[ ${#client[@]} -gt 0 && ${#backend[@]} -gt 0 ]]
 shared=()
@@ -22,5 +24,5 @@ for n in Policy PropertyTransaction RecoveryEpoch CandidateIdentity OwnerSession
     shared+=("src/org/ooonana/eink/$n.java")
 done
 "$JAVA_HOME/bin/javac" -encoding UTF-8 -source 8 -target 8 -bootclasspath "$jar" -d "$tmp/client" "${client[@]}"
-"$JAVA_HOME/bin/javac" -encoding UTF-8 -source 8 -target 8 -bootclasspath "$jar" -d "$tmp/backend" "${shared[@]}" "${backend[@]}"
-echo "API27_COMPILE_ONLY_PASS client_sources=${#client[@]} backend_sources=${#backend[@]} shared_sources=${#shared[@]}"
+"$JAVA_HOME/bin/javac" -encoding UTF-8 -source 8 -target 8 -bootclasspath "$jar" -d "$tmp/backend" "${shared[@]}" "${wire[@]}" "${backend[@]}"
+echo "API27_COMPILE_ONLY_PASS client_sources=${#client[@]} backend_sources=${#backend[@]} shared_sources=${#shared[@]} wire_sources=${#wire[@]}"

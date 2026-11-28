@@ -47,7 +47,7 @@ def check():
     endpoint=(ROOT/"docs/ooonana/rom/platform-candidate/Pw3HwcEndpoint.h").read_text()
     rom.need("static bool registered" in endpoint and "(void)s;(void)uid;return false" in endpoint and
              "postMessageAsync(new Work" in endpoint and "IPCThreadState::self()->getCallingUid()" in endpoint and
-             "session_->lost.store(true)" in endpoint and "WaitUpdate" not in endpoint,"private owner-thread capability remains disabled")
+             "session_->lost.exchange(true)" in endpoint and "invalidateEpoch(session->epoch)" in endpoint and "WaitUpdate" not in endpoint,"private owner-thread capability remains disabled")
     helper=(ROOT/"boot/launcher/helper.c").read_text()
     rom.need(helper.index("install_prepare();")<helper.index('"managed_recovery_inhibited"')<
              helper.index("pw3_logs_rotate(") and helper.index("install(); alarm(90);")<

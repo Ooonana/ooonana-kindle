@@ -55,7 +55,7 @@ final class Pw3ForegroundProducer {
         }catch(RuntimeException e){stop();return false;}
     }
     // Can be called under AM lock or on a Binder thread. Coalesce on handler.
-    void changed(){handler.post(change);}
+    void changed(){handler.removeCallbacks(change);handler.post(change);}
     private final Runnable change,confirm;
     private void onChange(){
         if(!live)return;
@@ -81,6 +81,7 @@ final class Pw3ForegroundProducer {
             }
             if(interactive!=pm.isInteractive()||locked!=km.isKeyguardLocked()||
                     !authority.stillAuthorized(epoch,nonce)){stop();return;}
+            if(interactive&&!locked&&!amAwake){stop();return;}
             boolean awake=interactive&&!locked&&amAwake;
             // A real transition with an awake/unlocked screen sends null,true.
             // A positive identity requires the one-shot post-change dwell.
@@ -91,8 +92,11 @@ final class Pw3ForegroundProducer {
     void stop(){
         if(!live)return;
         live=false;handler.removeCallbacks(change);handler.removeCallbacks(confirm);
-        if(registered){registered=false;am.mTaskChangeNotificationController.unregisterTaskStackListener(tasks);}
-        if(receiverRegistered){receiverRegistered=false;context.unregisterReceiver(power);}
-        sink.lost();
+        try{
+            if(registered){registered=false;am.mTaskChangeNotificationController.unregisterTaskStackListener(tasks);}
+        }finally{
+            try{if(receiverRegistered){receiverRegistered=false;context.unregisterReceiver(power);}}
+            finally{sink.lost();}
+        }
     }
 }

@@ -26,17 +26,20 @@ public final class Pw3PlatformBroker extends Service {
     interface Port {
         // Actual independent boot/owner lease, including current screen/lock.
         boolean authorized(int uid,long epoch,String nonce);
-        void subscribe(Pw3PlatformBroker sink);
-        void unsubscribe();
+        // Independently consumed, one-use session admission; returns elapsed expiry or 0.
+        long claimLease(int uid,long epoch,String nonce);
+        void subscribe(Pw3PlatformBroker sink,long epoch,String nonce);
+        void unsubscribe(long epoch,String nonce);
         int refresh(long epoch,long request);
         // 0/1 waiting, 2 submitted, 3 complete, 4 failed; exact uint32 marker.
         int status(long epoch,long request,int[] marker);
         void cancel(long epoch,long request);
     }
-    private final Handler handler=new Handler();
+    private final Handler handler=new Handler(android.os.Looper.getMainLooper());
     private final Port port=null; // deliberately unavailable; not injectable
     private int owner=-1;
-    private long epoch,request,lastRequest,deadline;
+    private long epoch,request,lastRequest,deadline,leaseDeadline;
+    private Runnable leaseExpiry;
     private String nonce;
     private IBinder callback;
     private IBinder.DeathRecipient death;
@@ -58,7 +61,8 @@ public final class Pw3PlatformBroker extends Service {
         }catch(Exception e){return false;}
     }
     private boolean authorized(int uid,long g,String challenge){
-        return port!=null&&approvedCaller(uid)&&port.authorized(uid,g,challenge);
+        return port!=null&&approvedCaller(uid)&&port.authorized(uid,g,challenge)&&
+                (callback==null||SystemClock.elapsedRealtime()<leaseDeadline);
     }
     @Override public IBinder onBind(Intent intent){return port==null?null:control;}
     private final Binder control=new Binder(){
@@ -81,9 +85,14 @@ public final class Pw3PlatformBroker extends Service {
     private void dispatch(int uid,long g,String n,int code,IBinder cb,long id){
         if(code==1){
             if(callback!=null||!authorized(uid,g,n))return;
-            owner=uid;epoch=g;nonce=n;callback=cb;lastRequest=0;
+            long now=SystemClock.elapsedRealtime();
+            long expires=port.claimLease(uid,g,n);
+            if(expires<=now)return;
+            owner=uid;epoch=g;nonce=n;callback=cb;lastRequest=0;leaseDeadline=expires;
+            leaseExpiry=()->{if(callback==cb&&epoch==g&&n.equals(nonce))closeSession();};
+            handler.postDelayed(leaseExpiry,expires-now);
             death=()->handler.post(()->{if(callback==cb)closeSession();});
-            try{cb.linkToDeath(death,0);port.subscribe(this);}
+            try{cb.linkToDeath(death,0);port.subscribe(this,g,n);}
             catch(Exception e){closeSession();}
             return;
         }
@@ -110,15 +119,17 @@ public final class Pw3PlatformBroker extends Service {
     }
     // Called only by future authenticated internal platform port, never the
     // public Binder. No package identity is inferred from screen state.
-    void observed(long time,String pkg,boolean awake){
+    void observed(long g,String n,long time,String pkg,boolean awake){
         handler.post(()->{
-            if(callback==null)return;
+            if(callback==null||g!=epoch||n==null||!n.equals(nonce))return;
             long now=SystemClock.elapsedRealtime();
             if(!authorized(owner,epoch,nonce)||time<0||time>now||now-time>=2000||
                     !send(2,time,awake?pkg:null,awake)||!awake)closeSession();
         });
     }
-    void sourceLost(){handler.post(this::closeSession);}
+    void sourceLost(long g,String n){handler.post(()->{
+        if(callback!=null&&g==epoch&&n!=null&&n.equals(nonce))closeSession();
+    });}
     private final Runnable checkRefresh=new Runnable(){
         public void run(){
             if(callback==null||request==0)return;
@@ -146,11 +157,13 @@ public final class Pw3PlatformBroker extends Service {
         request=0;acceptedMarker=0;
     }
     private void closeSession(){
+        if(leaseExpiry!=null){handler.removeCallbacks(leaseExpiry);leaseExpiry=null;}
         cancel();
         IBinder old=callback;IBinder.DeathRecipient oldDeath=death;
+        long oldEpoch=epoch;String oldNonce=nonce;
         if(old!=null)send(3,0,null,false,0,false);
-        callback=null;death=null;owner=-1;epoch=0;nonce=null;lastRequest=0;
-        if(port!=null)port.unsubscribe();
+        callback=null;death=null;owner=-1;epoch=0;nonce=null;lastRequest=0;leaseDeadline=0;
+        if(port!=null&&old!=null)port.unsubscribe(oldEpoch,oldNonce);
         if(old!=null&&oldDeath!=null)try{old.unlinkToDeath(oldDeath,0);}catch(java.util.NoSuchElementException ignored){}
     }
     @Override public void onDestroy(){closeSession();super.onDestroy();}

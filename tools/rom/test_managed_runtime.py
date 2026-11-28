@@ -39,7 +39,9 @@ def check():
              "postDelayed(this" not in producer,"candidate producer remains inhibited and event driven")
     broker=(ROOT/"docs/ooonana/rom/platform-candidate/Pw3PlatformBroker.java").read_text()
     rom.need('private final Port port=null' in broker and 'BACKEND_SIGNER=""' in broker and
-             "Binder.getCallingUid()" in broker and "pkgs.length!=1" in broker and "marker[0]!=acceptedMarker" in broker,
+             "Binder.getCallingUid()" in broker and "pkgs.length!=1" in broker and "marker[0]!=acceptedMarker" in broker and
+             "port.claimLease(uid,g,n)" in broker and "handler.postDelayed(leaseExpiry,expires-now)" in broker and
+             "g!=epoch||n==null||!n.equals(nonce)" in broker,
              "broker unavailable and exact peer/marker gates")
     helper=(ROOT/"boot/launcher/helper.c").read_text()
     rom.need(helper.index("install_prepare();")<helper.index('"managed_recovery_inhibited"')<

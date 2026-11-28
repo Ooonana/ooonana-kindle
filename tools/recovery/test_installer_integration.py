@@ -3,10 +3,9 @@
 """Run the actual upstream C installer on isolated generations, never a Kindle."""
 import argparse
 import hashlib
-import os
+import json
 import random
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -16,6 +15,7 @@ sys.path.insert(0, str(ROOT / "installer/install"))
 from test_install import build, store_shim, zstd, Release, Tests, state
 from generation import (storage_plan, publish_fixture, select, uninstall_review)
 from recovery import sha, RESERVE
+from backup import verify_backup
 
 
 def require(ok, message, result=None):
@@ -85,6 +85,18 @@ def main():
             shutil.copyfile(old / name, backup / name)
             require(sha(backup / name) == old_hash[old / name], "backup readback")
 
+        # Synthetic entry, not a real launcher. Backup verifier binds all four members.
+        (backup / "Readom.sh").write_bytes(b"old entry fixture")
+        manifest = tmp / "backup-manifest.json"
+        manifest.write_text(json.dumps({"schema": 1, "data_format": 1, "files": {
+            name: {"bytes": (backup / name).stat().st_size, "sha256": sha(backup / name)}
+            for name in ("system.img", "data.img", "state", "Readom.sh")}}))
+        pin = sha(manifest)
+        restored = tmp / "restored"
+        shutil.copytree(backup, restored)
+        require(verify_backup(backup, manifest, pin, restored, system_size=len(old_system),
+                              data_size=len(empty))["restored_bytes_verified"], "restore readback")
+
         def stage():
             user, work = T.store()
             cand = user / "android"
@@ -112,13 +124,18 @@ def main():
         require(r["exit"] == 0 and r["code"] == 401, "actual E401 gate", r)
         require(sha(cand / "data.img") == old_hash[old / "data.img"], "space failure reset data")
         user, work, cand = stage()
+        r = T.run(new_release, user, work, "online=0",
+                  env={"LD_PRELOAD": str(shim), "PW3_TEST_UNOPENABLE": str(cand / "state")})
+        require(r["exit"] == 0 and r["code"] == 402, "actual E402 state gate", r)
+        require(sha(cand / "data.img") == old_hash[old / "data.img"], "IO failure reset clone")
+        user, work, cand = stage()
         r = T.run(new_release, user, work, "online=0")
         require(r["exit"] == 0 and r["code"] == 0 and r["downloads"] == 0, "offline candidate", r)
         require((cand / "system.img").read_bytes() == new_system, "candidate bytes")
         require(sha(cand / "data.img") == old_hash[old / "data.img"], "candidate clone")
         tx = {"id": "fixture-1", "old_system": old_hash[old / "system.img"],
               "old_data": old_hash[old / "data.img"], "new_system": sha(cand / "system.img"),
-              "initial_data": sha(cand / "data.img"), "backup_pin": sha(backup / "state"),
+              "initial_data": sha(cand / "data.img"), "backup_pin": pin,
               "old_entry": hashlib.sha256(b"old entry fixture").hexdigest(),
               "new_entry": hashlib.sha256(b"new entry fixture").hexdigest(),
               "data_format": 1, "incremental": new_release.incremental}
@@ -150,7 +167,7 @@ def main():
         require(not space["review_only"] and space["retained_image_bytes"] == 2*(512+1792)*(1<<20),
                 "retained capacity")
         require(space["additional_free_required"] > RESERVE + (512+1792)*(1<<20), "clone headroom")
-        print("actual C installer integration: 3 process cuts + resumes, E401 and offline stage; old bytes preserved")
+        print("actual C installer integration: 3 process cuts + resumes, E401/E402 and offline stage; old bytes preserved")
 
 
 if __name__ == "__main__":

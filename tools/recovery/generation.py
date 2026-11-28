@@ -106,6 +106,7 @@ def select(journal_dir, tx, old, new, *, backup_verified, external_floor,
     try:
         count = inspect_journal(journal_dir, tx)
         need(count >= external_floor, "journal regressed")
+        need(old.resolve() != new.resolve(), "generations alias")
         for folder in (old, new):
             need(folder.is_dir() and not folder.is_symlink(), "invalid generation")
         for name, expected in (("system.img", tx["old_system"]), ("data.img", tx["old_data"])):
@@ -118,6 +119,8 @@ def select(journal_dir, tx, old, new, *, backup_verified, external_floor,
         for name in ("system.img", "data.img"):
             p = new / name
             need(p.is_file() and not p.is_symlink(), "candidate missing")
+        for name in ("system.img", "data.img"):
+            need(not (old / name).samefile(new / name), "generation images alias")
         need(sha(new / "system.img") == tx["new_system"], "candidate system mismatch")
         current = sha(new / "data.img")
         if count == 2:

@@ -153,9 +153,9 @@ receipt in fixture is synthetic, not actual stock reboot or app validation.
 Even accepted candidate is retained alongside old generation and backups.
 
 The real C fixture exercises three process exits at system progress cutpoints,
-resumes, an E401 storage gate using existing shim and an offline candidate
+resumes, E401 storage and E402 state-read gates using existing shim and an offline candidate
 stage. It verifies byte preservation of the prior system/data/state and
-protected sentinels. Separately, 48 real-file journal operation exceptions
+protected sentinels. The fixture also verifies an independent-directory backup and restored copy with the existing backup verifier; physical media independence is not established. Separately, 48 real-file journal operation exceptions
 (before/after write, flush, sync, rename, renamed sync and directory sync
 across four phases) exercise selector fail-closed behavior. These are host
 process/exception tests, not power cuts or filesystem durability evidence.

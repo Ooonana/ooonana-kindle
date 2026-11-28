@@ -186,6 +186,44 @@ class Branding(unittest.TestCase):
         self.assertEqual(ops["weread"]["status"], "prepared-source-transform-only")
         self.assertTrue(all(op["gates"] for op in ops.values()))
 
+    def test_installer_geometry_contract(self):
+        from installer_geometry import exact_name, candidate_versions, filename_occurrences, FAILED_CONTROL
+        # Use existing host ruler; no Pillow/reference image download.
+        # load() installs stub PIL modules only in the child process below.
+        code = """
+import sys
+sys.path.insert(0, 'tools/tests')
+sys.path.insert(0, 'docs/ooonana/branding')
+from test_wrap import load, Ruler
+from installer_geometry import exact_name, candidate_versions, filename_occurrences, FAILED_CONTROL
+from pathlib import Path
+rs=load()
+frozen='0f38b4678ad21669dafe2efdd16a80b1dcb8a8ba'
+edit=Path('tools/rom/manifests/alpha-001.json').read_bytes()
+versions=candidate_versions(frozen,edit)
+assert versions==candidate_versions(frozen,edit)
+assert versions['control']!=versions['alpha-001']
+assert candidate_versions('1'*40,edit)!=versions
+assert candidate_versions(frozen,edit+b' ')['alpha-001']!=versions['alpha-001']
+for version in versions.values():
+    name='readom-system-'+version+'.img.zst'
+    manifest={'version':version,'files':{'system':{'name':name,'bytes':195000000}}}
+    assert exact_name(manifest)==name
+    defs=rs.screens(195,name,('型号','model'))
+    assert set(filename_occurrences(defs,name))=={'E201','E202','E302'}
+    assert len(name)<len(FAILED_CONTROL)
+    # Structural ruler test, explicitly NOT actual font geometry.
+    for cjk in (False,True):
+        assert any(FAILED_CONTROL in line and Ruler.textlength(line)>44 for line in rs.wrap(Ruler,FAILED_CONTROL,None,44,cjk))
+        assert all(Ruler.textlength(line)<=44 for line in rs.wrap(Ruler,name,None,44,cjk))
+    manifest['files']['system']['name']=name[:-1]
+    try: exact_name(manifest)
+    except ValueError: pass
+    else: raise AssertionError('filename alias accepted')
+print('INSTALLER_GEOMETRY_CONTRACT_PASS (synthetic ruler only)')
+"""
+        subprocess.run([sys.executable,"-c",code],cwd=ROOT,check=True)
+
     def test_identity_and_art(self):
         identity = json.loads((BRAND / "identity.json").read_text())
         self.assertEqual(identity["product_name"], "Ooonana Kindle")

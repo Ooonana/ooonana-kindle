@@ -27,6 +27,12 @@ jobs:
           ref: 35d0550022a1a3ea3e077b3292065688c90bf98c
           path: work/aosp-policy
           persist-credentials: false
+      - name: Reviewed release extractor
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 34a09ccd82768cd95c7dfbd52a3b4866349c0755
+          path: work/reference-source
+          persist-credentials: false
       - name: Bounded host compiler tools
         run: |
           sudo apt-get update -qq
@@ -40,5 +46,12 @@ jobs:
           /usr/bin/python3 "$d/policy-selection.py" --self-test
           /usr/bin/python3 "$d/certificate-mapping.py"
           /usr/bin/python3 "$d/guarded-contexts.py" --self-test work/aosp-policy/private/property_contexts device/amazon/pw3/sepolicy/property_contexts
-      - name: Compile synthetic policy and direct AOSP source preflight
-        run: /usr/bin/python3 docs/ooonana/research/phase5/compile-preflight.py work/aosp-policy
+      - name: Compile and compare exact released ramdisk policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          curl --proto '=https' --tlsv1.2 -fL --max-time 60 --max-filesize 7828380 -o "$scratch/Readom.sh" https://github.com/hbyxabc/readom/releases/download/v0.1.0/Readom.sh
+          python3 work/reference-source/tools/cloud/reference-bindings.py "$scratch/Readom.sh" "$scratch/bindings"
+          /usr/bin/python3 docs/ooonana/research/phase5/compile-preflight.py work/aosp-policy "$scratch/bindings/public-initramfs.cpio.gz"

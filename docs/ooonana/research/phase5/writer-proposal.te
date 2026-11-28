@@ -5,6 +5,8 @@ type ooonana_epdc_prop, property_type;
 type ooonana_epdc_service, domain;
 app_domain(ooonana_epdc_service)
 set_prop(ooonana_epdc_service, ooonana_epdc_prop)
-get_prop(surfaceflinger, ooonana_epdc_prop)
+# Preserve the original debug_prop read access inherited through domain.
+# No core_property_type membership or broad property write is added.
+get_prop(domain, ooonana_epdc_prop)
 neverallow ooonana_epdc_service { property_type -ooonana_epdc_prop }:property_service set;
 neverallow { domain -init -ooonana_epdc_service } ooonana_epdc_prop:property_service set;

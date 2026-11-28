@@ -137,7 +137,7 @@ def fixture(work):
         compile_cil(f,work/"rejected.bin",reject=True)
     print("EPDC_COMPILED_FIXTURES_PASS 2 binaries / 4 compiler neverallow rejections")
 
-def source_preflight(repo,work):
+def source_preflight(repo,work,ramdisk=None):
     # Direct combined source preflight; NOT the exact Android.mk versioned
     # platform/nonplatform build graph, and not a reconstructed release policy.
     need(cmd("git","-C",repo,"rev-parse","HEAD").decode().strip()==PIN,"AOSP revision")
@@ -165,13 +165,18 @@ def source_preflight(repo,work):
     need(all(sha(Path(f))==h for f,h in hashes.items()),"original source mutated")
     check_scope(work/"base.bin",work/"candidate.bin")
     print("EPDC_SOURCE_PREFLIGHT_PASS (direct combined source only; release equivalence not established)")
+    if ramdisk is not None:
+        import importlib.util
+        spec=importlib.util.spec_from_file_location("semantic_compare",HERE/"semantic-compare.py")
+        audit=importlib.util.module_from_spec(spec);spec.loader.exec_module(audit)
+        audit.compare(audit.release(ramdisk,work),work/"base.bin",work/"candidate.bin")
 
 if __name__=="__main__":
     need(os.environ.get("GITHUB_ACTIONS")=="true" and
          os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted" and os.geteuid()!=0,
          "isolated hosted CI only")
-    need(len(sys.argv)==2,"pinned AOSP policy checkout required")
+    need(len(sys.argv) in (2,3),"pinned AOSP policy checkout and optional exact release ramdisk")
     with tempfile.TemporaryDirectory(prefix="epdc-source-") as tmp:
         work=Path(tmp)
         fixture(work)
-        source_preflight(Path(sys.argv[1]).resolve(),work)
+        source_preflight(Path(sys.argv[1]).resolve(),work,Path(sys.argv[2]).resolve() if len(sys.argv)==3 else None)

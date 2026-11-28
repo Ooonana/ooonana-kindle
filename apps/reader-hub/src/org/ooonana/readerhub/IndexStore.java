@@ -10,6 +10,8 @@ public final class IndexStore {
     private final File file;
     public IndexStore(File file){this.file=file;}
     public boolean exists(){return file.exists();}
+    // An absent index with extant grants may mean incomplete restoration, not a new install.
+    public static boolean mayInitialize(boolean legacy,boolean grants){return legacy||!grants;}
     public Library load() throws IOException {
         try(InputStream in=new FileInputStream(file);ByteArrayOutputStream out=new ByteArrayOutputStream()){
             byte[] buf=new byte[4096];int n;

@@ -50,6 +50,20 @@ public final class Library {
         if(n.endsWith(".mobi")) return "application/x-mobipocket-ebook";
         return "";
     }
+    public static boolean sameSelection(String expected,String selected){
+        return validUri(selected)&&(expected==null||expected.equals(selected));
+    }
+    // Provider MIME is a consistency signal, not file-content authentication.
+    public static boolean matchesProviderType(String expected,String reported){
+        if(expected==null||expected.isEmpty())return false;
+        if(reported==null||reported.equals("application/octet-stream"))return true;
+        if(expected.equals(reported))return true;
+        if(expected.equals("application/x-fictionbook+xml"))return reported.equals("application/x-fb2")||reported.equals("application/fb2");
+        if(expected.equals("image/vnd.djvu"))return reported.equals("image/djvu")||reported.equals("image/x-djvu");
+        if(expected.equals("application/vnd.comicbook+zip"))return reported.equals("application/x-cbz")||reported.equals("application/zip");
+        if(expected.equals("application/epub+zip"))return reported.equals("application/zip");
+        return false;
+    }
     public static boolean canOpen(Book b, boolean granted, boolean handler) {
         return b!=null && !b.mime.isEmpty() && granted && handler;
     }

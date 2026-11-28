@@ -45,6 +45,14 @@ public final class LibraryTest {
         check(hash.size==3);check(hash.sha256.equals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));check(hash.candidate().startsWith("No matching"));
         try{ApkEvidence.inspect(new java.io.ByteArrayInputStream(new byte[4]),3);throw new AssertionError("oversized");}catch(IOException expected){checks++;}
         try{ApkEvidence.inspect(new java.io.ByteArrayInputStream(new byte[0]),3);throw new AssertionError("empty");}catch(IOException expected){checks++;}
+        check(IndexStore.mayInitialize(false,false));check(IndexStore.mayInitialize(true,true));check(!IndexStore.mayInitialize(false,true));
+        check(Library.sameSelection(uri(1),uri(1)));check(!Library.sameSelection(uri(1),uri(2)));check(Library.sameSelection(null,uri(2)));check(!Library.sameSelection(null,"file:///a"));
+        check(Library.matchesProviderType("application/pdf","application/pdf"));check(Library.matchesProviderType("application/pdf","application/octet-stream"));check(!Library.matchesProviderType("application/pdf","application/vnd.android.package-archive"));
+        check(Library.matchesProviderType("application/x-fictionbook+xml","application/x-fb2"));check(!Library.matchesProviderType("application/pdf","image/png"));
+        check(hash.report().contains("NOT VERIFIED"));check(hash.report().contains("later selection in Files may contain different bytes"));check(hash.report().contains("No APK or URI is passed"));
+        try{ApkEvidence.inspect(new java.io.ByteArrayInputStream(new byte[]{1}),ApkEvidence.LIMIT+1);throw new AssertionError("bad limit");}catch(IOException expected){checks++;}
+        Thread.currentThread().interrupt();
+        try{ApkEvidence.inspect(new java.io.ByteArrayInputStream(new byte[]{1}),1);throw new AssertionError("interrupted");}catch(IOException expected){checks++;}finally{Thread.interrupted();}
         System.out.println("Reader Hub host model: "+checks+" checks passed");
     }
 }

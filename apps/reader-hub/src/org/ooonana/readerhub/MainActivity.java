@@ -27,30 +27,43 @@ public final class MainActivity extends Activity {
     private TextView status;
     private boolean recent=true,busy=false,picking=false,stateError=false;
     private int page=0;
+    private String repairUri;
+    private boolean foreground=false, destroyed=false;
     private CancellationSignal signal;
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
         store=new IndexStore(new File(getFilesDir(),"library-v1.index"));
         try {
             if(store.exists())library=store.load();
-            else{library=Library.decode(getPreferences(0).getString("library",""));store.save(library);}
+            else {
+                boolean legacy=getPreferences(0).contains("library");
+                if(!IndexStore.mayInitialize(legacy,!getContentResolver().getPersistedUriPermissions().isEmpty()))
+                    throw new IOException("Missing index with existing grants");
+                String prior=getPreferences(0).getString("library","");
+                if(legacy&&(prior==null||prior.isEmpty()))throw new IOException("Empty legacy index");
+                library=Library.decode(prior);store.save(library);
+            }
             if(getPreferences(0).contains("library"))getPreferences(0).edit().remove("library").commit();
             reconcile();
         }catch(Exception e){stateError=true;}
-        if(saved!=null){recent=saved.getBoolean("recent",true);page=Math.max(0,saved.getInt("page"));picking=saved.getBoolean("picking");}
+        if(saved!=null){
+            recent=saved.getBoolean("recent",true);page=Math.max(0,saved.getInt("page"));picking=saved.getBoolean("picking");
+            String target=saved.getString("repair");
+            if(picking&&Library.validUri(target)&&library.contains(target))repairUri=target;
+        }
         if(RECENTS.equals(getIntent().getAction())){recent=true;page=0;}
         LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setPadding(dp(8),dp(8),dp(8),dp(8));root.setBackgroundColor(Color.WHITE);setContentView(root);
         TextView heading=new TextView(this);heading.setText("Ooonana Reader Hub");heading.setTextSize(24);heading.setTextColor(Color.BLACK);root.addView(heading);
         status=new TextView(this);status.setTextSize(14);status.setTextColor(Color.BLACK);root.addView(status);
         if(stateError)message("Saved index unreadable. Original state and grants preserved; restore through reviewed recovery.");
         else if(saved!=null&&!picking)message("Library restored. Reselect any interrupted document.");
-        button(root,"Add local book",v->pick());
+        button(root,"Add local book",v->{if(!busy&&!picking){repairUri=null;pick();}});
         LinearLayout tools=new LinearLayout(this);root.addView(tools);
         button(tools,"Files",v->files());button(tools,"Browser",v->launch("info.plateaukao.einkbro"));button(tools,"Info",v->diagnostics());
         LinearLayout optional=new LinearLayout(this);root.addView(optional);
         button(optional,"KOReader",v->launch("org.koreader.launcher"));button(optional,"Dictionary",v->launch("itkach.aard2"));button(optional,"Inspect APK",v->pickApk());
-        query=new EditText(this);query.setSingleLine(true);query.setHint("Book name");query.setTextSize(16);root.addView(query);
-        if(saved!=null)query.setText(saved.getString("query",""));
+        query=new EditText(this);query.setSingleLine(true);query.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(200)});query.setHint("Book name");query.setTextSize(16);root.addView(query);
+        if(saved!=null&&!RECENTS.equals(getIntent().getAction()))query.setText(saved.getString("query",""));
         LinearLayout controls=new LinearLayout(this);root.addView(controls);
         button(controls,"Search",v->{page=0;render();});button(controls,"Recent / A–Z",v->{recent=!recent;page=0;render();});
         button(controls,"Previous",v->{if(page>0)page--;render();});button(controls,"Next",v->{page++;render();});
@@ -80,26 +93,36 @@ public final class MainActivity extends Activity {
         for(String orphan:IndexStore.orphanReads(library,grants))release(Uri.parse(orphan));
     }
     @Override protected void onSaveInstanceState(Bundle out){
-        out.putBoolean("recent",recent);out.putInt("page",page);out.putString("query",query.getText().toString());out.putBoolean("picking",picking);super.onSaveInstanceState(out);
+        out.putBoolean("recent",recent);out.putInt("page",page);out.putString("query",query.getText().toString());out.putBoolean("picking",picking);if(picking&&repairUri!=null)out.putString("repair",repairUri);super.onSaveInstanceState(out);
     }
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);
+        // Do not retain caller-supplied extras, data or ClipData in our task intent.
+        setIntent(new Intent(RECENTS.equals(intent.getAction())?RECENTS:Intent.ACTION_MAIN));
         // Navigation only: no URI, extras, metadata or grants consumed.
         if(RECENTS.equals(intent.getAction())||Intent.ACTION_MAIN.equals(intent.getAction())){recent=true;page=0;query.setText("");render();}
     }
-    @Override protected void onResume(){super.onResume();if(rows!=null)render();}
+    @Override protected void onResume(){super.onResume();foreground=true;if(rows!=null)render();}
+    @Override protected void onPostResume(){
+        super.onPostResume();
+        // Results normally arrive before resume. If Android restored a stale picker
+        // flag without a result (task replacement/process death), allow a new choice.
+        if(picking){picking=false;repairUri=null;message("Previous selection interrupted. Select again.");}
+    }
+    @Override protected void onPause(){foreground=false;super.onPause();}
     private boolean granted(Uri u){
-        for(UriPermission p:getContentResolver().getPersistedUriPermissions())if(p.isReadPermission()&&p.getUri().equals(u))return true;
+        for(UriPermission p:getContentResolver().getPersistedUriPermissions())if(p.isReadPermission()&&!p.isWritePermission()&&p.getUri().equals(u))return true;
         return false;
     }
     private void release(Uri u){try{getContentResolver().releasePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(SecurityException ignored){}}
     private void render(){
         List<Library.Book> list=library.list(query.getText().toString(),recent);
-        int last=Math.max(0,(list.size()-1)/Library.PAGE);page=Math.min(page,last);rows.removeAllViews();
+        int last=Math.max(0,(list.size()-1)/Library.PAGE);page=Math.max(0,Math.min(page,last));rows.removeAllViews();
+        Set<String> reads=new HashSet<>();for(UriPermission grant:getContentResolver().getPersistedUriPermissions())if(grant.isReadPermission()&&!grant.isWritePermission())reads.add(grant.getUri().toString());
         TextView count=new TextView(this);count.setTextSize(14);count.setText((recent?"Recent chooser launches":"Name order")+" — "+list.size()+" books, page "+(page+1)+"/"+(last+1));rows.addView(count);
         for(int i=page*Library.PAGE;i<Math.min(list.size(),(page+1)*Library.PAGE);i++){
             Library.Book b=list.get(i);Button item=new Button(this);style(item);
-            item.setText(b.name+(granted(Uri.parse(b.uri))?"":" — reselect"));
+            item.setText(b.name+(reads.contains(b.uri)?"":" — reselect"));
             item.setOnClickListener(v->open(b));item.setOnLongClickListener(v->{
                 new AlertDialog.Builder(this).setTitle("Remove from library?").setMessage("The original file will not be deleted.")
                     .setPositiveButton("Remove",(d,w)->remove(b)).setNegativeButton("Cancel",null).show();return true;});
@@ -110,17 +133,19 @@ public final class MainActivity extends Activity {
         if(busy||picking||(persist&&stateError))return;
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|(persist?Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION:0));
-        try{picking=true;startActivityForResult(i,request);}catch(ActivityNotFoundException|SecurityException e){picking=false;message("Document picker unavailable.");}
+        try{picking=true;startActivityForResult(i,request);}catch(ActivityNotFoundException|SecurityException e){picking=false;repairUri=null;message("Document picker unavailable.");}
     }
     private void pick(){picker("*/*",PICK,true);}
     private void pickApk(){picker("application/vnd.android.package-archive",APK,false);}
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(request!=PICK&&request!=APK)return;
-        picking=false;if(result!=RESULT_OK||data==null||busy)return;
+        String expected=repairUri;repairUri=null;picking=false;
+        if(result!=RESULT_OK||data==null||busy)return;
         Uri u=data.getData();
         if(u==null||!Library.validUri(u.toString())||!DocumentsContract.isDocumentUri(this,u)||(data.getFlags()&Intent.FLAG_GRANT_READ_URI_PERMISSION)==0){message("Unsupported provider or missing read grant.");return;}
         if(request==APK){inspectApk(u);return;}
+        if(!Library.sameSelection(expected,u.toString())){message("Different document selected. Original record retained; use Add local book to add another.");return;}
         if(stateError||(data.getFlags()&Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)==0){message("Persistent read access unavailable.");return;}
         busy=true;message("Reading metadata…");signal=new CancellationSignal();final CancellationSignal cancel=signal;
         io.execute(()->{
@@ -128,14 +153,16 @@ public final class MainActivity extends Activity {
             try(Cursor c=getContentResolver().query(u,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null,cancel)){
                 if(c!=null&&c.moveToFirst()){
                     String name=c.getString(0),mime=Library.type(name);
-                    if(!mime.isEmpty())found=new Library.Book(u.toString(),name,mime,c.isNull(1)?-1:c.getLong(1),0);
+                    if(!mime.isEmpty()&&Library.matchesProviderType(mime,getContentResolver().getType(u)))found=new Library.Book(u.toString(),name,mime,c.isNull(1)?-1:c.getLong(1),0);
                 }
             }catch(RuntimeException ignored){}
             final Library.Book b=found;
             runOnUiThread(()->{
-                busy=false;signal=null;if(isFinishing()||isDestroyed())return;
+                busy=false;signal=null;if(destroyed||isFinishing()||isDestroyed())return;
                 if(b==null){message("Unsupported document or metadata.");return;}
                 boolean had=granted(u),duplicate=library.contains(b.uri);
+                // A pre-existing write grant is not part of the read-only contract.
+                for(UriPermission p:getContentResolver().getPersistedUriPermissions())if(p.getUri().equals(u)&&p.isWritePermission()){message("Unexpected write grant; review app permissions.");return;}
                 try{
                     Library next=library.copy();
                     if(!next.add(b)){message("Library full; remove a record first.");return;}
@@ -149,15 +176,16 @@ public final class MainActivity extends Activity {
     private void open(Library.Book b){
         if(busy||picking||stateError)return;
         Uri u=Uri.parse(b.uri);
-        if(!granted(u)){message("Read access expired. Select the same document again.");pick();return;}
+        if(!granted(u)){message("Read access expired. Select the same document again.");repairUri=b.uri;pick();return;}
         busy=true;signal=new CancellationSignal();final CancellationSignal cancel=signal;message("Checking document…");
         io.execute(()->{
             boolean readable=false;
-            try(ParcelFileDescriptor fd=getContentResolver().openFileDescriptor(u,"r",cancel)){readable=fd!=null;}catch(Exception ignored){}
+            try(ParcelFileDescriptor fd=getContentResolver().openFileDescriptor(u,"r",cancel)){readable=fd!=null&&Library.matchesProviderType(b.mime,getContentResolver().getType(u));}catch(Exception ignored){}
             final boolean ok=readable;
             runOnUiThread(()->{
-                busy=false;signal=null;if(isFinishing()||isDestroyed())return;
-                if(!ok||!granted(u)){message("Document unavailable; reselect it. Index retained.");render();return;}
+                busy=false;signal=null;if(destroyed||isFinishing()||isDestroyed())return;
+                if(!foreground){message("Document check ended while away. Tap the book again.");return;}
+                if(!ok||!granted(u)){message("Document unavailable; select the same document again. Index retained.");render();repairUri=b.uri;pick();return;}
                 if(library.contains(b.uri))handoff(b,u);
             });
         });
@@ -165,7 +193,7 @@ public final class MainActivity extends Activity {
     private void handoff(Library.Book b,Uri u){
         Intent i=new Intent(Intent.ACTION_VIEW).setDataAndType(u,b.mime);
         i.setClipData(ClipData.newRawUri("Selected book",u));i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        if(!Library.canOpen(b,true,i.resolveActivity(getPackageManager())!=null)){message("No installed reader handles this format.");return;}
+        if(!Library.canOpen(b,granted(u),!getPackageManager().queryIntentActivities(i,PackageManager.MATCH_DEFAULT_ONLY).isEmpty())){message("No installed reader handles this format.");return;}
         try{
             startActivity(Intent.createChooser(i,"Open book with"));
             Library next=library.copy();next.opened(b.uri,System.currentTimeMillis());
@@ -181,17 +209,19 @@ public final class MainActivity extends Activity {
         }catch(Exception e){message("Remove failed.");}
     }
     private void inspectApk(Uri u){
-        busy=true;message("Hashing selected APK (64 MiB maximum)…");
+        busy=true;message("Computing fingerprint only (64 MiB maximum)…");signal=new CancellationSignal();final CancellationSignal cancel=signal;
         io.execute(()->{
             ApkEvidence evidence=null;
-            try(InputStream in=getContentResolver().openInputStream(u)){evidence=ApkEvidence.inspect(in,ApkEvidence.LIMIT);}catch(Exception ignored){}
+            try{
+                ParcelFileDescriptor fd=getContentResolver().openFileDescriptor(u,"r",cancel);
+                if(fd!=null){try(InputStream in=new ParcelFileDescriptor.AutoCloseInputStream(fd)){evidence=ApkEvidence.inspect(in,ApkEvidence.LIMIT);}}
+            }catch(Exception ignored){}
             final ApkEvidence result=evidence;
             runOnUiThread(()->{
-                busy=false;if(isFinishing()||isDestroyed())return;
+                busy=false;signal=null;if(destroyed||isFinishing()||isDestroyed()||!foreground)return;
                 if(result==null){message("APK unreadable, interrupted or too large.");return;}
-                new AlertDialog.Builder(this).setTitle("Read-only APK fingerprint")
-                    .setMessage(result.candidate()+"\nBytes: "+result.size+"\nSHA-256: "+result.sha256+
-                    "\nNot signature, ABI, API or installation approval. Only independently HQ-approved bytes may be selected manually in Files. No installation initiated.")
+                new AlertDialog.Builder(this).setTitle("Fingerprint only — NOT VERIFIED")
+                    .setMessage(result.report())
                     .setPositiveButton("Close",null).show();
             });
         });
@@ -217,5 +247,5 @@ public final class MainActivity extends Activity {
         }
         new AlertDialog.Builder(this).setTitle("Local diagnostics").setMessage(t.toString()).setPositiveButton("Close",null).show();
     }
-    @Override protected void onDestroy(){if(signal!=null)signal.cancel();io.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){destroyed=true;foreground=false;if(signal!=null)signal.cancel();io.shutdownNow();super.onDestroy();}
 }

@@ -22,13 +22,11 @@ sudo -u builder curl --proto '=https' --tlsv1.2 -fL --max-time 60 -o /mnt/build-
 printf '%s  %s\n' "$ca_sha" /mnt/build-share/toolchains/cacert.pem | sha256sum -c -
 dpkg-query -W gcc-arm-linux-gnueabi binutils-arm-linux-gnueabi qemu-user-static zstd python3-pil e2fsprogs
 args=()
-version="phase4-${GITHUB_SHA:0:12}-control"
+version=$(python3 /mnt/port/tools/cloud/reference-names.py "$GITHUB_SHA" "${PHASE4_STAGE:-control}")
 if [[ "${PHASE4_STAGE:-control}" == alpha-001 ]]; then
   PHASE4_EDIT_MANIFEST=tools/rom/manifests/alpha-001.json
   [[ "$PHASE4_EDIT_MANIFEST" =~ ^[A-Za-z0-9_-]+(/[A-Za-z0-9_.-]+)+\.json$ ]]
   [[ "$PHASE4_EDIT_MANIFEST" != *..* ]]
-  digest=$(sha256sum "/mnt/port/$PHASE4_EDIT_MANIFEST" | cut -d' ' -f1)
-  version="phase4-${GITHUB_SHA:0:12}-e${digest:0:8}"
   args=(--edit-manifest "/mnt/port/$PHASE4_EDIT_MANIFEST")
 else
   [[ "${PHASE4_STAGE:-control}" == control ]]

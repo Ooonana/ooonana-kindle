@@ -91,7 +91,7 @@ def ext4_check(raw, size, empty=False):
 def emit_manifest(raw, raw_sha, template, data_sha, boot, version, epoch, out, original_packed=None):
     b.need(re.fullmatch(r"phase4-[a-z0-9-]{1,32}",version), "candidate version")
     out.mkdir()
-    packed=out/f"readom-system-{version}.img.zst"
+    packed=out/load("reference_names",ROOT/"tools/cloud/reference-names.py").payload_name(version)
     data=out/f"readom-data-{version}.img.zst"
     if original_packed is not None:
         b.need(raw_sha==b.RAW_SHA and b.file_sha(original_packed)==b.PACKED_SHA,"control packed reference")

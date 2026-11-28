@@ -142,6 +142,14 @@ def validate_sources():
 def build(app,sdk,jdk,lock,out):
     validate_sources()
     source=source_dir(app)
+    return compile_apk(app,sdk,jdk,lock,out,source,
+                       ["bash",source/"tests/run-host.sh"],os.environ["GITHUB_SHA"])
+
+def compile_apk(app,sdk,jdk,lock,out,source,host_command,source_commit,allow_no_resources=False):
+    # The caller must first validate the exact reviewed source directory and
+    # mandatory host-test adapter. Ordinary builds retain their original gate.
+    need(re.fullmatch(r"[0-9a-f]{40}",source_commit),"exact source commit required")
+    need(bool(host_command),"mandatory host tests")
     actual=inventory(sdk,jdk)
     need(re.fullmatch("[0-9a-f]{64}",lock or "") and digest(actual)==lock,"SDK/JDK lock mismatch; review inventory first")
     package=manifest(source/"AndroidManifest.xml",app)
@@ -153,9 +161,15 @@ def build(app,sdk,jdk,lock,out):
     with tempfile.TemporaryDirectory(prefix="apk-compile-") as tmp:
         w=Path(tmp)
         (w/"classes").mkdir(); (w/"dex").mkdir(); (w/"gen").mkdir()
-        run("bash",source/"tests/run-host.sh",env=dict(os.environ,JAVA_HOME=str(jdk),PATH=str(jdk/"bin")+":"+os.environ["PATH"]))
-        run(bt/"aapt2","compile","--dir",source/"res","-o",w/"resources.zip")
-        run(bt/"aapt2","link","-I",jar,"--manifest",source/"AndroidManifest.xml","--java",w/"gen","-o",w/"resources.apk",w/"resources.zip")
+        run(*host_command,env=dict(os.environ,JAVA_HOME=str(jdk),PATH=str(jdk/"bin")+":"+os.environ["PATH"]))
+        resources=[]
+        if (source/"res").is_dir():
+            need(not allow_no_resources,"unexpected resources in resource-free endpoint")
+            run(bt/"aapt2","compile","--dir",source/"res","-o",w/"resources.zip")
+            resources=[w/"resources.zip"]
+        else:
+            need(allow_no_resources,"missing app resources")
+        run(bt/"aapt2","link","-I",jar,"--manifest",source/"AndroidManifest.xml","--java",w/"gen","-o",w/"resources.apk",*resources)
         generated=sorted((w/"gen").rglob("*.java"))
         run(jdk/"bin/javac","-encoding","UTF-8","-source","8","-target","8","-bootclasspath",jar,"-d",w/"classes",*java,*generated)
         with zipfile.ZipFile(w/"classes.jar","x") as z:
@@ -188,9 +202,11 @@ def build(app,sdk,jdk,lock,out):
         need("Verifies" in signer and "Verified using v2 scheme (APK Signature Scheme v2): true" in signer,"API27 signing smoke")
         print(signer)
         need(validate_badging(output(bt/"aapt2","dump","badging",signed),app)==requested,"signed APK permissions changed")
-    record={"schema":1,"kind":"unsigned-standalone-apk","app":app,"package":package,"source_commit":os.environ["GITHUB_SHA"],
+    record={"schema":1,"kind":"unsigned-standalone-apk","app":app,"package":package,"source_commit":source_commit,
             "source_path":APPS[app][0],"requested_permissions":requested,"source_manifest_sha256":sha(source/"AndroidManifest.xml"),"toolchain_lock_sha256":lock,"toolchain":actual,"bytes":apk.stat().st_size,"sha256":sha(apk),
             "ephemeral_signing_smoke_pass":True,"distribution_signed":False,"hardware_verified":False}
+    if source_commit != os.environ["GITHUB_SHA"]:
+        record["build_driver_commit"]=os.environ["GITHUB_SHA"]
     (out/"receipt.json").write_text(json.dumps(record,indent=2,sort_keys=True)+"\n")
     print("STANDALONE_APK_PASS "+json.dumps(record,sort_keys=True))
 

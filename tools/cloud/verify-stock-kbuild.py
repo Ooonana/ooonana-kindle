@@ -5,7 +5,6 @@
 No compiler, downloads, module loading, device access or execution authorization.
 """
 import argparse
-import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -27,6 +26,7 @@ def record(p):
 def sections(data):
     need(len(data)>=52 and data[:7]==b"\x7fELF\x01\x01\x01","not ARM32 LE ELF")
     need(struct.unpack_from("<HH",data,16)==(1,40),"not an ARM relocatable module")
+    need(struct.unpack_from("<I",data,20)[0]==1 and struct.unpack_from("<H",data,40)[0]==52,"ELF header version/size")
     off=struct.unpack_from("<I",data,32)[0]
     size,num,names=struct.unpack_from("<HHH",data,46)
     need(size==40 and 0<names<num<4096 and off+size*num<=len(data),"ELF section table")
@@ -34,6 +34,7 @@ def sections(data):
     def content(h):
         need(h[1]!=8 and h[4]+h[5]<=len(data),"ELF section bounds")
         return data[h[4]:h[4]+h[5]]
+    need(entries[names][1]==3,"invalid section name string table")
     strings=content(entries[names])
     found={}
     for h in entries:
@@ -48,6 +49,7 @@ def sections(data):
 def module_abi(data):
     s=sections(data)
     need(".modinfo" in s,"module missing modinfo")
+    need(s[".modinfo"].endswith(b"\0"),"unterminated modinfo")
     v=[x[len(b"vermagic="):].decode("ascii") for x in s[".modinfo"].split(b"\0") if x.startswith(b"vermagic=")]
     need(len(v)==1 and bool(v[0].strip()),"module vermagic")
     versions={}
@@ -55,7 +57,9 @@ def module_abi(data):
     need(len(raw)%64==0,"ARM modversion record size")
     for at in range(0,len(raw),64):
         crc=struct.unpack_from("<I",raw,at)[0]
-        name=raw[at+4:at+64].split(b"\0",1)[0].decode("ascii")
+        symbol=raw[at+4:at+64]
+        need(b"\0" in symbol,"unterminated modversion symbol")
+        name=symbol.split(b"\0",1)[0].decode("ascii")
         need(bool(re.fullmatch(r"[A-Za-z0-9_.$]+",name)) and name not in versions,"invalid/duplicate modversion symbol")
         versions[name]=crc
     return {"vermagic":v[0],"versions":versions}
@@ -114,10 +118,14 @@ def main():
     abi=module_abi(original);verify_abi(abi,cfg,generated,exports,release)
     candidate=None
     if a.candidate_module:
-        c=module_abi(a.candidate_module.read_bytes())
+        candidate_record=record(a.candidate_module)
+        candidate_bytes=a.candidate_module.read_bytes()
+        need(b.sha(candidate_bytes)==candidate_record["sha256"] and len(candidate_bytes)==candidate_record["bytes"],"candidate changed during read")
+        c=module_abi(candidate_bytes)
         need(c["vermagic"]==abi["vermagic"],"candidate full vermagic differs from upstream")
         verify_abi(c,cfg,generated,exports,release)
-        candidate={"file":record(a.candidate_module),"vermagic":c["vermagic"],"symbol_versions":c["versions"]}
+        need(record(a.candidate_module)==candidate_record,"candidate changed after ABI check")
+        candidate={"file":candidate_record,"vermagic":c["vermagic"],"symbol_versions":c["versions"]}
     need(before=={n:record(p) for n,p in files.items()},"Kbuild files changed")
     result={"schema":1,"kind":"stock-kbuild-abi-intake","source_tree":str(source),"output_tree":str(out),
             "profile_sha256":b.file_sha(PROFILE),"files":before,"reference_module_sha256":b.sha(original),

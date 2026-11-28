@@ -1,0 +1,5 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#000000" android:pathData="M4,4H44V44H4Z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M10,10H22V22H10ZM26,10H38V22H26ZM10,26H22V38H10ZM26,26H38V38H26Z"/>
+</vector>

@@ -55,6 +55,8 @@ public class Interop {
   Sink bad=new Sink();PlatformBinderReceiver br=new PlatformBinderReceiver(12345,E,N,bad);
   Binder.uid=12346;check(!deliver(br,2,event(2,1,0,1000,null,true,0,0,false))&&!bad.lost);Binder.uid=12345;
   Parcel v1=Parcel.obtain();v1.writeInterfaceToken("org.ooonana.platform.epdc.events.v1");v1.writeLong(E);v1.writeString(N);check(!deliver(br,2,v1)&&bad.lost);
+  Parcel cancel=Parcel.obtain();cancel.writeInterfaceToken(PlatformV2Wire.CONTROL);cancel.writeLong(E);cancel.writeString(N);cancel.writeLong(2);check(PlatformV2Wire.decode(4,cancel,1).id==2);
+  Sink stale=new Sink();PlatformBinderReceiver sr=new PlatformBinderReceiver(12345,E,N,stale);Parcel wrongEpoch=Parcel.obtain();PlatformV2Wire.event(wrongEpoch,2,E+1,N,1,0,1000,null,true,0,0,false);check(!deliver(sr,2,wrongEpoch)&&stale.lost);
   Parcel badControl=Parcel.obtain();badControl.writeInterfaceToken("org.ooonana.platform.epdc.control.v1");reject(()->PlatformV2Wire.decode(5,badControl,1));
   Parcel trailing=Parcel.obtain();trailing.writeInterfaceToken(PlatformV2Wire.CONTROL);trailing.writeLong(E);trailing.writeString(N);trailing.writeLong(1);trailing.writeInt(2);reject(()->PlatformV2Wire.decode(5,trailing,1));
   Parcel sync=Parcel.obtain();reject(()->PlatformV2Wire.decode(5,sync,0));

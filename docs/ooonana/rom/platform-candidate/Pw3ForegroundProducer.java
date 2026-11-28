@@ -29,6 +29,7 @@ final class Pw3ForegroundProducer {
     private final String nonce;
     private boolean live,registered,receiverRegistered;
     private long sequence,lastRequest;
+    private volatile boolean liveSession;
     private final java.util.concurrent.atomic.AtomicInteger changes=new java.util.concurrent.atomic.AtomicInteger();
     private final TaskStackListener tasks=new TaskStackListener(){
         @Override public void onTaskStackChanged(){changed();}
@@ -46,7 +47,7 @@ final class Pw3ForegroundProducer {
         if(live||epoch<=0||nonce==null||!nonce.matches("[0-9a-f-]{36}")||sink==null)return false;
         // No substitute provider may enable this candidate.
         if(authority!=UNAVAILABLE||!authority.stillAuthorized(epoch,nonce))return false;
-        live=true;
+        live=true;liveSession=true;
         try{
             am.mTaskChangeNotificationController.registerTaskStackListener(tasks);registered=true;
             IntentFilter filter=new IntentFilter();
@@ -59,9 +60,10 @@ final class Pw3ForegroundProducer {
     // Never coalesce away negative/changed focus. Every queued transition
     // sends an immediate uncertain observation before one-shot confirmation.
     void changed(){
+        if(!liveSession)return;
         if(changes.incrementAndGet()>32){changes.decrementAndGet();handler.post(this::stop);return;}
-        handler.post(()->{try{if(live){handler.removeCallbacks(confirm);observe(0,false);
-            if(live)handler.postDelayed(confirm,300);}}finally{changes.decrementAndGet();}});
+        if(!handler.post(()->{try{if(live){handler.removeCallbacks(confirm);observe(0,false);
+            if(live)handler.postDelayed(confirm,300);}}finally{changes.decrementAndGet();}}))changes.decrementAndGet();
     }
     private final Runnable confirm;
     // Only the protected internal AM transport may invoke this; it must
@@ -100,9 +102,10 @@ final class Pw3ForegroundProducer {
             if(!awake)stop();
         }catch(RuntimeException e){stop();}
     }
+    void invalidate(){handler.post(this::stop);}
     void stop(){
         if(!live)return;
-        live=false;handler.removeCallbacks(confirm);
+        live=false;liveSession=false;handler.removeCallbacks(confirm);
         try{
             if(registered){registered=false;am.mTaskChangeNotificationController.unregisterTaskStackListener(tasks);}
         }finally{

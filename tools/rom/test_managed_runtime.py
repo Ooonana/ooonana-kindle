@@ -41,7 +41,7 @@ def check():
     rom.need('private final Port port=null' in broker and 'BACKEND_SIGNER=""' in broker and
              "Binder.getCallingUid()" in broker and "pkgs.length!=1" in broker and "marker[0]!=acceptedMarker" in broker and
              "port.claimLease(uid,g,n)" in broker and "handler.postDelayed(leaseExpiry,expires-now)" in broker and
-             "g!=epoch||n==null||!n.equals(nonce)" in broker and "port.sourceAuthorized(uid,pid,g,n)" in broker and
+             "g!=epoch||n==null||!n.equals(nonce)" in broker and "port.sourceAuthorized(uid,this,g,n)" in broker and
              "reply!=null" not in broker and "PlatformV2Wire.decode" in broker,
              "broker unavailable and exact peer/marker gates")
     helper=(ROOT/"boot/launcher/helper.c").read_text()

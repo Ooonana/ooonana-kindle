@@ -31,7 +31,7 @@ public final class Pw3PlatformBroker extends Service {
         void unsubscribe(long epoch,String nonce);
         void sample(long epoch,String nonce,long requestId);
         // Must independently check protected peer, current boot, domain and capability.
-        boolean sourceAuthorized(int uid,int pid,long epoch,String nonce);
+        boolean sourceAuthorized(int uid,IBinder capability,long epoch,String nonce);
         int refresh(long epoch,long request);
         // 0/1 waiting, 2 submitted, 3 complete, 4 failed; exact uint32 marker.
         int status(long epoch,long request,int[] marker);
@@ -102,7 +102,7 @@ public final class Pw3PlatformBroker extends Service {
         }
         if(callback==null||uid!=owner||g!=epoch||!n.equals(nonce))return;
         if(code==2){closeSession();return;} // cleanup survives expired lease
-        if(code==4){if(id==request)cancel();return;}
+        if(code==4){if(id==request)cancel();else if(id>lastRequest)closeSession();return;}
         if(!authorized(uid,g,n)){closeSession();return;}
         if(code==SAMPLE){
             if(focus==null||!focus.request(id,SystemClock.elapsedRealtime())){closeSession();return;}
@@ -125,14 +125,15 @@ public final class Pw3PlatformBroker extends Service {
         finally{p.recycle();}
     }
     // Private capability returned only by future protected AM registration.
-    // A shared system UID alone is never enough. Capture Binder UID/PID before
-    // queuing; provider independently verifies domain, boot and session.
+    // A shared system UID alone is never enough. One-way caller PID may be
+    // unavailable; bind the protected capability + actual UID + independently
+    // verified registration/SELinux domain/boot/session, never PID identity.
     IBinder internalFocus(long g,String n){
         if(port==null||callback==null||g!=epoch||!n.equals(nonce))return null;
         return new Binder(){
             @Override protected boolean onTransact(int code,Parcel data,Parcel reply,int flags){
-                final int uid=Binder.getCallingUid(),pid=Binder.getCallingPid();
-                if(!port.sourceAuthorized(uid,pid,g,n))return false;
+                final int uid=Binder.getCallingUid();
+                if(!port.sourceAuthorized(uid,this,g,n))return false;
                 try{
                     if(flags!=IBinder.FLAG_ONEWAY||data.dataSize()>1024||(code!=2&&code!=3))throw new IllegalArgumentException();
                     data.enforceInterface("org.ooonana.platform.epdc.internal.focus.v2");
@@ -145,7 +146,7 @@ public final class Pw3PlatformBroker extends Service {
                     if(queued.incrementAndGet()>32){queued.decrementAndGet();sourceLost(g,n);return false;}
                     boolean posted=handler.post(()->{try{
                         if(callback==null||g!=epoch||!n.equals(nonce))return;
-                        if(!port.sourceAuthorized(uid,pid,g,n)||code==3){closeSession();return;}
+                        if(!port.sourceAuthorized(uid,this,g,n)||code==3){closeSession();return;}
                         observed(g,n,seq,id,time,pkg,awake==1);
                     }catch(RuntimeException ex){closeSession();}finally{queued.decrementAndGet();}});
                     if(!posted)queued.decrementAndGet();return posted;

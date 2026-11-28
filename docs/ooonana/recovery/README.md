@@ -61,3 +61,47 @@ Android가 멈추면 기존 안내에 따라 자동 복구를 위해 2분 정도
 - Confirm preserved data after compatible upgrade, explicit refusal of incompatible signing/format, restore recovery, stock reboot and safe uninstall; compare document hashes and verify jailbreak remains functional. Any failed gate blocks stable release. No hardware claim until actual evidence.
 
 Status: initial software and tests; not yet executed on GitHub runner at creation time. No full installation, signing, physical backup/restore or uninstallation implemented.
+
+
+## HQ continuation: executable transaction model
+
+The common test runner now runs both recovery suites. No new workflow. The
+simulator in tools/recovery/transaction.py uses two independent synthetic
+volumes, separate volatile file bytes and directory links, and explicit
+write/file-fsync/rename/file-fsync/directory-fsync operations. Two system/data
+generations are retained; candidate data starts as a copy, never as an empty
+template. Each journal record binds transaction, phase and all four hashes.
+Selection and acceptance are records, not real bootloader or installer actions.
+It models pre/post cuts at every operation and four crash variants per volume
+(lost dirty state, early namespace, early full persistence, torn new bytes).
+These are bounded hypotheses, not exhaustive actual FAT failures. It cannot
+model FAT table sector tears, crosslink creation, controller write caches,
+FUSE behavior, directory entry aliasing or cross-file physical corruption.
+The existing installer source itself notes vfat is not journaled and that
+file and parent fsync are both needed. In particular no atomic multi-file
+commit or real-device crash guarantee follows from this simulator.
+
+Backup readback: tools/recovery/backup.py checks a separately pinned schema-1
+manifest with exactly system.img, data.img, state and Readom.sh records
+(bytes and sha256), and optionally compares an independently restored copy.
+It rejects same-file aliases; it cannot establish independent physical media,
+device identity, ext4 health, or safe restoration on a live Kindle. It does
+not copy anything or write to an image. Use only quiescent copies; manifests
+and hashes must be kept private. Stock document and jailbreak backup remains
+a separate requirement. The old data copy is retained even if a candidate
+fails; rollback after actual Android writes requires explicit reconciliation
+of newer data, not automatic overwrite from backup.
+
+Migration model requires verified complete package-to-certificate inventories
+and compatible data format. Changed signatures, omitted applications and
+unknown data format stop whole-image migration. An app-level export/import
+workflow needs its own approval and implementation. Do not replace original
+signed APKs or rename the Readom.sh transport until Team 2 agrees the exact
+manifest/ELF/ZIP lookup. HQ reports E201/E202/E302 filename overflow; Team 2
+owns fix and Team 4 checks full bilingual screens (#29). No name truncation.
+
+The original install/uninstall planner is advisory only. Fragmentation
+evidence must be collected from reviewed stock FAT mapping; no host extent
+count is proof of safe device allocation. Keep the previous system and backup
+after simulated acceptance; cleanup and safe uninstall require explicit owner
+review. No physical testing, signing keys, uploads or manual dispatch.

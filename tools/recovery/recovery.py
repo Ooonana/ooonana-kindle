@@ -126,7 +126,7 @@ def plan(e, state):
     require(type(battery) is int and 0 <= battery <= 100 and
             (battery >= 40 or e.get("charging") is True), "E102 unknown/low battery")
     free = integer(e["free_bytes"])
-    packed = integer(e["payload_bytes"], 1, (1 << 32) - 1)
+    packed = 0 if operation == "uninstall" else integer(e["payload_bytes"], 1, (1 << 32) - 1)
     data_present = e["data_present"]
     system_present = e["system_present"]
     need(type(data_present) is bool and type(system_present) is bool, "unknown image presence")
@@ -171,6 +171,10 @@ def plan(e, state):
         require(e.get("owner_confirmed_uninstall") is True, "explicit uninstall consent required")
         require(free >= needed, "E401 stock reserve insufficient")
     return {"decision": "STOP" if reasons else "REVIEW_ONLY", "operation": operation,
+            "extent_diagnostics": {name: {"count": extents.get(name), "limit": 1024,
+                "remaining": 1024 - extents[name] if type(extents.get(name)) is int and 1 <= extents[name] <= 1024 else None}
+                for name, present in (("system.img", system_present), ("data.img", data_present),
+                                      ("report.bin", e["report_present"])) if present},
             "minimum_free_bytes": needed, "reasons": reasons,
             "writes_authorized": False, "preserve_data": True}
 

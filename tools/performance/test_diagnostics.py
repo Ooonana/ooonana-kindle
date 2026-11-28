@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Synthetic fixtures only: never contact ADB or a device."""
 import unittest
+import sys
+import campaign as c
 from unittest.mock import patch
 import diagnostics as d
 import tuning_plan as t
@@ -40,7 +42,9 @@ class ParserTests(unittest.TestCase):
         self.assertIsNone(b["AC powered"])
 
     def test_panel(self):
-        p = d.panel("PW3 panel: presents=6 a2=2 du=3 gl16=4 gc16=1 settles=0 failures=0\n")
+        p = d.panel("PW3 panel: presents=6 a2=2 du=3 gl16=4 gc16=1 settles=0 failures=0"
+                    " recoveries=0 prepare_us_total=15 send_us_total=22 update_pixels_total=300 replaced_areas=1"
+                    " pending=0 idle=1 unknown=0\n")
         self.assertEqual(p["gc16"], 1)
         self.assertIsNone(d.panel("Permission denied")["presents"])
         a = {"identity": "i", "boot_epoch": "e", "panel": p}
@@ -79,22 +83,25 @@ class ParserTests(unittest.TestCase):
                     "x device usb:1\n", "x device usb:1 transport_id:2\nx device usb:2 transport_id:3\n"):
             adb.return_value = raw
             with self.assertRaises(ValueError):
-                d.Collector("x", "build")
-        adb.side_effect = ["x device usb:1 transport_id:2\n", "pw3", "27", "build", "Permissive"]
+                d.Collector("x", "build", "fingerprint", "3.0.35")
+        adb.side_effect = ["x device usb:1 transport_id:2\n"]*2 + ["pw3", "27", "build", "fingerprint", "3.0.35", "Permissive", "12345678-1234-1234-1234-123456789abc"]
         with self.assertRaises(ValueError):
-            d.Collector("x", "build")
+            d.Collector("x", "build", "fingerprint", "3.0.35")
 
     @patch("diagnostics._adb")
     def test_authorized_transport_and_injection(self, adb):
-        adb.side_effect = ["x device usb:1 transport_id:2\n", "pw3", "27", "build", "Enforcing"]
-        c = d.Collector("x", "build")
+        adb.side_effect = ["x device usb:1 transport_id:2\n"]*2 + ["pw3", "27", "build", "fingerprint", "3.0.35", "Enforcing", "12345678-1234-1234-1234-123456789abc"]
+        c = d.Collector("x", "build", "fingerprint", "3.0.35")
         self.assertEqual(c.transport, "2")
-        self.assertEqual(adb.call_args.args[0], ["-t", "2", "shell", "getenforce"])
+        self.assertEqual(adb.call_args.args[0], ["-t", "2", "shell", "cat", "/proc/sys/kernel/random/boot_id"])
         with self.assertRaises(ValueError):
             c.launch("com.example/.A;id")
         with self.assertRaises(ValueError):
             c.snapshot("com.example;id")
-        self.assertEqual(adb.call_count, 5)
+        self.assertEqual(adb.call_count, 9)
+        adb.side_effect = ["x device usb:2 transport_id:3\n"]
+        with self.assertRaises(ValueError):
+            c.check_epoch()
 
 
 class TuningTests(unittest.TestCase):
@@ -123,6 +130,61 @@ class TuningTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             t.plan(dict(self.s, governors=["ondemand"]), "cpu-control")
 
+
+class CampaignTests(unittest.TestCase):
+    def test_bounded_output(self):
+        self.assertEqual(d.bounded_command([sys.executable, "-c", "print('ok')"], limit=16), "ok\n")
+        with self.assertRaises(RuntimeError):
+            d.bounded_command([sys.executable, "-c", "print('x'*100000)"], limit=1024)
+        with self.assertRaises(d.subprocess.TimeoutExpired):
+            d.bounded_command([sys.executable, "-c", "import time; time.sleep(3)"], timeout=.1)
+
+    def test_offline_standby(self):
+        a = {"schema": 1, "source": "api27-offline-endpoint", "device_token": "12345678-1234-1234-1234-123456789abc",
+             "build_sha256": "a"*64, "device": "pw3", "sdk": 27, "boot_count": 5, "charge_uah": 200000,
+             "plugged": 0, "status": 3, "elapsed_before_ms": 10000, "elapsed_after_ms": 10010, "uptime_ms": 1000}
+        b = dict(a, elapsed_before_ms=28810100, elapsed_after_ms=28810110, uptime_ms=1001000, charge_uah=184000)
+        proof = {"method": "continuous-independent-power-isolation", "all_charge_paths_isolated": True,
+                 "no_cable_or_wireless_power": True, "complete_interval": True, "local_evidence_sha256": "b"*64,
+                 "device_token": a["device_token"], "begin_elapsed_ms": a["elapsed_before_ms"],
+                 "end_elapsed_ms": b["elapsed_after_ms"]}
+        out = c.standby(a,b,proof)
+        self.assertTrue(out["eight_hour_duration_met"])
+        self.assertAlmostEqual(out["current_ma_upper"], 2, places=3)
+        self.assertFalse(out["release_approved"])
+        for bad in ({}, dict(proof, complete_interval=False), dict(proof, begin_elapsed_ms=0)):
+            with self.assertRaises(ValueError):
+                c.standby(a,b,bad)
+        for bad in (dict(b, plugged=2), dict(b, boot_count=6), dict(b, charge_uah=0),
+                    dict(b, elapsed_after_ms=28811000), dict(b, uptime_ms=28810000)):
+            with self.assertRaises(ValueError):
+                c.standby(a,bad,proof)
+
+    def test_matched_trials_and_failure(self):
+        token = "12345678-1234-1234-1234-123456789abc"
+        conditions = {"workload": "home", "app_sha256": "c"*64, "data_state": "fixed",
+                      "launch_state": "warm", "frontlight": 20, "radio_state": "off",
+                      "thermal_band": "same", "settle_ms": 1000}
+        builds = {"baseline": "a"*64, "candidate": "b"*64}
+        def trial(arm):
+            return {"arm": arm, "build_sha256": builds[arm], "conditions": conditions,
+                    "device_token": token, "status": "ok", "total_ms": 100}
+        pairs = [[trial(x) for x in (("baseline","candidate") if i%2 == 0 else ("candidate","baseline"))]
+                 for i in range(5)]
+        m = {"schema": 1, "device_token": token, "conditions": conditions, "builds": builds, "pairs": pairs}
+        self.assertTrue(c.launch_comparison(m)["within_proposed_guardrails"])
+        pairs[0][1]["status"] = "timeout"
+        self.assertFalse(c.launch_comparison(m)["within_proposed_guardrails"])
+        pairs[0][1]["status"] = "ok"
+        pairs[0][1]["build_sha256"] = "d"*64
+        with self.assertRaises(ValueError):
+            c.launch_comparison(m)
+
+    def test_memory_budgets(self):
+        r = c.memory_budget({"launcher": [25000]*5, "persistent_services": [11000]*5})
+        self.assertEqual(r["launcher"]["status"], "within")
+        self.assertEqual(r["persistent_services"]["status"], "exceeds")
+        self.assertEqual(r["lightweight_reader"]["status"], "insufficient")
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

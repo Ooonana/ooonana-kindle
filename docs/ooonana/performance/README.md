@@ -26,8 +26,8 @@ Python 3 standard library, no dependencies or background process. Run tests thro
 
 After HQ approves physical campaign, on the owner's host only:
 ```sh
-python3 tools/performance/diagnostics.py snapshot --serial USB_SERIAL --incremental APPROVED_INCREMENTAL --owner-authorized-usb --package org.example.reader > snapshot.json
-python3 tools/performance/diagnostics.py launch --serial USB_SERIAL --incremental APPROVED_INCREMENTAL --owner-authorized-usb --component org.example.reader/.MainActivity
+python3 tools/performance/diagnostics.py snapshot --serial USB_SERIAL --incremental APPROVED_INCREMENTAL --fingerprint APPROVED_FINGERPRINT --kernel APPROVED_KERNEL --owner-authorized-usb --package org.example.reader > snapshot.json
+python3 tools/performance/diagnostics.py launch --serial USB_SERIAL --incremental APPROVED_INCREMENTAL --fingerprint APPROVED_FINGERPRINT --kernel APPROVED_KERNEL --owner-authorized-usb --authorize-app-start --component org.example.reader/.MainActivity
 python3 tools/performance/diagnostics.py panel-delta before.json after.json
 python3 tools/performance/diagnostics.py standby before.json after.json
 python3 tools/performance/diagnostics.py compare-launch baseline_ms.json candidate_ms.json
@@ -40,3 +40,6 @@ Replace placeholders with actual approved values; no live examples now. Explicit
 Team 1: inspect exact selected kernel and enforcing policy, no new diagnostic privileges, no broad shell permissions, verify proc privacy, SELinux, seccomp, binder, network isolation and USB authorization. Team 2: export exact final kernel config, patch and binary hashes; validate legacy zram and cpufreq interface, no duplicate builds. Team 3: retain source defaults and signed images; verify ART properties, low-RAM feature, storage geometry, and receipt binding before any change. Team 5: use compositor counters and marker completion, preserve existing refresh and sleep ownership; coordinate manual visual latency and cover/frontlight tests.
 
 Existing security ledger docs/ooonana/research/security-backport-ledger.md is the source for binder, ashmem, ASLR, seccomp, qtaguid, PMIC and EPDC backport pins and their isolated regression tools. WebView source pin device/amazon/pw3/apps/prebuilts.json: Chromium 128.0.6613.88 ARM, revision 27ac2bdb9a1a4e55dc65bb6cdc752dbfdea3b9f4; EinkBro 16.7.1. These are old components and Android 8.1/kernel 3.0.35 cannot be declared current or secure. Actual CVE applicability and compatible fix pins remain pending Team 1 review; no newly claimed fix or vulnerability exploit. Prioritize remote WebView/framework/media, binder lifetime, network teardown/permissions, storage integrity and privilege boundaries. Require exact affected source, upstream fix commit, before/after SHA256, license, patch applicability to pinned source, focused negative/positive regression and reviewed kernel/image binding; do not disable sandboxing or signature verification to update WebView. Prefer offline use until risk assessment. No new security patch in this draft.
+
+## Continuation
+See [campaign-v2.md](campaign-v2.md) for stricter identity, offline endpoint, source-format evidence, and security inventory. The original standby and launch-array modes are exploratory only; use campaign.py for matched trials and interval-bound standby evidence.

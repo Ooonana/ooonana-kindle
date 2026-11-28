@@ -7,6 +7,8 @@ import json
 import math
 import re
 import statistics
+import os
+import selectors
 import subprocess
 import time
 from pathlib import Path
@@ -31,9 +33,8 @@ READS = {
     "wifi_link": ("cat", "/sys/class/net/wlan0/operstate"),
     "battery": ("dumpsys", "battery"),
     "power": ("dumpsys", "power"),
-    "timer": ("cat", "/proc/timer_list"),
+    "timer": ("grep", "-m", "1", "^now at", "/proc/timer_list"),
     "panel": ("dumpsys", "SurfaceFlinger"),
-    "boot_id": ("cat", "/proc/sys/kernel/random/boot_id"),
     "kernel": ("uname", "-r"),
     "low_ram": ("getprop", "ro.config.low_ram"),
     "dexopt_install": ("getprop", "pm.dexopt.install"),
@@ -41,6 +42,8 @@ READS = {
     "dex2oat_xmx": ("getprop", "dalvik.vm.dex2oat-Xmx"),
 }
 MAX_BYTES = 4 * 1024 * 1024
+PANEL_COUNTERS = ("presents", "a2", "du", "gl16", "gc16", "settles", "failures",
+                  "recoveries", "prepare_us_total", "send_us_total", "update_pixels_total", "replaced_areas")
 
 
 def one(pattern, raw, cast=int):
@@ -86,7 +89,7 @@ def battery(raw):
 def panel(raw):
     line = one(r"^\s*PW3 panel: ([^\n]+)$", raw, str)
     return {k: one(r"(?:^| )" + k + r"=([0-9]+)(?= |$)", line or "")
-            for k in ("presents", "a2", "du", "gl16", "gc16", "settles", "failures")}
+            for k in PANEL_COUNTERS + ("pending", "idle", "unknown")}
 
 
 def app_mem(raw):
@@ -114,7 +117,7 @@ def launch(raw):
 
 
 def standby(a, b):
-    """No battery estimate unless same boot, both unplugged and actually suspended."""
+    """Exploratory endpoint-only result; never a qualified standby acceptance."""
     if not a.get("identity") or a.get("identity") != b.get("identity"):
         raise ValueError("identity changed")
     if not a.get("boot_epoch") or a["boot_epoch"] != b.get("boot_epoch"):
@@ -140,7 +143,7 @@ def standby(a, b):
         raise ValueError("less than 90% suspended")
     return {"elapsed_s": dt, "suspended_fraction": fraction,
             "charge_used_uah": used, "mean_current_ma": used / 1000 * 3600 / dt,
-            "endpoint_only": True}
+            "endpoint_only": True, "acceptance_eligible": False}
 
 
 def panel_delta(a, b):
@@ -148,7 +151,7 @@ def panel_delta(a, b):
             or not a.get("boot_epoch") or a["boot_epoch"] != b.get("boot_epoch")):
         raise ValueError("different device/build/boot")
     result = {}
-    for key in ("presents", "a2", "du", "gl16", "gc16", "settles", "failures"):
+    for key in PANEL_COUNTERS:
         x, y = a["panel"].get(key), b["panel"].get(key)
         if type(x) is not int or type(y) is not int or not 0 <= x <= y:
             raise ValueError("missing/reset counter: " + key)
@@ -171,43 +174,100 @@ def compare_launch(a, b):
             "within_proposed_latency_guardrails": bm <= am * 1.05 and bp <= ap * 1.10}
 
 
+def bounded_command(argv, timeout=12, limit=MAX_BYTES):
+    """POSIX host: enforce combined output cap during reads and a wall deadline."""
+    deadline = time.monotonic() + timeout
+    with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as proc:
+        streams = {proc.stdout: bytearray(), proc.stderr: bytearray()}
+        try:
+            with selectors.DefaultSelector() as sel:
+                for stream in streams:
+                    sel.register(stream, selectors.EVENT_READ)
+                total = 0
+                while sel.get_map():
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        raise subprocess.TimeoutExpired(argv[:1], timeout)
+                    events = sel.select(left)
+                    if not events:
+                        raise subprocess.TimeoutExpired(argv[:1], timeout)
+                    for event, _ in events:
+                        stream = event.fileobj
+                        chunk = os.read(stream.fileno(), min(65536, limit - total + 1))
+                        if not chunk:
+                            sel.unregister(stream)
+                            continue
+                        total += len(chunk)
+                        if total > limit:
+                            raise RuntimeError("output limit exceeded")
+                        streams[stream].extend(chunk)
+            proc.wait(timeout=max(0, deadline - time.monotonic()))
+            if proc.returncode or streams[proc.stderr].strip():
+                raise RuntimeError("command failed or emitted stderr")
+            return streams[proc.stdout].decode("utf-8", "strict").replace("\r\n", "\n")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+
 def _adb(args, timeout=12):
-    result = subprocess.run(["adb", *args], stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
-    if result.returncode or len(result.stdout) > MAX_BYTES or result.stderr.strip():
-        raise RuntimeError("ADB command failed, emitted stderr, or output exceeds limit")
-    return result.stdout.decode("utf-8", "strict").replace("\r\n", "\n")
+    return bounded_command(["adb", *args], timeout)
 
 
 class Collector:
-    def __init__(self, serial, incremental):
+    def __init__(self, serial, incremental, fingerprint, kernel):
         if not re.fullmatch(r"[A-Za-z0-9_-]+", serial):
             raise ValueError("explicit USB serial required")
+        if not all(isinstance(x, str) and x.strip() and len(x) <= 512
+                   for x in (incremental, fingerprint, kernel)):
+            raise ValueError("expected build and kernel identities required")
+        self.serial = serial
+        self.expected = ("pw3", "27", incremental, fingerprint, kernel, "Enforcing")
+        self.transport = self.usb_transport()
+        self.identity, self.epoch = self.verify()
+
+    def usb_transport(self):
         rows = [line.split() for line in _adb(["devices", "-l"]).splitlines()]
-        matches = [r for r in rows if r and r[0] == serial]
+        matches = [r for r in rows if r and r[0] == self.serial]
         if len(matches) != 1 or matches[0][1:2] != ["device"]:
             raise ValueError("device not uniquely authorized")
         row = matches[0]
-        if not any(x.startswith("usb:") and len(x) > 4 for x in row):
+        if len([x for x in row if x.startswith("usb:") and len(x) > 4]) != 1:
             raise ValueError("USB transport not verified; no network/emulator")
         transport = [x.split(":", 1)[1] for x in row if x.startswith("transport_id:")]
         if len(transport) != 1 or not transport[0].isdigit():
             raise ValueError("transport id unavailable")
-        self.transport = transport[0]
-        identity = (self.read("getprop", "ro.product.device").strip(),
-                    self.read("getprop", "ro.build.version.sdk").strip(),
-                    self.read("getprop", "ro.build.version.incremental").strip(),
-                    self.read("getenforce").strip())
-        if identity != ("pw3", "27", incremental, "Enforcing") or not incremental:
-            raise ValueError("unexpected candidate identity or SELinux state")
-        self.identity = hashlib.sha256((serial + "\n" + "\n".join(identity)).encode()).hexdigest()
+        return transport[0]
+
+    def verify(self):
+        if self.usb_transport() != self.transport:
+            raise ValueError("USB transport changed")
+        actual = tuple(self.read(*cmd).strip() for cmd in (
+            ("getprop", "ro.product.device"), ("getprop", "ro.build.version.sdk"),
+            ("getprop", "ro.build.version.incremental"), ("getprop", "ro.build.fingerprint"),
+            ("uname", "-r"), ("getenforce",)))
+        epoch = self.read("cat", "/proc/sys/kernel/random/boot_id").strip()
+        if actual != self.expected or not re.fullmatch(
+                r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", epoch):
+            raise ValueError("candidate identity, SELinux or boot ID mismatch")
+        identity = hashlib.sha256(json.dumps([self.serial, *actual], separators=(",", ":")).encode()).hexdigest()
+        return identity, hashlib.sha256(epoch.encode()).hexdigest()
+
+    def check_epoch(self):
+        if self.verify() != (self.identity, self.epoch):
+            raise ValueError("sample identity or boot changed")
 
     def read(self, *args, timeout=12):
         return _adb(["-t", self.transport, "shell", *args], timeout)
 
     def optional(self, args, errors, key):
         try:
-            raw = self.read(*args)
+            filtered = {"power": "dumpsys power | grep '^  mWakefulness='",
+                        "panel": "dumpsys SurfaceFlinger | grep 'PW3 panel:'",
+                        "battery": "dumpsys battery | grep -E '^[[:space:]]*(AC powered|USB powered|Wireless powered|Charge counter|level|scale|status|voltage|temperature):'"}
+            raw = self.read(filtered[key]) if key in filtered else self.read(*args)
             if re.search(r"(?im)permission denied|can't find service|no such file|^error:", raw):
                 raise RuntimeError("unavailable")
             return raw
@@ -220,15 +280,14 @@ class Collector:
             raise ValueError("invalid package")
         if pid is not None and not 0 < pid <= 2**31 - 1:
             raise ValueError("invalid pid")
+        self.check_epoch()
         errors = []
         start = time.monotonic()
         raw = {k: self.optional(v, errors, k) for k, v in READS.items()}
-        end_epoch = self.optional(READS["boot_id"], errors, "end_boot_id").strip()
-        epoch = raw["boot_id"].strip()
-        epoch = epoch if re.fullmatch(r"[0-9a-f-]{36}", epoch) and epoch == end_epoch else ""
+        # Verify again after all optional reads, including app-specific data.
         up = one(r"\A([0-9]+(?:\.[0-9]+)?)\s+[0-9.]+\s*\Z", raw["uptime"], float)
         out = {"schema": SCHEMA, "identity": self.identity,
-               "boot_epoch": hashlib.sha256(epoch.encode()).hexdigest() if epoch else None,
+               "boot_epoch": self.epoch,
                "boot_completed": raw["boot_completed"].strip() == "1",
                "uptime_s": up, "monotonic_ns": one(r"^now at ([0-9]+) nsecs$", raw["timer"]),
                "memory": meminfo(raw["mem"]), "vmstat": vmstat(raw["vmstat"]),
@@ -255,6 +314,7 @@ class Collector:
         if pid:
             out["pid_rss_kib"] = one(r"^VmRSS:\s+([0-9]+) kB\s*$",
                                      self.optional(("cat", "/proc/%d/status" % pid), errors, "rss"))
+        self.check_epoch()
         out["unavailable"] = errors
         out["collection_s"] = round(time.monotonic() - start, 3)
         return out
@@ -262,12 +322,16 @@ class Collector:
     def launch(self, component):
         if not COMPONENT.fullmatch(component) or "$" in component:
             raise ValueError("invalid explicit component")
+        self.check_epoch()
         if self.read("getprop", "sys.boot_completed").strip() != "1":
             raise ValueError("boot not complete")
-        if one(r"^\s*mWakefulness=(Awake)\s*$", self.read("dumpsys", "power"), str) != "Awake":
+        if one(r"^\s*mWakefulness=(Awake)\s*$", self.read("dumpsys power | grep '^  mWakefulness='"), str) != "Awake":
             raise ValueError("device not awake")
         # No force-stop, cache dropping, data clear or compile. Owner sets test state.
-        return launch(self.read("am", "start", "-W", "-n", component, timeout=90))
+        result = launch(self.read("am", "start", "-W", "-n", component, timeout=90))
+        self.check_epoch()
+        result.update({"identity": self.identity, "boot_epoch": self.epoch, "active_test": True})
+        return result
 
 
 def main():
@@ -277,12 +341,15 @@ def main():
         p = sub.add_parser(name)
         p.add_argument("--serial", required=True)
         p.add_argument("--incremental", required=True)
+        p.add_argument("--fingerprint", required=True)
+        p.add_argument("--kernel", required=True)
         p.add_argument("--owner-authorized-usb", action="store_true", required=True)
         if name == "snapshot":
             p.add_argument("--package")
             p.add_argument("--pid", type=int)
         else:
             p.add_argument("--component", required=True)
+            p.add_argument("--authorize-app-start", action="store_true", required=True)
     for name in ("standby", "panel-delta", "compare-launch"):
         p = sub.add_parser(name)
         p.add_argument("baseline", type=Path)
@@ -290,7 +357,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.mode in ("snapshot", "launch"):
-            c = Collector(args.serial, args.incremental)
+            c = Collector(args.serial, args.incremental, args.fingerprint, args.kernel)
             result = c.snapshot(args.package, args.pid) if args.mode == "snapshot" else c.launch(args.component)
         else:
             a, b = (json.loads(p.read_text()) for p in (args.baseline, args.candidate))

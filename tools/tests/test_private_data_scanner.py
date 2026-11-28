@@ -183,6 +183,62 @@ def main():
         digest = hashlib.new(algorithm, b'blob ' + str(len(payload)).encode() + b'\0' + payload).hexdigest()
         return digest, (digest + ' blob ' + str(len(payload)) + '\n').encode() + payload + b'\n'
 
+
+    # Only the exact classified historical record may be counted separately.
+    # Synthetic test rule uses a separate generated value and exact bytes.
+    fixture_email = b'fixture' + b'@' + b'example.invalid'
+    fixture_data = b'identity ' + fixture_email + b'\n'
+    fixture_oid, _ = blob_record(fixture_data)
+    saved_rules = scanner.REVIEWED_HISTORY_FIXTURES
+    fixture_path = scanner.REVIEWED_HISTORY_FIXTURE_PATH
+    check(len(saved_rules) == 2, 'reviewed history scope must contain exactly two blobs')
+    scanner.REVIEWED_HISTORY_FIXTURES = {
+        fixture_oid: (scanner.sha(fixture_data), scanner.sha(fixture_email),
+                      len(b'identity '), len(fixture_email))
+    }
+    try:
+        def scan_fixture(data, deny=None):
+            return scanner.check_file(Path('x'), fixture_path, allow, deny or {},
+                                      {}, [1], data=data)
+        hits = scan_fixture(fixture_data)
+        check(len(hits) == 1 and hits[0][1] == 'e-mail address',
+              'raw current fixture must still be reported')
+        hit = hits[0]
+        reviewed = scanner.reviewed_history_fixture
+        check(reviewed(fixture_path, fixture_oid, fixture_data, hit),
+              'exact synthetic historical hit not classified')
+        for path, blob, data, finding in [
+            ('other', fixture_oid, fixture_data, hit),
+            (fixture_path, None, fixture_data, hit),
+            (fixture_path, '0' * 40, fixture_data, hit),
+            (fixture_path, fixture_oid, fixture_data + b'changed', hit),
+            (fixture_path, fixture_oid, fixture_data + fixture_email, hit),
+            (fixture_path, fixture_oid, fixture_data.replace(b'example.invalid', b'example.test'), hit),
+            (fixture_path, fixture_oid, fixture_data, (2, hit[1], hit[2], hit[3])),
+            (fixture_path, fixture_oid, fixture_data, (hit[0], hit[1], 'different', hit[3])),
+            (fixture_path, fixture_oid, fixture_data, (hit[0], hit[1], hit[2], True)),
+            (fixture_path, fixture_oid, fixture_data, (hit[0], 'GitHub credential', hit[2], False)),
+        ]:
+            check(not reviewed(path, blob, data, finding),
+                  'reviewed historical classification exceeded exact scope')
+        deny_hits = scan_fixture(fixture_data, {scanner.sha(fixture_email)})
+        check(any(h[1] == 'denylisted value' and
+                  not reviewed(fixture_path, fixture_oid, fixture_data, h)
+                  for h in deny_hits), 'historical fixture exception covered private denylist')
+        # Even with a synthetically recomputed whole digest, duplicate matches
+        # or the wrong reviewed byte offset cannot be classified.
+        duplicate = fixture_data + fixture_email
+        scanner.REVIEWED_HISTORY_FIXTURES[fixture_oid] = (
+            scanner.sha(duplicate), scanner.sha(fixture_email), len(b'identity '), len(fixture_email))
+        check(not reviewed(fixture_path, fixture_oid, duplicate, hit),
+              'duplicate email was classified')
+        scanner.REVIEWED_HISTORY_FIXTURES[fixture_oid] = (
+            scanner.sha(fixture_data), scanner.sha(fixture_email), 0, len(fixture_email))
+        check(not reviewed(fixture_path, fixture_oid, fixture_data, hit),
+              'wrong match offset was classified')
+    finally:
+        scanner.REVIEWED_HISTORY_FIXTURES = saved_rules
+
     oid, record = blob_record(b'fixture')
     for algorithm, payload in [('sha1', b'fixture'), ('sha1', b''), ('sha256', b'fixture')]:
         digest, raw = blob_record(payload, algorithm)

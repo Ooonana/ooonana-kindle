@@ -35,13 +35,14 @@ def check():
         rom.need(part.index("hold(d->render)")<part.index(call),"render lock before private transport")
     producer=(ROOT/"docs/ooonana/rom/platform-candidate/Pw3ForegroundProducer.java").read_text()
     rom.need("authority!=UNAVAILABLE||!authority.stillAuthorized" in producer and "synchronized(am)" in producer and
-             "awake&&confirmed?pkg:null,awake" in producer and "handler.postDelayed(confirm,300)" in producer and
+             "awake&&confirmed?pkg:null,awake" in producer and "handler.postDelayed(confirm,300)" in producer and "observe(request,true)" in producer and
              "postDelayed(this" not in producer,"candidate producer remains inhibited and event driven")
     broker=(ROOT/"docs/ooonana/rom/platform-candidate/Pw3PlatformBroker.java").read_text()
     rom.need('private final Port port=null' in broker and 'BACKEND_SIGNER=""' in broker and
              "Binder.getCallingUid()" in broker and "pkgs.length!=1" in broker and "marker[0]!=acceptedMarker" in broker and
              "port.claimLease(uid,g,n)" in broker and "handler.postDelayed(leaseExpiry,expires-now)" in broker and
-             "g!=epoch||n==null||!n.equals(nonce)" in broker,
+             "g!=epoch||n==null||!n.equals(nonce)" in broker and "port.sourceAuthorized(uid,pid,g,n)" in broker and
+             "reply!=null" not in broker and "PlatformV2Wire.decode" in broker,
              "broker unavailable and exact peer/marker gates")
     helper=(ROOT/"boot/launcher/helper.c").read_text()
     rom.need(helper.index("install_prepare();")<helper.index('"managed_recovery_inhibited"')<
@@ -52,5 +53,6 @@ def check():
         exe=Path(d)/"native"
         subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror",str(ROOT/"tools/rom/recovery_release_test.c"),"-o",str(exe)],check=True)
         subprocess.run([str(exe)],check=True)
+    subprocess.run(["python3",str(ROOT/"tools/rom/test_platform_v2_interop.py")],check=True)
     print("MANAGED SOURCE GATES PASS: native parser and source ordering; no runtime proof")
 if __name__=="__main__":check()

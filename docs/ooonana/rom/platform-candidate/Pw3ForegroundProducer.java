@@ -17,7 +17,7 @@ import android.os.SystemClock;
  * the AM lock. Broadcasts are hints, never positive authorization. */
 final class Pw3ForegroundProducer {
     interface Authority { boolean stillAuthorized(long epoch,String nonce); }
-    interface Sink { void focus(long time,String pkg,boolean awake); void lost(); }
+    interface Sink { void focus(long sequence,long request,long time,String pkg,boolean awake); void lost(); }
     static final Authority UNAVAILABLE=(epoch,nonce)->false;
     private final ActivityManagerService am;
     private final ActivityStackSupervisor stacks;
@@ -28,6 +28,8 @@ final class Pw3ForegroundProducer {
     private final long epoch;
     private final String nonce;
     private boolean live,registered,receiverRegistered;
+    private long sequence,lastRequest;
+    private final java.util.concurrent.atomic.AtomicInteger changes=new java.util.concurrent.atomic.AtomicInteger();
     private final TaskStackListener tasks=new TaskStackListener(){
         @Override public void onTaskStackChanged(){changed();}
     };
@@ -38,7 +40,7 @@ final class Pw3ForegroundProducer {
             Handler handler,Authority authority,Sink sink,long epoch,String nonce){
         this.am=am;this.stacks=stacks;this.context=context;this.handler=handler;
         this.authority=authority;this.sink=sink;this.epoch=epoch;this.nonce=nonce;
-        this.change=this::onChange;this.confirm=()->observe(true);
+        this.confirm=()->observe(0,true);
     }
     boolean start(){
         if(live||epoch<=0||nonce==null||!nonce.matches("[0-9a-f-]{36}")||sink==null)return false;
@@ -54,16 +56,24 @@ final class Pw3ForegroundProducer {
             changed();return true;
         }catch(RuntimeException e){stop();return false;}
     }
-    // Can be called under AM lock or on a Binder thread. Coalesce on handler.
-    void changed(){handler.removeCallbacks(change);handler.post(change);}
-    private final Runnable change,confirm;
-    private void onChange(){
-        if(!live)return;
-        handler.removeCallbacks(confirm);
-        observe(false);
-        if(live)handler.postDelayed(confirm,300); // exactly one dwell, never self-rearms
+    // Never coalesce away negative/changed focus. Every queued transition
+    // sends an immediate uncertain observation before one-shot confirmation.
+    void changed(){
+        if(changes.incrementAndGet()>32){changes.decrementAndGet();handler.post(this::stop);return;}
+        handler.post(()->{try{if(live){handler.removeCallbacks(confirm);observe(0,false);
+            if(live)handler.postDelayed(confirm,300);}}finally{changes.decrementAndGet();}});
     }
-    private void observe(boolean confirmed){
+    private final Runnable confirm;
+    // Only the protected internal AM transport may invoke this; it must
+    // authenticate the actual broker and bind the current lease.
+    void sample(long request){
+        handler.post(()->{
+            if(!live)return;
+            if(request<=lastRequest||!authority.stillAuthorized(epoch,nonce)){stop();return;}
+            lastRequest=request;observe(request,true);
+        });
+    }
+    private void observe(long request,boolean confirmed){
         if(!live)return;
         if(!authority.stillAuthorized(epoch,nonce)){stop();return;}
         try{
@@ -85,13 +95,14 @@ final class Pw3ForegroundProducer {
             boolean awake=interactive&&!locked&&amAwake;
             // A real transition with an awake/unlocked screen sends null,true.
             // A positive identity requires the one-shot post-change dwell.
-            sink.focus(time,awake&&confirmed?pkg:null,awake);
+            if(sequence==Long.MAX_VALUE){stop();return;}
+            sink.focus(++sequence,request,time,awake&&confirmed?pkg:null,awake);
             if(!awake)stop();
         }catch(RuntimeException e){stop();}
     }
     void stop(){
         if(!live)return;
-        live=false;handler.removeCallbacks(change);handler.removeCallbacks(confirm);
+        live=false;handler.removeCallbacks(confirm);
         try{
             if(registered){registered=false;am.mTaskChangeNotificationController.unregisterTaskStackListener(tasks);}
         }finally{

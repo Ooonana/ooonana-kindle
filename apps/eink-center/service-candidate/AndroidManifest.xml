@@ -4,6 +4,7 @@
     <uses-sdk android:minSdkVersion="27" android:targetSdkVersion="27"/>
     <permission android:name="org.ooonana.eink.backend.CONTROL_EPDC" android:protectionLevel="signature"/>
     <application android:label="Ooonana EPDC backend candidate" android:allowBackup="false">
+        <activity android:name=".OwnerControlActivity" android:exported="true" android:permission="org.ooonana.eink.backend.CONTROL_EPDC" android:excludeFromRecents="true"/>
         <!-- Deliberately disabled; only an approved ROM integration may enable this component. -->
         <service android:name=".EpdcService" android:enabled="false" android:exported="true" android:permission="org.ooonana.eink.backend.CONTROL_EPDC"/>
     </application>

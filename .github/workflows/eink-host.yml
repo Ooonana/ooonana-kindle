@@ -7,12 +7,14 @@ on:
       - 'apps/eink-center/**'
       - '.github/workflows/eink-host.yml'
       - 'tools/tests/test_every_test_runs.py'
+      - 'tools/cloud/eink-workflow-adoption.py'
   push:
     branches: [main]
     paths:
       - 'apps/eink-center/**'
       - '.github/workflows/eink-host.yml'
       - 'tools/tests/test_every_test_runs.py'
+      - 'tools/cloud/eink-workflow-adoption.py'
 permissions:
   contents: read
 concurrency:
@@ -20,6 +22,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   host:
+    if: github.repository_id == '1473245948' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id && github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -28,5 +31,7 @@ jobs:
           persist-credentials: false
       - name: Run Java and Python E Ink host tests
         run: bash apps/eink-center/tests/run-host.sh
+      - name: Check protective workflow adoption
+        run: python3 tools/cloud/eink-workflow-adoption.py
       - name: Check common inventory
         run: python3 tools/tests/test_every_test_runs.py

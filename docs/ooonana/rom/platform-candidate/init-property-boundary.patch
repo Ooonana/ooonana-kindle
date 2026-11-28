@@ -9,36 +9,19 @@ diff --git a/init/property_service.cpp b/init/property_service.cpp
  
  using android::base::Timer;
  
-@@ -167,6 +168,39 @@
+@@ -167,6 +168,22 @@
  }
  
 +// Read-only candidate observation, not a public property service operation.
 +// Missing property is not an authenticated empty value.
 +bool Pw3ReadRawPolicySnapshot(std::string* out) {
-+    if (!out) return false;
-+    std::string raw;
-+    for (size_t i = 0; i < 11; ++i) {
-+        const prop_info* pi = __system_property_find(pw3boot::kPolicyNames[i]);
-+        if (!pi) return false;
-+        struct Observation {
-+            const char* expected;
-+            bool seen;
-+            std::string value;
-+        } observation{pw3boot::kPolicyNames[i], false, {}};
-+        __system_property_read_callback(pi,
-+            [](void* cookie, const char* name, const char* value, uint32_t) {
-+                auto* o = static_cast<Observation*>(cookie);
-+                if (!name || !value || strcmp(name, o->expected) != 0) return;
-+                o->value = value;
-+                o->seen = true;
-+            }, &observation);
-+        if (!observation.seen || observation.value.find(',') != std::string::npos) return false;
-+        if (i != 0) raw += ",";
-+        raw += observation.value;
-+    }
-+    if (!pw3boot::policy_vector(raw, false)) return false;
-+    *out = raw;
-+    return true;
++    return pw3boot::read_snapshot(
++        [](const char* name, void (*callback)(void*, const char*, const char*, uint32_t), void* cookie) {
++            const prop_info* pi = __system_property_find(name);
++            if (!pi) return false;
++            __system_property_read_callback(pi, callback, cookie);
++            return true;
++        }, out);
 +}
 +
  static uint32_t PropertySetImpl(const std::string& name, const std::string& value) {

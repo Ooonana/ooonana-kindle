@@ -60,6 +60,33 @@ inline bool policy_vector(const std::string& s,bool target) {
     }
     return true;
 }
+// The actual bionic callback and host fixture use the same collector.
+struct Observation {
+    const char* expected;
+    unsigned calls=0;
+    bool valid=false;
+    std::string value;
+    explicit Observation(const char* name):expected(name){}
+    static void receive(void* cookie,const char* name,const char* value,uint32_t){
+        auto* o=static_cast<Observation*>(cookie);
+        ++o->calls;
+        if(o->calls!=1||!name||!value||o->expected!=std::string(name))return;
+        o->value=value;
+        o->valid=o->value.size()<=4&&o->value.find(',')==std::string::npos;
+    }
+};
+template<class Reader> bool read_snapshot(Reader reader,std::string* out){
+    if(!out)return false;
+    std::string raw;
+    for(const char* name:kPolicyNames){
+        Observation o(name);
+        if(!reader(name,&Observation::receive,&o)||o.calls!=1||!o.valid)return false;
+        if(!raw.empty()||name!=kPolicyNames[0])raw+=",";
+        raw+=o.value;
+    }
+    if(!policy_vector(raw,false))return false;
+    *out=raw;return true;
+}
 class Cursor {
     const Bytes& b; size_t p=0;
 public:
@@ -115,8 +142,12 @@ public:
 // Directory FD must be obtained from a separately authenticated, protected
 // ancestry. The permanent lock is preprovisioned; it is never created/unlinked
 // here. Native store is a sole-owner alternative, NOT a second Java writer.
+enum class Stage { BeforeTemp, PartialWrite, FileSynced, Renamed, DirectorySynced, Readback };
 class Store {
     Fd dir_,lock_;uid_t uid_;
+    // Host-only fault hook; no production caller selected.
+    bool (*stop_)(Stage);
+    bool stop(Stage stage)const{return stop_&&stop_(stage);}
     bool metadata(const struct stat& s,bool directory)const{
         if(s.st_uid!=uid_||(s.st_mode&07777)!=(directory?0700:0600))return false;
         return directory?S_ISDIR(s.st_mode):(S_ISREG(s.st_mode)&&s.st_nlink==1&&s.st_size>=0&&s.st_size<=2048);
@@ -131,8 +162,8 @@ class Store {
     }
     bool held_=false;
 public:
-    Store(int verified_dir,uid_t owner):dir_(fcntl(verified_dir,F_DUPFD_CLOEXEC,0)),
-        lock_(openat(dir_.get(),"owner.lock",O_RDWR|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK)),uid_(owner){
+    Store(int verified_dir,uid_t owner,bool (*fault)(Stage)=nullptr):dir_(fcntl(verified_dir,F_DUPFD_CLOEXEC,0)),
+        lock_(openat(dir_.get(),"owner.lock",O_RDWR|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK)),uid_(owner),stop_(fault){
         struct stat st,ds;
         held_=dir_.get()>=0&&fstat(dir_.get(),&ds)==0&&metadata(ds,true)&&
             exact_file(lock_.get(),"owner.lock",&st)&&flock(lock_.get(),LOCK_EX|LOCK_NB)==0;
@@ -166,63 +197,100 @@ public:
         Bytes old;
         if(next.empty()||next.size()>2048||
            (expected.empty()?!empty():(!read(&old)||old!=expected)))return false;
+        if(stop(Stage::BeforeTemp))return false;
         Fd tmp(openat(dir_.get(),"state.new",O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK,0600));
         struct stat st;
         if(!exact_file(tmp.get(),"state.new",&st))return false;
         size_t pos=0;
         while(pos<next.size()){
-            ssize_t n=write(tmp.get(),next.data()+pos,next.size()-pos);
+            size_t count=pos==0?1:next.size()-pos;
+            ssize_t n=write(tmp.get(),next.data()+pos,count);
             if(n<0&&errno==EINTR)continue;
             if(n<=0)return false;
             pos+=size_t(n);
+            if(pos==1&&stop(Stage::PartialWrite))return false;
         }
-        if(fsync(tmp.get())!=0||!owns()||!exact_file(tmp.get(),"state.new",&st)||
+        if(fsync(tmp.get())!=0||stop(Stage::FileSynced)||!owns()||!exact_file(tmp.get(),"state.new",&st)||
            st.st_size!=static_cast<off_t>(next.size())||renameat(dir_.get(),"state.new",dir_.get(),"state")!=0||
-           fsync(dir_.get())!=0)return false;
-        Bytes check;return read(&check)&&check==next;
+           stop(Stage::Renamed)||fsync(dir_.get())!=0||stop(Stage::DirectorySynced))return false;
+        Bytes check;return read(&check)&&check==next&&!stop(Stage::Readback);
     }
 };
 // Trusted implementation must obtain these observations internally, not from
 // broker arguments. No production implementation of Evidence is selected.
+struct Measurement {
+    std::string boot,system,entry,generation,loaded_policy,contexts,owner;
+    bool full_read=false,protected_mapping=false,enforcing=false,continuous=false;
+    bool valid()const{
+        return uuid(boot)&&boot!="00000000-0000-0000-0000-000000000000"&&digest(system)&&
+            digest(entry)&&digest(generation)&&digest(loaded_policy)&&digest(contexts)&&digest(owner)&&
+            full_read&&protected_mapping&&enforcing&&continuous;
+    }
+    bool same(const Measurement& m)const{
+        return valid()&&m.valid()&&boot==m.boot&&system==m.system&&entry==m.entry&&generation==m.generation&&
+            loaded_policy==m.loaded_policy&&contexts==m.contexts&&owner==m.owner;
+    }
+};
 struct Evidence {
     virtual ~Evidence()=default;
-    virtual bool commission_approved(const State& initial)=0;
+    // Independent issuer must bind this exact measurement, baseline, binding
+    // and commission receipt, prior recovery and legacy exclusion.
+    virtual bool commission_approved(const State& initial,const Measurement& measurement)=0;
+    virtual bool measure(Measurement* out)=0;
     virtual bool current(const State& state)=0;
     virtual bool snapshot(std::string* values)=0; // all 11 present/readable raw values
+};
+// One latch per continuously trusted PID1 lifetime. No recreation from disk.
+// Instantiation itself does not prove PID1 identity; integration must establish it.
+class Lifetime {
+    bool claimed_=false,dead_=false;
+    friend class Authority;
+public:
+    Lifetime()=default;
+    Lifetime(const Lifetime&)=delete;Lifetime& operator=(const Lifetime&)=delete;
 };
 // Init main-loop serialized only. The RAM copy is the independent same-boot
 // reference; disk is never used to reconstruct it. Authority loss is irreversible.
 class Authority {
-    Store& store_;Evidence& evidence_;
-    bool started_=false,dead_=false;
-    Bytes bytes_;State state_;
-    bool fail(){dead_=true;return false;}
+    Store& store_;Evidence& evidence_;Lifetime& lifetime_;
+    bool started_=false;
+    Bytes bytes_;State state_;Measurement measurement_;
+    bool fail(){lifetime_.dead_=true;return false;}
+    bool measured(const State& s){
+        Measurement now;
+        return evidence_.measure(&now)&&measurement_.same(now)&&evidence_.current(s);
+    }
     bool baseline(const State& s){
         std::string a,b;return evidence_.snapshot(&a)&&evidence_.snapshot(&b)&&a==s.baseline&&b==s.baseline;
     }
 public:
-    Authority(Store& store,Evidence& evidence):store_(store),evidence_(evidence){}
+    Authority(Store& store,Evidence& evidence,Lifetime& lifetime):store_(store),evidence_(evidence),lifetime_(lifetime){
+        if(lifetime_.claimed_)lifetime_.dead_=true;
+        lifetime_.claimed_=true;
+    }
+    ~Authority(){inhibit();}
     Authority(const Authority&)=delete;Authority& operator=(const Authority&)=delete;
-    void inhibit(){dead_=true;}
+    void inhibit(){lifetime_.dead_=true;}
     bool commission(const Bytes& initial){
-        if(started_||dead_)return fail();
+        if(started_||lifetime_.dead_)return fail();
         started_=true;State s;
-        if(!decode(initial,&s)||s.phase!=0||!store_.empty()||!evidence_.commission_approved(s)||
-           !evidence_.current(s)||!baseline(s)||!evidence_.current(s)||
-           !store_.replace({},initial)||!evidence_.current(s))return fail();
+        if(!decode(initial,&s)||s.phase!=0||!store_.empty()||!evidence_.measure(&measurement_)||
+           !measurement_.valid()||!evidence_.commission_approved(s,measurement_)||
+           !measured(s)||!baseline(s)||!measured(s)||
+           !store_.replace({},initial)||!measured(s)||!baseline(s)||!measured(s))return fail();
         state_=s;bytes_=initial;return true;
     }
     bool current(Bytes* out){
         Bytes disk;
-        if(!started_||dead_||!evidence_.current(state_)||!store_.read(&disk)||disk!=bytes_||
-           !evidence_.current(state_))return fail();
+        if(!out||!started_||lifetime_.dead_||!measured(state_)||!store_.read(&disk)||disk!=bytes_||
+           (state_.phase!=1&&!baseline(state_))||!measured(state_))return fail();
         *out=bytes_;return true;
     }
     bool advance(const Bytes& expected,const Bytes& proposed){
         Bytes old;State next;
         if(!current(&old)||old!=expected||!decode(proposed,&next)||!allowed(state_,next)||
-           !baseline(state_)||!evidence_.current(state_)||!store_.replace(old,proposed)||
-           !evidence_.current(next))return fail();
+           !baseline(state_)||!measured(state_)||!store_.replace(old,proposed)||
+           !measured(next)||(next.phase==2&&!baseline(next))||!measured(next))return fail();
         state_=next;bytes_=proposed;
         return true;
     }

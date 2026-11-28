@@ -238,7 +238,14 @@ struct TestEvidence:Evidence {
     bool approved=true,live=true,drift=false;
     std::string raw;
     unsigned reads=0;
-    bool commission_approved(const State&)override{return approved;}
+    Measurement m;
+    TestEvidence(){
+        m.boot="12345678-1234-1234-1234-123456789abc";
+        m.system=m.entry=m.generation=m.loaded_policy=m.contexts=m.owner=std::string(64,'a');
+        m.full_read=m.protected_mapping=m.enforcing=m.continuous=true;
+    }
+    bool commission_approved(const State&,const Measurement&)override{return approved;}
+    bool measure(Measurement* out)override{*out=m;return true;}
     bool current(const State&)override{return live;}
     bool snapshot(std::string* out)override{++reads;*out=drift?"invalid":raw;return true;}
 };
@@ -247,8 +254,30 @@ static void put(int dir,const char* name,const Bytes& bytes){
     assert(write(fd.get(),bytes.data(),bytes.size())==static_cast<ssize_t>(bytes.size()));
     assert(fsync(fd.get())==0&&fsync(dir)==0);
 }
+static int fail_stage=-1;
+static bool fault(Stage stage){return static_cast<int>(stage)==fail_stage;}
+static void presence_cases(){
+    const char* values[]={"","0","1","0","50","50","1","12","gl16","12","350"};
+    std::string result;
+    for(int mode=0;mode<7;++mode){
+        for(unsigned field=0;field<11;++field){
+            auto reader=[&](const char* name,void (*cb)(void*,const char*,const char*,uint32_t),void* cookie){
+                unsigned i=0;while(i<11&&std::string(name)!=kPolicyNames[i])++i;
+                assert(i<11);
+                if(i==field&&mode==1)return false; // absent or inaccessible
+                if(i==field&&mode==2)return true; // no callback
+                cb(cookie,i==field&&mode==3?"wrong":name,i==field&&mode==4?nullptr:values[i],0);
+                if(i==field&&mode==5)cb(cookie,name,values[i],0);
+                if(i==field&&mode==6) return false; // lookup/read invalidated
+                return true;
+            };
+            assert(read_snapshot(reader,&result)==(mode==0));
+            if(mode==0)assert(result==",0,1,0,50,50,1,12,gl16,12,350");
+        }
+    }
+}
 int main(int argc,char** argv){
-    assert(argc==5);
+    assert(argc==5);presence_cases();
     Bytes clean=fixture(argv[2]),pending=fixture(argv[3]),terminal=fixture(argv[4]);
     State a,b,c;assert(decode(clean,&a)&&decode(pending,&b)&&decode(terminal,&c));
     assert(a.phase==0&&b.phase==1&&c.phase==2&&allowed(a,b)&&allowed(b,c));
@@ -267,8 +296,8 @@ int main(int argc,char** argv){
     {
         Store store(dir.get(),getuid());assert(store.owns()&&store.empty());
         Store competing(dir.get(),getuid());assert(!competing.owns());
-        Authority authority(store,e);Bytes got;
-        assert(authority.commission(clean)&&e.reads==2&&authority.current(&got)&&got==clean);
+        Lifetime life;Authority authority(store,e,life);Bytes got;
+        assert(authority.commission(clean)&&e.reads==4&&authority.current(&got)&&got==clean);
         assert(authority.advance(clean,pending)&&authority.current(&got)&&got==pending);
         assert(authority.advance(pending,terminal)&&authority.current(&got)&&got==terminal);
         put(dir.get(),"state",clean); // deliberate whole-file rollback within same boot
@@ -277,27 +306,59 @@ int main(int argc,char** argv){
     }
     {
         Store store(dir.get(),getuid());assert(store.owns());
-        Authority restarted(store,e);Bytes got;
+        Lifetime new_boot;Authority restarted(store,e,new_boot);Bytes got;
         assert(!restarted.commission(clean)&&!restarted.current(&got)); // no disk reconstruction
     }
     assert(unlinkat(dir.get(),"state",0)==0); // fixture only, never production
     {
-        Store store(dir.get(),getuid());Authority refused(store,e);e.approved=false;
+        Store store(dir.get(),getuid());Lifetime life;Authority refused(store,e,life);e.approved=false;
         assert(!refused.commission(clean)&&store.empty());
         e.approved=true;assert(!refused.commission(clean));
     }
     {
-        Store store(dir.get(),getuid());Authority authority(store,e);e.drift=true;
+        Store store(dir.get(),getuid());Lifetime life;Authority authority(store,e,life);e.drift=true;
         assert(!authority.commission(clean)&&store.empty());e.drift=false;
     }
     {
-        Store store(dir.get(),getuid());Authority authority(store,e);
+        Store store(dir.get(),getuid());Lifetime life;Authority authority(store,e,life);
         assert(authority.commission(clean));
         put(dir.get(),"state.new",{1}); // interrupted temp write
         assert(!authority.advance(clean,pending));
         assert(unlinkat(dir.get(),"state.new",0)==0);Bytes got;assert(!authority.current(&got));
     }
-    std::cout<<"BOOT_LOCAL_AUTHORITY_HOST_PASS exact Java v4 bytes, native dirfd durability, exclusive lock and restart inhibition\n";
+    assert(unlinkat(dir.get(),"state",0)==0);
+    {
+        Store store(dir.get(),getuid());Lifetime life;
+        {Authority first(store,e,life);assert(first.commission(clean));}
+        assert(unlinkat(dir.get(),"state",0)==0); // same boot, even missing disk cannot recommission
+        Authority recreated(store,e,life);assert(!recreated.commission(clean));
+    }
+    for(unsigned mode=0;mode<5;++mode){
+        Store store(dir.get(),getuid());Lifetime life;Authority authority(store,e,life);
+        if(mode==0)e.m.full_read=false;
+        if(mode==1)e.m.protected_mapping=false;
+        if(mode==2)e.m.enforcing=false;
+        if(mode==3)e.m.continuous=false;
+        if(mode==4)e.m.contexts="";
+        assert(!authority.commission(clean)&&store.empty());
+        e=TestEvidence();e.raw=a.baseline;
+    }
+    {
+        Store store(dir.get(),getuid());Lifetime life;Authority authority(store,e,life);Bytes got;
+        assert(authority.commission(clean));
+        e.m.generation=std::string(64,'b');assert(!authority.current(&got));
+        e.m.generation=std::string(64,'a');assert(!authority.current(&got));
+    }
+    assert(unlinkat(dir.get(),"state",0)==0);
+    for(int stage=0;stage<6;++stage){
+        Store store(dir.get(),getuid(),fault);Lifetime life;Authority authority(store,e,life);
+        assert(authority.commission(clean));
+        fail_stage=stage;assert(!authority.advance(clean,pending));fail_stage=-1;
+        Bytes got;assert(!authority.current(&got)&&!authority.advance(clean,pending));
+        assert(unlinkat(dir.get(),"state",0)==0);
+        if(stage==1||stage==2)assert(unlinkat(dir.get(),"state.new",0)==0);
+    }
+    std::cout<<"BOOT_LOCAL_AUTHORITY_HOST_PASS exact Java v4 bytes, native dirfd durability, presence, faults, measurement and lifetime inhibition\n";
 }
 ''')
         subprocess.run(["c++","-std=c++14","-Wall","-Wextra","-Werror","-I",str(C),str(native_src),"-o",str(native)],check=True)

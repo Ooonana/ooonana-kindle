@@ -105,3 +105,66 @@ evidence must be collected from reviewed stock FAT mapping; no host extent
 count is proof of safe device allocation. Keep the previous system and backup
 after simulated acceptance; cleanup and safe uninstall require explicit owner
 review. No physical testing, signing keys, uploads or manual dispatch.
+
+
+## Installer integration v3 (HQ #22)
+
+New host-only selector/journal module generation.py and actual C installer fixture
+test_installer_integration.py. The common registry conditionally runs this with
+the same pinned zstd archive and Linux compiler as the existing installer suite.
+It imports the existing build/test harness, compiles the unchanged install.c and
+unpacker, invokes inst_ensure through test_driver, and uses disposable separate
+user roots; no new workflow or device access. This is a second small native host
+compile, not Android/kernel compilation. The candidate gets a cloned data.img
+and old state but no old system image; C installer builds system in the candidate
+root. The current C entry still accepts fixed user/android paths. A real shared
+volume does not magically provide two separate user roots: Team 2 needs an
+explicit validated generation-directory parameter (no arbitrary path, no symlink
+or traversal), reviewed lock covering both generations and separate report/state
+paths; Team 3 must align boot/build_entry.py config, kernel/initramfs, and
+TestFileInit.h (system and data must be siblings) with selected generation.
+Never select a candidate path using a mutable unverified journal string.
+
+Storage: 512 MiB system + 1792 MiB data = 2304 MiB per generation, 4608 MiB
+for two; incremental on-device requirement is 2304 MiB plus packed payload,
+64 MiB stock reserve, report and journal, allocation rounding. Independent
+backup has its own separate capacity floor. Current planner's earlier in-place
+estimate does not fund clone rollback; use storage_plan before staging.
+Actual free space may be far below this; no destructive fallback, do not
+promise two resident generations on a 4 GB device. Alternative: verified
+off-device retention and explicitly owner-directed restoration, not a locally
+bootable rollback. Need exact entry/metadata sizes and device allocation
+geometry, actual statvfs/mapping checks before proceeding.
+
+Journal: append-only backup/staged/trial/accepted records, checksummed bytes
+bound to transaction ID, old/new system digests, initial cloned data digest,
+both entry digests, backup manifest pin, format and candidate incremental.
+Publish temp, flush, fsync, rename, fsync destination, fsync directory under
+exclusive lock. The host helper is fixture-only; no safe concurrent writer or
+real FAT durability claimed. Reader rejects malformed/missing predecessor,
+unexpected files, incomplete publication and regression below independently
+held phase floor. Real production external authenticated floor is unresolved;
+without it no unattended rollback after a lost journal. Actual boot/report
+must bind transaction, fresh boot epoch and candidate incremental plus verified
+data identity; the current upstream report does not provide the full contract.
+After trial, changed candidate data requires owner-reviewed reconciliation
+and separate export/backup; never overwrite candidate or old data. Acceptance
+receipt in fixture is synthetic, not actual stock reboot or app validation.
+Even accepted candidate is retained alongside old generation and backups.
+
+The real C fixture exercises three process exits at system progress cutpoints,
+resumes, an E401 storage gate using existing shim and an offline candidate
+stage. It verifies byte preservation of the prior system/data/state and
+protected sentinels. Separately, 48 real-file journal operation exceptions
+(before/after write, flush, sync, rename, renamed sync and directory sync
+across four phases) exercise selector fail-closed behavior. These are host
+process/exception tests, not power cuts or filesystem durability evidence.
+No stock OS partition, device mapping, bootloader or physical writes.
+
+Uninstall inventory gate is review-only: require exact owned/observed hash
+inventory, explicit consent, independently verified backup and stock boot.
+Unknown files refuse cleanup. Team 7 library index remains in full image
+backup; do not assume SAF grant validity or migrate signer/UID data. Retain
+owner-selected exports separately, never inject grants. Actual data recovery,
+production signer trust and independent physical media identity remain
+unimplemented. Team 2/3 must review interface before touching shared files.

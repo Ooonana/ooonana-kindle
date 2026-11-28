@@ -186,6 +186,9 @@ INSTALLER = ('installer', 'installer/install/test_install.py',
 # file, what FIBMAP answers, which frame those answers are in -- is only
 # answered by a running kernel, and mounting is root's, so this goes through
 # sudo and is listed rather than run where that is not available.
+RECOVERY_INSTALLER = ('ooonana-recovery-installer', 'tools/recovery/test_installer_integration.py',
+                      'the pinned zstd source archive and Linux host compiler')
+
 FATCHECK = ('installer-fatcheck', 'installer/install/test_fatcheck.py',
             'Linux, mkfs.vfat, and sudo without a password (it mounts a FAT of its own)')
 
@@ -549,8 +552,10 @@ def main():
     archive = str(Path(args.zstd_archive).resolve()) if args.zstd_archive else None
     if archive and platform.system() == 'Linux':
         tests.append((INSTALLER[0], 'python', [INSTALLER[1], '--zstd-archive', archive], True))
+        tests.append((RECOVERY_INSTALLER[0], 'python', [RECOVERY_INSTALLER[1], '--zstd-archive', archive], True))
     else:
         elsewhere.insert(0, INSTALLER)
+        elsewhere.insert(0, RECOVERY_INSTALLER)
     if (platform.system() == 'Linux' and shutil.which('mkfs.vfat') and
             not subprocess.run(['sudo', '-n', 'true'], capture_output=True).returncode):
         tests.append((FATCHECK[0], 'python', [FATCHECK[1]], True))

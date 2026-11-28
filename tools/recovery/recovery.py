@@ -164,7 +164,9 @@ def plan(e, state):
         require(e.get("release_authenticated") is True, "release authentication absent")
         require(e.get("transport_verified") is True, "offline transport not verified")
         # Conservative headroom, no credit for overwrites or installer cleanup.
-        needed = RESERVE + packed + SYSTEM + (0 if data_present else DATA)
+        needed = RESERVE + packed + SYSTEM + DATA
+        # Full rollback retains original data and clones candidate data.
+        # Detailed allocation/report/journal and independent backup floor: generation.storage_plan.
         require(free >= needed, "E401 conservative staging space insufficient")
     else:
         needed = RESERVE

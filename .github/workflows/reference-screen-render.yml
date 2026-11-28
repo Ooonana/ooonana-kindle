@@ -3,7 +3,7 @@ name: Reference screen renderer
 on:
   pull_request:
     branches: [main]
-    paths: ['installer/screens/render_screens.py','boot/build_launcher.py','tools/cloud/reference-names.py','tools/cloud/test-reference-screen-render.py','tools/cloud/fetch-screen-fonts.py','.github/workflows/reference-screen-render.yml']
+    paths: ['installer/screens/render_screens.py','boot/build_launcher.py','tools/cloud/reference-names.py','tools/cloud/test-reference-screen-render.py','tools/cloud/fetch-screen-fonts.py','tools/cloud/reference-ci-contract.py','.github/workflows/phase4-reference-build.yml','.github/workflows/reference-screen-render.yml']
 permissions:
   contents: read
 concurrency:
@@ -18,6 +18,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Offline caller fixture and timeout contract before downloads
+        run: |
+          python3 tools/cloud/reference-ci-contract.py
+          bash -n tools/cloud/phase4-hosted.sh
       - name: Frozen renderer and launcher baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -59,7 +63,6 @@ jobs:
           printf '%s  %s\n' "$ca_sha" "$RUNNER_TEMP/ca.pem" "$zstd_sha" "$RUNNER_TEMP/zstd.tar.gz" | sha256sum -c -
           /usr/bin/python3 tools/cloud/test-reference-metadata.py "$RUNNER_TEMP/Readom.sh" --fonts "$RUNNER_TEMP/fonts" \
             --ca-bundle "$RUNNER_TEMP/ca.pem" --zstd-archive "$RUNNER_TEMP/zstd.tar.gz" --frozen "$PWD/.frozen-render-review"
-          git grep -n -E 'build_launcher[.]py|installer_inputs[(]' -- '*.py' '*.sh' '*.yml' '*.yaml' '*.md' || true
           /usr/bin/python3 tools/cloud/test-reference-screen-render.py --commit "$REVIEW_SHA" \
             --geometry "$PWD/.team4-geometry-review/docs/ooonana/branding/installer_geometry.py" \
             --frozen "$PWD/.frozen-render-review" --zstd-archive "$RUNNER_TEMP/zstd.tar.gz" \

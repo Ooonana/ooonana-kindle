@@ -3,7 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Actual production Pillow/font rendering with synthetic manifest metadata."""
 import argparse
-import ast
 import importlib.util
 import json
 import subprocess
@@ -20,6 +19,7 @@ def load(name,path):
 rs=load("render","installer/screens/render_screens.py")
 names=load("names","tools/cloud/reference-names.py")
 launcher=load("launcher","boot/build_launcher.py")
+contract=load("contract","tools/cloud/reference-ci-contract.py")
 from PIL import Image, ImageDraw
 p=argparse.ArgumentParser()
 for n in ("cjk-font","latin-font","latin-title-font"):
@@ -95,9 +95,7 @@ with tempfile.TemporaryDirectory(prefix="screen-regression-") as d:
                 "--cjk-font",str(args.cjk_font),"--latin-font",str(args.latin_font),
                 "--latin-title-font",str(args.latin_title_font)],check=True,timeout=40)
     # The existing VM runner uses a short, pre-schema screen-only manifest.
-    tree=ast.parse((ROOT/"tools/run-tests.py").read_text())
-    legacy=next(ast.literal_eval(n.value) for n in tree.body if isinstance(n,ast.Assign)
-                and any(isinstance(x,ast.Name) and x.id=="SCREEN_PAYLOAD" for x in n.targets))
+    legacy=contract.legacy_fixture((ROOT/"tools/run-tests.py").read_text())
     mf=root/"legacy.json";mf.write_text(json.dumps(legacy))
     output=root/"legacy"
     rs.render(SimpleNamespace(manifest=mf,profile=profile,cjk_font=args.cjk_font,

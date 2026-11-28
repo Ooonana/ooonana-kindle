@@ -101,6 +101,8 @@ TESTS = [
     # looked at the rule itself until it put a closing quotation mark and a
     # full stop alone on a line of E202.
     ('wrap', 'python', ['tools/tests/test_wrap.py'], False),
+    ('kernel-footprint-receipt', 'python', ['tools/cloud/test-capture-kernel-footprint.py'], False),
+    ('stock-kbuild-abi', 'python', ['tools/cloud/test-stock-kbuild.py'], False),
     # The panel and the composer, as device/amazon/pw3/tests/paneltest builds
     # them for the device. Here they are built for the host: the code is the
     # same and the question -- which waveform a change asks for, what a luma

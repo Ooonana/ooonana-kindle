@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
+# SPDX-License-Identifier: Apache-2.0
+"""Read-only stock Kbuild ABI intake check, distinct from Android target footprint.
+No compiler, downloads, module loading, device access or execution authorization.
+"""
+import argparse
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import re
+import struct
+
+ROOT=Path(__file__).resolve().parents[2]
+PROFILE=ROOT/"boot/profiles/pw3-5.16.2.1.1.json"
+spec=importlib.util.spec_from_file_location("bindings",ROOT/"tools/cloud/reference-bindings.py")
+b=importlib.util.module_from_spec(spec);spec.loader.exec_module(b)
+
+def need(ok,msg):
+    if not ok: raise ValueError(msg)
+
+def record(p):
+    need(p.is_file() and not p.is_symlink() and p.stat().st_size>0,"missing real Kbuild input: "+str(p))
+    return {"bytes":p.stat().st_size,"sha256":b.file_sha(p)}
+
+def sections(data):
+    need(len(data)>=52 and data[:7]==b"\x7fELF\x01\x01\x01","not ARM32 LE ELF")
+    need(struct.unpack_from("<HH",data,16)==(1,40),"not an ARM relocatable module")
+    off=struct.unpack_from("<I",data,32)[0]
+    size,num,names=struct.unpack_from("<HHH",data,46)
+    need(size==40 and 0<names<num<4096 and off+size*num<=len(data),"ELF section table")
+    entries=[struct.unpack_from("<10I",data,off+i*size) for i in range(num)]
+    def content(h):
+        need(h[1]!=8 and h[4]+h[5]<=len(data),"ELF section bounds")
+        return data[h[4]:h[4]+h[5]]
+    strings=content(entries[names])
+    found={}
+    for h in entries:
+        need(h[0]<len(strings),"section name")
+        end=strings.find(b"\0",h[0]);need(end>=0,"section name terminator")
+        name=strings[h[0]:end].decode("ascii")
+        if name in (".modinfo","__versions"):
+            need(name not in found,"duplicate section "+name)
+            found[name]=content(h)
+    return found
+
+def module_abi(data):
+    s=sections(data)
+    need(".modinfo" in s,"module missing modinfo")
+    v=[x[len(b"vermagic="):].decode("ascii") for x in s[".modinfo"].split(b"\0") if x.startswith(b"vermagic=")]
+    need(len(v)==1 and bool(v[0].strip()),"module vermagic")
+    versions={}
+    raw=s.get("__versions",b"")
+    need(len(raw)%64==0,"ARM modversion record size")
+    for at in range(0,len(raw),64):
+        crc=struct.unpack_from("<I",raw,at)[0]
+        name=raw[at+4:at+64].split(b"\0",1)[0].decode("ascii")
+        need(bool(re.fullmatch(r"[A-Za-z0-9_.$]+",name)) and name not in versions,"invalid/duplicate modversion symbol")
+        versions[name]=crc
+    return {"vermagic":v[0],"versions":versions}
+
+def symvers(text):
+    out={}
+    for line in text.splitlines():
+        if not line.strip(): continue
+        fields=line.split()
+        need(len(fields)>=3 and re.fullmatch(r"0x[0-9a-fA-F]{8}",fields[0]),"invalid Module.symvers row")
+        name=fields[1];crc=int(fields[0],16)
+        need(name not in out or out[name]==crc,"conflicting symbol CRC: "+name)
+        out[name]=crc
+    need(bool(out),"empty Module.symvers")
+    return out
+
+def config(text):
+    return {k:v for line in text.splitlines() if line.startswith("CONFIG_") and "=" in line
+            for k,v in [line.split("=",1)]}
+
+def verify_abi(abi, cfg, generated, exports, release):
+    flags={"CONFIG_SMP":"SMP","CONFIG_PREEMPT":"preempt","CONFIG_MODULE_UNLOAD":"mod_unload","CONFIG_MODVERSIONS":"modversions"}
+    words=abi["vermagic"].split()
+    need(words and words[0]==release,"vermagic kernel release mismatch")
+    need(cfg.get("CONFIG_MODULES")==generated.get("CONFIG_MODULES")=="y","modules not enabled")
+    for key,flag in flags.items():
+        need(cfg.get(key)==generated.get(key),"stale generated config: "+key)
+        need((cfg.get(key)=="y")==(flag in words),"stock vermagic flag mismatch: "+key)
+    need(bool(abi["versions"])==(cfg.get("CONFIG_MODVERSIONS")=="y"),"modversion configuration mismatch")
+    for name,crc in abi["versions"].items():
+        need(exports.get(name)==crc,"stock module symbol CRC mismatch: "+name)
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--reference-launcher",type=Path,required=True)
+    ap.add_argument("--candidate-module",type=Path,help="Optional actual independently compiled module; no loading")
+    a=ap.parse_args()
+    profile=json.loads(PROFILE.read_text())
+    need(profile["module_profile"]==1 and profile["footprint_profile"]=="pw3","wrong stock profile")
+    source=Path(profile["module_kernel_source"]);out=Path(profile["module_kernel_output"])
+    need(source.is_dir() and out.is_dir() and source.resolve()!=out.resolve(),"missing/separate stock build trees required")
+    need(source.resolve()==source and out.resolve()==out,"symlinked stock build tree")
+    need("android-core" not in str(source) and "android-core" not in str(out),"target tree is not the stock ABI")
+    files={name:out/name for name in (".config","include/config/auto.conf","include/config/kernel.release",
+                "include/generated/autoconf.h","include/generated/utsrelease.h","Module.symvers")}
+    files["source/Makefile"]=source/"Makefile"
+    files["source/include/linux/vermagic.h"]=source/"include/linux/vermagic.h"
+    before={n:record(p) for n,p in files.items()}
+    release=files["include/config/kernel.release"].read_text().strip()
+    need(release==profile["stock_kernel_release"],"stock release mismatch")
+    need('#define UTS_RELEASE "'+release+'"' in files["include/generated/utsrelease.h"].read_text().splitlines(),"generated release mismatch")
+    cfg=config(files[".config"].read_text());generated=config(files["include/config/auto.conf"].read_text())
+    exports=symvers(files["Module.symvers"].read_text())
+    extracted,_=b.extract(a.reference_launcher)
+    original=extracted["pw3_first_kernel.ko"]
+    abi=module_abi(original);verify_abi(abi,cfg,generated,exports,release)
+    candidate=None
+    if a.candidate_module:
+        c=module_abi(a.candidate_module.read_bytes())
+        need(c["vermagic"]==abi["vermagic"],"candidate full vermagic differs from upstream")
+        verify_abi(c,cfg,generated,exports,release)
+        candidate={"file":record(a.candidate_module),"vermagic":c["vermagic"],"symbol_versions":c["versions"]}
+    need(before=={n:record(p) for n,p in files.items()},"Kbuild files changed")
+    result={"schema":1,"kind":"stock-kbuild-abi-intake","source_tree":str(source),"output_tree":str(out),
+            "profile_sha256":b.file_sha(PROFILE),"files":before,"reference_module_sha256":b.sha(original),
+            "reference_vermagic":abi["vermagic"],"reference_symbol_versions":abi["versions"],
+            "candidate":candidate,"stock_runtime_function_hashes_verified":False,
+            "source_provenance_verified":False,"handoff_runtime_verified":False,"execute_allowed":False}
+    print("STOCK_KBUILD_ABI_INTAKE_PASS "+json.dumps(result,sort_keys=True))
+
+if __name__=="__main__": main()

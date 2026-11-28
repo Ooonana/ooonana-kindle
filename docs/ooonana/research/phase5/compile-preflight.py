@@ -165,6 +165,10 @@ def source_preflight(repo,work,ramdisk=None):
     need(all(sha(Path(f))==h for f,h in hashes.items()),"original source mutated")
     check_scope(work/"base.bin",work/"candidate.bin")
     print("EPDC_SOURCE_PREFLIGHT_PASS (direct combined source only; release equivalence not established)")
+    import importlib.util
+    spec=importlib.util.spec_from_file_location("least_privilege",HERE/"least-privilege.py")
+    least=importlib.util.module_from_spec(spec);spec.loader.exec_module(least)
+    least.audit(work/"base.bin",work/"candidate.bin")
     if ramdisk is not None:
         import importlib.util
         spec=importlib.util.spec_from_file_location("semantic_compare",HERE/"semantic-compare.py")

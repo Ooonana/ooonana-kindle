@@ -1,0 +1,39 @@
+From: Ooonana Kindle Team 3
+Subject: [CANDIDATE ONLY] Bind live HWC1 owner transport
+
+Pinned frameworks/native 5dd8c54fe37a50f4cbf2769176509e90ef42ddf0. Copy Hwc1Transport.h next to HWComposer_hwc1.h before applying in a separately approved compilation checkout. No service registration or activation.
+
+--- a/services/surfaceflinger/DisplayHardware/HWComposer_hwc1.h
++++ b/services/surfaceflinger/DisplayHardware/HWComposer_hwc1.h
+@@ -23,1 +23,2 @@
+-#include <hardware/hwcomposer_defs.h>
++#include <hardware/hwcomposer_defs.h>
++#include "Hwc1Transport.h"
+@@ -81,1 +82,2 @@
+-    ~HWComposer();
++    ~HWComposer();
++    ooonana::Hwc1Transport& pw3Transport() { return mPw3Transport; }
+@@ -373,1 +375,2 @@
+-    struct hwc_composer_device_1*   mHwc;
++    struct hwc_composer_device_1*   mHwc;
++    ooonana::Hwc1Transport mPw3Transport;
+--- a/services/surfaceflinger/DisplayHardware/HWComposer_hwc1.cpp
++++ b/services/surfaceflinger/DisplayHardware/HWComposer_hwc1.cpp
+@@ -204,3 +204,4 @@
+-    if (mHwc) {
+-        hwc_close_1(mHwc);
+-    }
++    if (mHwc) {
++        mPw3Transport.detach();
++        hwc_close_1(mHwc);
++    }
+@@ -236,4 +237,5 @@
+-        mHwc = NULL;
+-        return;
+-    }
+-}
++        mHwc = NULL;
++        return;
++    }
++    mPw3Transport.attach(mHwc); // live validated module only; no authorization
++}

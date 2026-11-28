@@ -66,13 +66,22 @@ def main():
         # Compile actual HWC transport against a small host ABI shape fixture;
         # not an Android headers/linker/SELinux test.
         inc=w/"hardware";inc.mkdir()
-        (inc/"hwcomposer.h").write_text("struct hw_module_t { void* dso; }; struct hw_device_t { hw_module_t* module; }; struct hwc_composer_device_1_t { hw_device_t common; };")
+        (inc/"hwcomposer.h").write_text("constexpr unsigned HWC_DEVICE_API_VERSION_1_5=0x105; constexpr const char* HWC_HARDWARE_MODULE_ID=\"hwcomposer\"; struct hw_module_t { void* dso; const char* id; }; struct hw_device_t { hw_module_t* module; unsigned version; }; struct hwc_composer_device_1_t { hw_device_t common; };")
+        lib=w/"fake.cpp"
+        lib.write_text(r'''#include <hardware/hwcomposer.h>
+#include <stdint.h>
+extern "C" int pw3_composer_refresh(hwc_composer_device_1_t*,uint64_t,uint64_t){return 0;}
+extern "C" int pw3_composer_refresh_status(hwc_composer_device_1_t*,uint64_t,uint64_t,uint32_t*){return 3;}
+extern "C" void pw3_composer_refresh_cancel(hwc_composer_device_1_t*,uint64_t,uint64_t){}
+''')
+        so=w/"fake.so"
+        subprocess.run(["c++","-std=c++14","-shared","-fPIC","-I",str(w),str(lib),"-o",str(so)],check=True)
         cpp=w/"hwc.cpp"
         cpp.write_text(r'''#include "Hwc1Transport.h"
 #include <cassert>
-int main(){ooonana::Hwc1Transport t;assert(!t.attach(nullptr));assert(!t.admit(1,1000));uint32_t m=0;assert(t.refresh(1,1)<0);assert(t.status(1,1,&m)<0);t.invalidate();t.detach();}''')
+int main(int argc,char** argv){assert(argc==2);void* handle=dlopen(argv[1],RTLD_NOW);assert(handle);hw_module_t module{handle,HWC_HARDWARE_MODULE_ID};hwc_composer_device_1_t api{{&module,HWC_DEVICE_API_VERSION_1_5}};ooonana::Hwc1Transport t;assert(!t.attach(nullptr));assert(t.attach(&api));assert(!t.attach(&api));assert(!t.admit(1,1000));uint32_t m=0;assert(t.refresh(1,1)<0);assert(t.status(1,1,&m)<0);t.invalidate();t.detach();dlclose(handle);}''')
         exe=w/"hwc"
         subprocess.run(["c++","-std=c++14","-Wall","-Wextra","-Werror","-I",str(w),"-I",str(C),str(cpp),"-ldl","-pthread","-o",str(exe)],check=True)
-        subprocess.run([str(exe)],check=True)
+        subprocess.run([str(exe),str(so)],check=True)
         print("HWC1_HOST_PASS disabled live-module adapter rejects unavailable authority")
 if __name__=="__main__":main()

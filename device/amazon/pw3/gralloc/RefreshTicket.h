@@ -48,6 +48,6 @@ public:
         state_=success&&!collision?RefreshState::Complete:RefreshState::Failed;
         return true;
     }
-    void cancel() {if(pending())state_=RefreshState::Failed;}
+    void cancel() {if(pending()||state_==RefreshState::Complete)state_=RefreshState::Failed;}
 };
 }

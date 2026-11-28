@@ -7,6 +7,7 @@
 #include <time.h>
 #include <pthread.h>
 #include <atomic>
+#include <cstring>
 namespace ooonana {
 /** Candidate member owned by existing HWComposer_hwc1, constructed and called
  * on SurfaceFlinger owner thread. Resolve from *already loaded* module only.
@@ -34,7 +35,8 @@ class Hwc1Transport {
     }
 public:
     bool attach(hwc_composer_device_1_t* api){
-        if(live_||!api||!api->common.module||!api->common.module->dso)return false;
+        if(live_||!api||api->common.version!=HWC_DEVICE_API_VERSION_1_5||!api->common.module||!api->common.module->dso||
+           !api->common.module->id||std::strcmp(api->common.module->id,HWC_HARDWARE_MODULE_ID)!=0)return false;
         void* handle=api->common.module->dso;
         request_=reinterpret_cast<Request>(dlsym(handle,"pw3_composer_refresh"));
         status_=reinterpret_cast<Status>(dlsym(handle,"pw3_composer_refresh_status"));

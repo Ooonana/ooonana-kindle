@@ -36,4 +36,18 @@ int main(){
     t.cancel();
     assert(t.state()==RefreshState::Failed);
     assert(!t.epoch(1));
+    assert(t.epoch(3));
+    assert(t.enqueue(3,1,20000,true,false,true));
+    assert(t.accepted(3,1,4,20001,true,true,true,true));
+    assert(t.finished(3,1,4,20002,true,false));
+    t.expire(30000);assert(t.state()==RefreshState::Failed);
+    assert(t.enqueue(3,2,30001,true,false,true));
+    assert(!t.accepted(3,2,5,0,true,true,true,true));
+    assert(t.state()==RefreshState::Failed);
+    assert(t.enqueue(3,3,30002,true,false,true));
+    assert(!t.accepted(3,3,6,30001,true,true,true,true));
+    assert(t.state()==RefreshState::Failed);
+    assert(t.enqueue(3,4,30003,true,false,true));
+    assert(t.accepted(3,4,7,30004,true,true,true,true));
+    assert(t.finished(3,4,7,30005,true,false));t.cancel();assert(t.state()==RefreshState::Failed);
 }

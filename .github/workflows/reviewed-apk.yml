@@ -68,7 +68,7 @@ jobs:
         if: inputs.app == 'eink-backend-compile-only'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 5cd3ac7af60d55d60df31d21a37c634642a02a6b
+          ref: 337511b88007a8a8639318af2843a91f04cfebb2
           path: .reviewed-app
           sparse-checkout: apps/eink-center
           persist-credentials: false

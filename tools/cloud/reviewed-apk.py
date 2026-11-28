@@ -3,6 +3,7 @@
 """Compile separately reviewed source snapshots; never authorize deployment."""
 import argparse
 import importlib.util
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,8 +25,18 @@ TARGETS={
                   "org.ooonana.readerhub",".MainActivity","apps/reader-hub/tests/run-host.sh"),
     "performance-endpoint":("d94a9919bd48fc266bf8011beff4ce98fd2dab1b","tools/performance/offline-endpoint",
                             "org.ooonana.performance.endpoint",".EndpointActivity","tools/performance/test_diagnostics.py"),
-    "eink-backend-compile-only":("5cd3ac7af60d55d60df31d21a37c634642a02a6b","apps/eink-center",
+    "eink-backend-compile-only":("337511b88007a8a8639318af2843a91f04cfebb2","apps/eink-center",
                                  None,None,"apps/eink-center/tests/run-host.sh"),
+}
+# Exact canonical shared v2 Git blob identities, independently matched against
+# Team3 0e717d67 and Team5 337511b. Include executable test closure.
+BACKEND_BLOBS={
+    "platform-contract/src/org/ooonana/platform/epdc/wire/BrokerWire.java":"510269db69a26bb45dfe2d41f5aa4e4b3da9dd1b",
+    "platform-contract/src/org/ooonana/platform/epdc/wire/AndroidParcelWire.java":"d981ab7b519193e05e278e897fb8c66513ff89e1",
+    "platform-contract/tests/BrokerWireTest.java":"e37548dc22ff06cae355ace37d679ef577bb4337",
+    "platform-contract/run-host.sh":"99307df187b04d2408584d50a75b7f5c5f88e6f5",
+    "service-candidate/check-api27.sh":"bdde2298f9c1032db38fdd42964d4a1e917f7fee",
+    "tests/run-host.sh":"85c15fd7c57e7c4fa1631608c69d916b9f38331d",
 }
 MAIN="android.intent.action.MAIN"
 CAT="android.intent.category."
@@ -53,6 +64,19 @@ def exact_checkout(root,app):
     for p in source.rglob("*"):
         need(not p.is_symlink(),"review source symlink")
     return source
+
+def git_blob(path):
+    need(path.is_file() and path.resolve()==path,"missing or symlinked canonical input")
+    data=path.read_bytes()
+    return hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()
+
+def verify_backend_closure(source):
+    for relative,digest in BACKEND_BLOBS.items():
+        need(git_blob(source/relative)==digest,"canonical backend source/test blob mismatch")
+    actual={p.relative_to(source).as_posix() for p in (source/"platform-contract/src").rglob("*.java")}
+    expected={p for p in BACKEND_BLOBS if p.startswith("platform-contract/src/")}
+    need(actual==expected,"unexpected shared wire Java source closure")
+    return dict(BACKEND_BLOBS)
 
 def host_command(root,app):
     path=root/TARGETS[app][4]
@@ -101,15 +125,19 @@ def main():
     sha=TARGETS[a.app][0]
     if a.app=="eink-backend-compile-only":
         # No packaging, signing, privileged installation or activation.
+        closure=verify_backend_closure(source)
+        need(not a.output.exists(),"compile-only output path must not exist")
         script=source/"service-candidate/check-api27.sh"
         need(script.is_file(),"missing reviewed backend compile contract")
         env=dict(os.environ,JAVA_HOME=str(a.jdk),PATH=str(a.jdk/"bin")+":"+os.environ["PATH"],
                  ANDROID_SDK_ROOT=str(a.sdk),APPROVED_ANDROID_JAR_SHA256=actual["android_jar_sha256"])
         apk.run(*host,env=env)
         apk.run("bash",script,env=env)
+        need(verify_backend_closure(source)==closure and not a.output.exists(),"compile-only source/output changed")
         print("REVIEWED_BACKEND_COMPILE_ONLY_PASS "+json.dumps({
               "source_commit":sha,"build_driver_commit":os.environ["GITHUB_SHA"],
-              "sdk_lock_sha256":a.lock,"apk_created":False,"hardware_verified":False,
+              "sdk_lock_sha256":a.lock,"android_jar_sha256":actual["android_jar_sha256"],
+              "canonical_backend_blobs":closure,"apk_created":False,"hardware_verified":False,
               "production_authorized":False},sort_keys=True))
         return
     ordinary_manifest(source/"AndroidManifest.xml",a.app)

@@ -43,3 +43,6 @@ jobs:
       - name: Post-trial binary handoff and compositor ticket fixtures
         timeout-minutes: 1
         run: python3 tools/rom/test_posttrial_preflight.py
+      - name: Managed recovery native and compositor source gates
+        timeout-minutes: 1
+        run: python3 tools/rom/test_managed_runtime.py

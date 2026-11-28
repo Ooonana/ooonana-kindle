@@ -5,6 +5,7 @@
 // remains for frames SurfaceFlinger composed itself into an RGBX buffer.
 #include "gralloc_priv.h"
 #include "PanelOps.h"
+#include "RefreshTicket.h"
 #include "../epdc/Panel.h"
 #include "../epdc/Luma.h"
 #include "../epdc/EpdcAbi.h"
@@ -47,6 +48,7 @@ struct Device {
     // marker: the last update sent. finished: every update up to this one has
     // left the panel; the settle thread follows the driver. Equal: the panel is idle.
     uint32_t marker = 0, finished = 0;
+    ooonana::RefreshTicket refresh;
     // The second pass runs once the panel is idle and nothing has been shown
     // for settleNs.
     int64_t lastUpdateNs = 0, settleNs = 350000000;
@@ -180,6 +182,8 @@ int send(Device* d, const pw3::PanelUpdate& plan) {
 }
 // Caller holds the lock.
 int presentLocked(Device* d, const pw3::Rect* damage, size_t count) {
+    // A new frame supersedes any unconfirmed manual repaint.
+    d->refresh.cancel();
     if ((d->presents++ & 15) == 0) readPolicy(d);
     // A frame is being drawn, so the panel has power: whatever the sleep path
     // left behind is over, and a repaint owed from before this frame is this
@@ -226,10 +230,11 @@ int presentLocked(Device* d, const pw3::Rect* damage, size_t count) {
 // first thread whose wait for it ends, while a second one would still sleep on it.
 // False when the wait itself failed: the driver answers -ETIMEDOUT after five
 // seconds, and then what is on the panel is not what the panel object thinks.
-bool waitFor(Device* d, uint32_t marker) {
+bool waitFor(Device* d, uint32_t marker, bool* collision) {
     pw3::Marker m{marker, 0};
     int rc;
     do { rc = ioctl(d->fd, pw3::WaitUpdate, &m); } while (rc < 0 && errno == EINTR);
+    *collision = m.collision != 0;
     return rc >= 0;
 }
 // Caller holds the lock.
@@ -280,7 +285,8 @@ void* settleLoop(void* pointer) {
             uint32_t next = d->finished + 1;
             if (!next) ++next;
             pthread_mutex_unlock(&d->lock);
-            const bool ended = waitFor(d, next);
+            bool collision=false;
+            const bool ended = waitFor(d, next, &collision);
             pthread_mutex_lock(&d->lock);
             // The update is counted as over either way, so that one the driver
             // never ends does not stop the thread that follows the panel. What
@@ -295,6 +301,9 @@ void* settleLoop(void* pointer) {
                 // failure gets a repaint of its own.
                 d->recoveriesLeft = 1;
             }
+            // Only the existing waiter may acknowledge the exact marker.
+            d->refresh.finished(d->refresh.epochValue(),d->refresh.request(),next,
+                uint64_t(nanoseconds()/1000000),ended,collision);
             d->finished = next;
             if (d->finished == d->marker) pthread_cond_broadcast(&d->wake);  // opsSleep may be waiting
             continue;
@@ -413,6 +422,7 @@ void opsSleep(framebuffer_device_t* api) {
     // whose update is cut off by that is the one thing a repaint cannot help --
     // the screen is repainted on the way back up, by SurfaceFlinger's own
     // complete frame.
+    d->refresh.cancel();
     d->asleep = true;
     d->recover = false;
     const bool chinese = chineseSystem();
@@ -476,8 +486,46 @@ void opsDescribe(framebuffer_device_t* api, char* text, int size) {
              (unsigned long long)d->changedPixels, (unsigned long long)d->replacedAreas,
              d->panel->pending() ? 1 : 0, d->finished == d->marker ? 1 : 0, d->panel->unknown() ? 1 : 0);
 }
-const Pw3PanelOps PanelOps = {Pw3PanelOpsMagic, 3, opsCanvas, opsNeedsFull, opsPresent, opsSleep, opsDescribe,
-                              opsReplaced};
+// Internal in-process candidate transport only. No public Binder, property
+// command or caller-provided authorization boolean. Actual trusted runtime
+// provider must be jointly reviewed before changing this refusal.
+bool refreshAuthorized(uint64_t epoch) { (void)epoch; return false; }
+int opsRefresh(framebuffer_device_t* api,uint64_t epoch,uint64_t id) {
+    Device* d=device(api); Hold hold(&d->lock);
+    if(!refreshAuthorized(epoch))return -EACCES;
+    const uint64_t now=uint64_t(nanoseconds()/1000000);
+    d->refresh.expire(now);
+    if(epoch!=d->refresh.epochValue()&&!d->refresh.epoch(epoch))return -ESTALE;
+    if(d->asleep||d->stopping||d->recover||d->panel->needsFull()||d->panel->pending()||
+       d->finished!=d->marker)return -EAGAIN;
+    if(!d->refresh.enqueue(epoch,id,now,!d->asleep,d->stopping,true))return -EBUSY;
+    // Repaint the last complete target, never the compositor's unlocked canvas.
+    pw3::PanelUpdate update{};
+    d->panel->repaint(visiblePixels(d),d->fixed.line_length,&update);
+    if(update.waveform!=pw3::Waveform::Gc16||!update.full||
+       update.rect.left||update.rect.top||update.rect.right!=d->panel->width()||
+       update.rect.bottom!=d->panel->height()){d->refresh.cancel();d->panel->invalidate();return -EIO;}
+    const int rc=send(d,update);
+    if(rc){d->refresh.cancel();d->panel->invalidate();d->recover=true;
+           pthread_cond_broadcast(&d->wake);return rc;}
+    d->lastUpdateNs=nanoseconds();
+    bool accepted=d->refresh.accepted(epoch,id,d->marker,uint64_t(d->lastUpdateNs/1000000),true,true,true,true);
+    pthread_cond_broadcast(&d->wake);
+    return accepted?0:-ETIMEDOUT;
+}
+int opsRefreshStatus(framebuffer_device_t* api,uint64_t epoch,uint64_t id,uint32_t* marker) {
+    Device* d=device(api);Hold hold(&d->lock);
+    if(!marker||!refreshAuthorized(epoch)||epoch!=d->refresh.epochValue()||id!=d->refresh.request())return -EACCES;
+    d->refresh.expire(uint64_t(nanoseconds()/1000000));
+    *marker=d->refresh.marker();
+    return static_cast<int>(d->refresh.state());
+}
+void opsRefreshCancel(framebuffer_device_t* api,uint64_t epoch,uint64_t id) {
+    Device* d=device(api);Hold hold(&d->lock);
+    if(epoch==d->refresh.epochValue()&&id==d->refresh.request())d->refresh.cancel();
+}
+const Pw3PanelOps PanelOps = {Pw3PanelOpsMagic, 4, opsCanvas, opsNeedsFull, opsPresent, opsSleep, opsDescribe,
+                              opsReplaced,opsRefresh,opsRefreshStatus,opsRefreshCancel};
 
 // A frame SurfaceFlinger composed itself (GLES fallback): convert all of it.
 int post(framebuffer_device_t* api, buffer_handle_t buffer) {

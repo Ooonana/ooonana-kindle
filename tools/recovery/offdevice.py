@@ -82,7 +82,9 @@ def verify_generation(directory, manifest, pin, entry_receipt, entry_pin,
 def compare_transfer(source, backup, manifest, pin, *, system_size=SYSTEM, data_size=DATA):
     """Independent byte readback; separate paths/inodes are not physical proof."""
     result = verify_backup(source, manifest, pin, backup, system_size=system_size, data_size=data_size)
-    return {**result, "source_and_copy_verified": True,
+    snapshot = pinned(manifest, pin)
+    return {**result, "source_and_copy_verified": True, "snapshot_pin": pin,
+            "transaction": snapshot["transaction"], "role": snapshot["role"],
             "different_filesystem_observed": source.stat().st_dev != backup.stat().st_dev,
             "physical_media_independence_verified": False}
 
@@ -134,7 +136,8 @@ def restore_status(destination, backup, manifest, pin, *, system_size=SYSTEM, da
             "boot_authorized": False, "writes_authorized": False}
 
 
-def recovery_review(previous, candidate, live_data, *, media_confirmed, quiescent,
+def recovery_review(previous, candidate, live_data, *, previous_transfer, candidate_transfer,
+                    media_confirmed, quiescent,
                     owner_consented, transaction):
     """A current candidate snapshot is required even after an interrupted trial.
 
@@ -144,11 +147,16 @@ def recovery_review(previous, candidate, live_data, *, media_confirmed, quiescen
     if not (media_confirmed is True and quiescent is True and owner_consented is True):
         return "STOP_PRESERVE"
     try:
-        for evidence, role in ((previous, "previous"), (candidate, "candidate")):
+        for evidence, transfer, role in ((previous, previous_transfer, "previous"),
+                                          (candidate, candidate_transfer, "candidate")):
             need(evidence["transaction"] == transaction and evidence["role"] == role and
                  evidence["backup_bytes_verified"] is True and
                  evidence["boot_receipt_binding_verified"] is True, "snapshot identity")
             digest(evidence["snapshot_pin"])
+            need(transfer["source_and_copy_verified"] is True and
+                 transfer["snapshot_pin"] == evidence["snapshot_pin"] and
+                 transfer["transaction"] == transaction and transfer["role"] == role,
+                 "missing independent transfer readback")
         need(previous["snapshot_pin"] != candidate["snapshot_pin"], "snapshot alias")
         current = fixed_record(live_data)["sha256"]
         need(current == candidate["data_sha256"], "candidate backup is stale")
@@ -159,6 +167,30 @@ def recovery_review(previous, candidate, live_data, *, media_confirmed, quiescen
         return "STOP_PRESERVE"
 
 
+def capture_salvage(data, transaction, *, data_size=DATA):
+    """Interrupted system state need not be ready to preserve raw data bytes."""
+    need(isinstance(transaction, str) and 1 <= len(transaction) <= 48 and
+         all(c in "abcdefghijklmnopqrstuvwxyz0123456789-" for c in transaction), "transaction")
+    first = fixed_record(data)
+    need(first["bytes"] == data_size and fixed_record(data) == first, "data changed/geometry")
+    return {"schema": 1, "kind": "untrusted-raw-data-salvage",
+            "transaction": transaction, "data": first}
+
+
+def verify_salvage(source, copy, manifest, pin, *, data_size=DATA):
+    m = pinned(manifest, pin)
+    need(m["schema"] == 1 and m["kind"] == "untrusted-raw-data-salvage", "salvage schema")
+    need(m["data"]["bytes"] == data_size, "salvage geometry")
+    for p in (source, copy):
+        checked(p, data_size, digest(m["data"]["sha256"]))
+    need(not source.samefile(copy), "salvage aliases source")
+    return {"raw_data_copy_verified": True, "data_sha256": m["data"]["sha256"],
+            "transaction": m["transaction"], "snapshot_pin": pin,
+            "physical_media_independence_verified": False,
+            "filesystem_health_verified": False, "boot_authorized": False,
+            "restore_authorized": False, "decision": "PRESERVE_AND_REVIEW_SALVAGE"}
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
@@ -166,7 +198,10 @@ def main():
     cap.add_argument("directory", type=Path)
     cap.add_argument("--transaction", required=True)
     cap.add_argument("--role", choices=("previous", "candidate"), required=True)
-    for command in ("transfer", "restore-status"):
+    salvage = sub.add_parser("capture-salvage")
+    salvage.add_argument("source", type=Path)
+    salvage.add_argument("--transaction", required=True)
+    for command in ("transfer", "restore-status", "verify-salvage"):
         c = sub.add_parser(command)
         c.add_argument("source", type=Path)
         c.add_argument("backup", type=Path)
@@ -181,6 +216,10 @@ def main():
     a = p.parse_args()
     if a.command == "capture":
         result = capture_snapshot(a.directory, a.transaction, a.role)
+    elif a.command == "capture-salvage":
+        result = capture_salvage(a.source, a.transaction)
+    elif a.command == "verify-salvage":
+        result = verify_salvage(a.source, a.backup, a.manifest, a.pin)
     elif a.command == "transfer":
         result = compare_transfer(a.source, a.backup, a.manifest, a.pin)
     elif a.command == "restore-status":

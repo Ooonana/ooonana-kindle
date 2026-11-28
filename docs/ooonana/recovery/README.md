@@ -234,10 +234,10 @@ copies, completion, corrupt backup and hardlink aliases; no real FAT claim.
 
 If the candidate ran, take a fresh independently verified candidate snapshot
 before any restore; compare current data digest with the captured candidate.
-A stale snapshot stops. Any data change from previous snapshot returns
+Both source/copy transfer receipts must match the respective snapshot pins, roles and transaction. A stale snapshot stops. Any data change from previous snapshot returns
 PRESERVE_CANDIDATE_AND_RECONCILE; no automatic overwrite or silent merge.
 An interrupted candidate without ready state cannot use the full generation
-snapshot gate; preserve its raw files and seek separate reviewed salvage.
+snapshot gate; use capture-salvage and verify-salvage for independently pinned raw data.img readback; preserve other surviving files separately and seek reviewed salvage. Raw copy verification is not ext4 health, app compatibility or a restore approval.
 Even unchanged data yields RESTORE_REVIEW_ONLY. Team 7 library index and
 signer/UID state remain in the image; exported documents may be reconciled
 only via owner-approved app-level paths; copied SAF grants are not trusted.

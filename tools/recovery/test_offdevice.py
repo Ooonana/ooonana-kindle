@@ -10,7 +10,7 @@ from pathlib import Path
 from recovery import DATA, SYSTEM, RESERVE, sha
 from backup import NAMES
 from offdevice import (capture_snapshot, compare_transfer, verify_generation,
-                       restore_status, capacity, recovery_review)
+                       restore_status, capacity, recovery_review, capture_salvage, verify_salvage)
 
 
 class RecoveryTransfer(unittest.TestCase):
@@ -102,16 +102,40 @@ class RecoveryTransfer(unittest.TestCase):
         a = self.generation("v1", "previous")
         b = self.generation("v2", "candidate", b"new!")
         old, new = self.verify(a), self.verify(b)
-        opts = dict(media_confirmed=True, quiescent=True, owner_consented=True, transaction="tx-1")
+        def transfer(g):
+            d,m,_,_,sizes = g
+            copy = self.root / (d.name + '-backup')
+            shutil.copytree(d, copy)
+            return compare_transfer(d,copy,m,sha(m),**sizes)
+        opts = dict(media_confirmed=True, quiescent=True, owner_consented=True, transaction="tx-1",
+                    previous_transfer=transfer(a), candidate_transfer=transfer(b))
         current = b[0] / "data.img"
         self.assertEqual(recovery_review(old,new,current,**opts), "PRESERVE_CANDIDATE_AND_RECONCILE")
         current.write_bytes(b"late")
         self.assertEqual(recovery_review(old,new,current,**opts), "STOP_PRESERVE")
         current.write_bytes(b"user")
         c = self.generation("v3", "candidate")
+        opts["candidate_transfer"] = transfer(c)
         self.assertEqual(recovery_review(old,self.verify(c),current,**opts), "RESTORE_REVIEW_ONLY")
+        self.assertEqual(recovery_review(old,self.verify(c),current,**dict(opts,candidate_transfer={})),
+                         "STOP_PRESERVE")
         self.assertEqual(recovery_review(old,self.verify(c),current,**dict(opts,media_confirmed=False)),
                          "STOP_PRESERVE")
+
+    def test_interrupted_candidate_salvage(self):
+        data, copy = self.root / "data.img", self.root / "saved.img"
+        data.write_bytes(b"new!")
+        copy.write_bytes(b"new!")
+        m = self.root / "salvage.json"
+        m.write_text(json.dumps(capture_salvage(data, "tx-1", data_size=4)))
+        result = verify_salvage(data,copy,m,sha(m),data_size=4)
+        self.assertTrue(result["raw_data_copy_verified"])
+        self.assertFalse(result["restore_authorized"])
+        with self.assertRaises(ValueError):
+            verify_salvage(data,data,m,sha(m),data_size=4)
+        data.write_bytes(b"late")
+        with self.assertRaises(ValueError):
+            verify_salvage(data,copy,m,sha(m),data_size=4)
 
     def test_capacity_4gb(self):
         packed, entry = 191_000_000, 8_000_000

@@ -125,6 +125,159 @@ def inventory(sdk,jdk):
             "android_jar_sha256":sha(platform/"android.jar"),"javac_version":javac,"java_version":output(jdk/"bin/java","-version"),
             "javac_sha256":sha(jdk/"bin/javac"),"java_sha256":sha(jdk/"bin/java"),"jdk_modules_sha256":sha(jdk/"lib/modules")}
 
+
+# The SDK's full lambda stub jar can shadow API27 public classes. Supply
+# ONLY its compiler bootstrap class, retaining android.jar for all other
+# symbols. No stub jar is a D8 program input or APK resource.
+LAMBDA_CLASS="java/lang/invoke/LambdaMetafactory.class"
+LAMBDA_DESCRIPTOR="Ljava/lang/invoke/LambdaMetafactory;"
+METAFACTORY="(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;"
+ALT_METAFACTORY="(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;[Ljava/lang/Object;)Ljava/lang/invoke/CallSite;"
+
+def compiler_env():
+    env=dict(os.environ)
+    for name in ("CLASSPATH","JDK_JAVAC_OPTIONS","JAVA_TOOL_OPTIONS","_JAVA_OPTIONS","JDK_JAVA_OPTIONS"):
+        env.pop(name,None)
+    return env
+
+def lambda_input(sdk,actual):
+    bt=sdk/"build-tools"/BUILD_TOOLS
+    jar=sdk/"platforms"/PLATFORM/"android.jar"
+    stub=bt/"core-lambda-stubs.jar"
+    need(stub.is_file() and not stub.is_symlink() and stub.resolve().parent==bt.resolve(),
+         "locked SDK lambda stub absent or symlinked")
+    need(tree_hash(bt)==actual["build_tools_tree_sha256"] and sha(jar)==actual["android_jar_sha256"],
+         "SDK changed after approved inventory")
+    before=sha(stub)
+    with zipfile.ZipFile(stub) as z:
+        names=z.namelist()
+        need(len(names)==len(set(names)) and LAMBDA_CLASS in names,"invalid lambda stub archive")
+        classes=frozenset(n for n in names if n.endswith(".class"))
+        need(all(n.startswith("java/lang/invoke/") and ".." not in n.split("/") for n in classes),
+             "unexpected lambda stub class inventory")
+        need(z.getinfo(LAMBDA_CLASS).file_size<=65536,"lambda bootstrap class size")
+        data=z.read(LAMBDA_CLASS)
+        need(data.startswith(b"\xca\xfe\xba\xbe"),"invalid lambda bootstrap class")
+    need(sha(stub)==before and tree_hash(bt)==actual["build_tools_tree_sha256"],
+         "lambda stub changed during inspection")
+    return jar,data,classes,before
+
+def check_lambda_signatures(jdk,path):
+    # Use the locked java launcher and JDK modules, not an ambient javap.
+    info=subprocess.check_output([str(jdk/"bin/java"),"-m","jdk.jdeps/com.sun.tools.javap.Main",
+                                  "-s","-p",str(path)],text=True,stderr=subprocess.STDOUT,
+                                  timeout=30,env=compiler_env())
+    need(re.search(r"^public (?:final )?(?:class|interface) java\.lang\.invoke\.LambdaMetafactory\b",info,re.M),"wrong lambda class identity")
+    for name,desc in (("metafactory",METAFACTORY),("altMetafactory",ALT_METAFACTORY)):
+        need(re.search(r"public\s+static[^\n]*\b"+name+r"\([^\n]*\)[^\n]*;\s*descriptor:\s*"+re.escape(desc)+r"\s",info),
+             "missing compiler bootstrap signature: "+name)
+
+def javac_command(jdk,boot,empty,out,sources):
+    return [jdk/"bin/javac","-encoding","UTF-8","-source","8","-target","8",
+            "-bootclasspath",boot,"-classpath",empty,"-sourcepath",empty,
+            "-proc:none","-extdirs",empty,"-endorseddirs",empty,"-d",out,*sources]
+
+def check_compiler_classes(out,stub_classes):
+    names={p.relative_to(out).as_posix() for p in out.rglob("*.class")}
+    need(bool(names) and not names.intersection(stub_classes) and
+         not any(n.startswith(("java/","javax/","android/")) for n in names),
+         "unexpected compiler output or stub definition")
+    return sorted(names)
+
+def prepare_java8(sdk,jdk,actual,w):
+    jar,data,classes,stub_hash=lambda_input(sdk,actual)
+    for key,relative in (("java_sha256","bin/java"),("javac_sha256","bin/javac"),
+                         ("jdk_modules_sha256","lib/modules")):
+        need(sha(jdk/relative)==actual[key],"JDK changed after approved inventory")
+    w.mkdir()
+    empty=w/"empty"; empty.mkdir()
+    explicit=w/"LambdaMetafactory.class"; explicit.write_bytes(data)
+    check_lambda_signatures(jdk,explicit)
+    overlay=w/"lambda-bootstrap-only.jar"
+    with zipfile.ZipFile(overlay,"x") as z:
+        z.writestr(zipfile.ZipInfo(LAMBDA_CLASS,(1980,1,1,0,0,0)),data)
+    boot=os.pathsep.join((str(overlay),str(jar)))
+    good=w/"LambdaProbe.java"
+    good.write_text("class LambdaProbe { Runnable a=()->{}; Runnable b=this::f; void f(){} }\n")
+    canary=w/"canary"; canary.mkdir()
+    run(*javac_command(jdk,boot,empty,canary,[good]),env=compiler_env())
+    check_compiler_classes(canary,classes)
+    # A successful canary alone is insufficient: test both host-only and
+    # post-27 Android APIs under exactly the same compiler arguments.
+    for name,typ in (("DesktopProbe","java.awt.Color"),("NewAndroidProbe","android.app.role.RoleManager")):
+        bad=w/(name+".java"); bad.write_text("class "+name+" { "+typ+" x; }\n")
+        rejected=w/(name+"-out"); rejected.mkdir()
+        p=subprocess.run([str(x) for x in javac_command(jdk,boot,empty,rejected,[bad])],
+                         stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,
+                         timeout=30,env=compiler_env())
+        need(p.returncode==1 and ("does not exist" in p.stdout or "cannot find symbol" in p.stdout)
+             and not list(rejected.rglob("*.class")),"API27 isolation probe failed")
+    dex_evidence=lower_lambda_canary(sdk,jdk,w,canary,classes)
+    evidence={"stub_sha256":stub_hash,"bootstrap_class_sha256":hashlib.sha256(data).hexdigest(),
+              "overlay_sha256":sha(overlay),"bootclasspath_order":["lambda-bootstrap-only.jar","android.jar"],
+              "lambda_canary":True,"desktop_api_rejected":True,"post_api27_rejected":True,
+              "stub_classes":sorted(classes),"d8_canary":dex_evidence}
+    print("SDK_LAMBDA_COMPILER_PASS "+json.dumps(evidence,sort_keys=True))
+    return boot,empty,classes,evidence
+
+def compile_java8(jdk,boot,empty,out,sources,stub_classes):
+    run(*javac_command(jdk,boot,empty,out,sources),env=compiler_env())
+    names=check_compiler_classes(out,stub_classes)
+    return {name:sha(out/name) for name in names}
+
+def verify_dex_no_stubs(path,stub_classes):
+    # dexdump is not needed: read the DEX class_defs/type_ids/string_ids
+    # tables directly, with bounds checks. Reject bootstrap references too.
+    data=path.read_bytes()
+    need(len(data)>=112 and re.fullmatch(rb"dex\n[0-9]{3}\x00",data[:8]),"DEX header")
+    def u(off):
+        need(0<=off<=len(data)-4,"DEX table bounds")
+        return int.from_bytes(data[off:off+4],"little")
+    need(u(32)==len(data) and u(36)==112 and u(40)==0x12345678,"DEX geometry")
+    sc,so,tc,to,cc,co=(u(n) for n in (56,60,64,68,96,100))
+    for count,offset,width in ((sc,so,4),(tc,to,4),(cc,co,32)):
+        need(count>0 and offset>=112 and offset+count*width<=len(data),"DEX table geometry")
+    forbidden={b"L"+n[:-6].encode("ascii")+b";" for n in stub_classes}
+    for i in range(cc):
+        ti=u(co+32*i)
+        need(ti<tc,"DEX class type index")
+        si=u(to+4*ti)
+        need(si<sc,"DEX descriptor string index")
+        start=u(so+4*si)
+        for _ in range(5):
+            need(0<start<len(data),"DEX string bounds")
+            byte=data[start]; start+=1
+            if byte<128: break
+        else: raise ValueError("DEX descriptor length")
+        end=data.find(b"\0",start)
+        need(end>start,"DEX descriptor termination")
+        desc=data[start:end]
+        need(desc.startswith(b"L") and desc.endswith(b";") and desc not in forbidden,
+             "compiler stub in DEX definitions")
+    need(LAMBDA_DESCRIPTOR.encode("ascii") not in data,"unlowered lambda bootstrap in DEX")
+    return cc
+
+def lower_lambda_canary(sdk,jdk,w,canary,stub_classes):
+    # The exact real javac canary is the only D8 program input. The original
+    # SDK jar, not the overlay or stub archive, remains its library input.
+    names=check_compiler_classes(canary,stub_classes)
+    program=w/"lambda-canary.jar"
+    with zipfile.ZipFile(program,"x") as z:
+        for name in names:
+            z.writestr(zipfile.ZipInfo(name,(1980,1,1,0,0,0)),(canary/name).read_bytes())
+    dex=w/"canary-dex"; dex.mkdir()
+    jar=sdk/"platforms"/PLATFORM/"android.jar"
+    bt=sdk/"build-tools"/BUILD_TOOLS
+    env=compiler_env()
+    env.update(JAVA_HOME=str(jdk),PATH=str(jdk/"bin")+":"+os.environ["PATH"])
+    run(bt/"d8","--min-api","27","--lib",jar,"--output",dex,program,env=env)
+    files=sorted(dex.glob("*.dex"))
+    need([p.name for p in files]==["classes.dex"],"lambda canary DEX closure")
+    count=verify_dex_no_stubs(files[0],stub_classes)
+    need(count>=3,"expected lambda and method-reference synthetic classes")
+    return {"program_sha256":sha(program),"dex_sha256":sha(files[0]),"class_count":count,
+            "min_api":27,"stub_definitions_excluded":True,"bootstrap_reference_excluded":True}
+
 def source_dir(app):
     source=ROOT/APPS[app][0]
     need(source.is_dir() and source.resolve()==source,"app missing or symlink: "+APPS[app][0])
@@ -162,6 +315,7 @@ def compile_apk(app,sdk,jdk,lock,out,source,host_command,source_commit,allow_no_
         w=Path(tmp)
         (w/"classes").mkdir(); (w/"dex").mkdir(); (w/"gen").mkdir()
         run(*host_command,env=dict(os.environ,JAVA_HOME=str(jdk),PATH=str(jdk/"bin")+":"+os.environ["PATH"]))
+        boot,empty,stub_classes,compiler=prepare_java8(sdk,jdk,actual,w/"compiler")
         resources=[]
         if (source/"res").is_dir():
             need(not allow_no_resources,"unexpected resources in resource-free endpoint")
@@ -171,13 +325,20 @@ def compile_apk(app,sdk,jdk,lock,out,source,host_command,source_commit,allow_no_
             need(allow_no_resources,"missing app resources")
         run(bt/"aapt2","link","-I",jar,"--manifest",source/"AndroidManifest.xml","--java",w/"gen","-o",w/"resources.apk",*resources)
         generated=sorted((w/"gen").rglob("*.java"))
-        run(jdk/"bin/javac","-encoding","UTF-8","-source","8","-target","8","-bootclasspath",jar,"-d",w/"classes",*java,*generated)
+        compiled=compile_java8(jdk,boot,empty,w/"classes",java+generated,stub_classes)
         with zipfile.ZipFile(w/"classes.jar","x") as z:
-            for p in sorted((w/"classes").rglob("*.class")):
-                z.writestr(zipfile.ZipInfo(p.relative_to(w/"classes").as_posix(),(1980,1,1,0,0,0)),p.read_bytes())
+            for name in sorted(compiled):
+                p=w/"classes"/name
+                need(sha(p)==compiled[name],"compiler output changed")
+                z.writestr(zipfile.ZipInfo(name,(1980,1,1,0,0,0)),p.read_bytes())
         run(bt/"d8","--min-api","27","--lib",jar,"--output",w/"dex",w/"classes.jar",env=dict(os.environ,JAVA_HOME=str(jdk),PATH=str(jdk/"bin")+":"+os.environ["PATH"]))
         dex=list((w/"dex").glob("*.dex"))
         need([p.name for p in dex]==["classes.dex"],"single dex expected")
+        dex_classes=verify_dex_no_stubs(dex[0],stub_classes)
+        compiler["dex_class_count"]=dex_classes
+        compiler["stub_definitions_excluded"]=True
+        compiler["unlowered_lambda_bootstrap_excluded"]=True
+        print("DEX_LAMBDA_ISOLATION_PASS "+json.dumps({"classes":dex_classes},sort_keys=True))
         with zipfile.ZipFile(w/"resources.apk","a") as z:
             z.writestr(zipfile.ZipInfo("classes.dex",(1980,1,1,0,0,0)),dex[0].read_bytes())
         apk=out/(app+"-unsigned.apk")
@@ -204,7 +365,7 @@ def compile_apk(app,sdk,jdk,lock,out,source,host_command,source_commit,allow_no_
         need(validate_badging(output(bt/"aapt2","dump","badging",signed),app)==requested,"signed APK permissions changed")
     record={"schema":1,"kind":"unsigned-standalone-apk","app":app,"package":package,"source_commit":source_commit,
             "source_path":APPS[app][0],"requested_permissions":requested,"source_manifest_sha256":sha(source/"AndroidManifest.xml"),"toolchain_lock_sha256":lock,"toolchain":actual,"bytes":apk.stat().st_size,"sha256":sha(apk),
-            "ephemeral_signing_smoke_pass":True,"distribution_signed":False,"hardware_verified":False}
+            "compiler":compiler,"ephemeral_signing_smoke_pass":True,"distribution_signed":False,"hardware_verified":False}
     if source_commit != os.environ["GITHUB_SHA"]:
         record["build_driver_commit"]=os.environ["GITHUB_SHA"]
     (out/"receipt.json").write_text(json.dumps(record,indent=2,sort_keys=True)+"\n")

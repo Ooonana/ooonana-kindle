@@ -125,3 +125,10 @@ class ManifestContract(unittest.TestCase):
         self.assertIn("linkToDeath(death,0)",svc)
         self.assertIn("operations.execute",svc)
         self.assertIn("RuntimeEvidence.UNAVAILABLE",svc)
+
+    def test_platform_port_stays_unavailable(self):
+        base=Path(__file__).resolve().parents[1]
+        helper=base/"service-candidate/src/org/ooonana/eink/backend"
+        self.assertIn("PlatformPort.UNAVAILABLE",(helper/"EpdcService.java").read_text())
+        self.assertIn("ACTION_SCREEN_OFF",(helper/"EpdcService.java").read_text())
+        self.assertIn("return false;",(helper/"PlatformPort.java").read_text())

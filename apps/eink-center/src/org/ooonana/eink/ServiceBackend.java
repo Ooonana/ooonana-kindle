@@ -79,7 +79,7 @@ final class ServiceBackend implements DisplayBackend {
     boolean canDiscard(){return CLIENT_DEPLOYMENT_APPROVED&&remote!=null&&readiness==EpdcProtocol.Readiness.RECOVERY_STALE;}
     void disconnect(){close();changed.run();}
     void openOwner(android.app.Activity activity){
-        if(!CLIENT_DEPLOYMENT_APPROVED||remote==null)return;
+        if(!CLIENT_DEPLOYMENT_APPROVED||remote==null)throw new IllegalStateException("Owner interface locked");
         activity.startActivityForResult(new Intent().setComponent(new ComponentName(EpdcProtocol.PACKAGE,EpdcProtocol.PACKAGE+".OwnerControlActivity")),72);
     }
     void refresh(){IBinder target=remote;if(target==null)return;handshake.execute(()->{EpdcProtocol.Readiness next=EpdcProtocol.Readiness.LOCKED;try{next=EpdcProtocol.Readiness.valueOf(exchange(target,EpdcProtocol.HELLO,null));}catch(Exception ignored){}final EpdcProtocol.Readiness value=next;ui.post(()->{if(remote==target){readiness=value;state="EPDC service: "+value.name()+"; hardware unverified.";changed.run();}});});}
@@ -94,7 +94,7 @@ final class ServiceBackend implements DisplayBackend {
             if(!target.transact(op,data,reply,0)) throw new IllegalStateException("Unsupported service protocol");
             reply.readException();
             String result=reply.readString();
-            if(result==null||result.length()>200)throw new IllegalStateException("Invalid service response");
+            if(result==null||result.length()>205)throw new IllegalStateException("Invalid service response");
             return result;
         } catch(android.os.RemoteException e) { throw new IllegalStateException("Service communication failed; readback unknown",e); }
         finally { data.recycle(); reply.recycle(); }

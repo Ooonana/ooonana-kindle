@@ -20,6 +20,7 @@ import org.ooonana.eink.OwnerSession;
 import org.ooonana.eink.RollbackBudget;
 import org.ooonana.eink.AsyncOperation;
 import org.ooonana.eink.RuntimeEvidence;
+import org.ooonana.eink.RecoveryRecord;
 import java.io.ByteArrayOutputStream;
 import java.util.concurrent.TimeUnit;
 
@@ -44,18 +45,23 @@ public final class EpdcService extends Service {
     private final java.util.concurrent.ExecutorService operations=java.util.concurrent.Executors.newSingleThreadExecutor();
     private final android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
     private IBinder ownerToken;
-    private final IBinder.DeathRecipient death=()->revokeAndRecover();
+    private final IBinder.DeathRecipient death=()->{revokeAndRecover();unlinkOwner();};
     private final Runnable leaseExpired=()->revokeAndRecover();
     private volatile boolean recoveryRequested;
+    private final PlatformPort platform=PlatformPort.UNAVAILABLE;
     static boolean ownerInterfaceAvailable(){EpdcService s=live;return s!=null&&!s.closed&&s.deploymentVerified();}
     static String grantLocal(boolean automatic){
         EpdcService s=live;
-        if(s==null||s.closed||!s.deploymentVerified()||s.mailbox.running())return "Authorization unavailable";
-        try{
-            s.ownerSession.grant(s.observedIdentity(),SystemClock.elapsedRealtime(),true,automatic,s.recovery()==RecoveryEpoch.State.EMPTY);
-            s.main.removeCallbacks(s.leaseExpired);s.main.postDelayed(s.leaseExpired,OwnerSession.LEASE_MS);
-            return "Owner authorization granted for 15 minutes";
-        }catch(Exception e){return "Authorization refused; inspect recovery state";}
+        if(s==null)return "Authorization unavailable";
+        synchronized(s){
+            if(s.closed||!s.deploymentVerified()||s.mailbox.running()||s.recoveryRequested)return "Authorization unavailable";
+            try{
+                if(automatic&&!s.platform.authorized(s.observedIdentity()))return "Automatic foreground source unavailable";
+                s.ownerSession.grant(s.observedIdentity(),SystemClock.elapsedRealtime(),true,automatic,s.recovery()==RecoveryEpoch.State.EMPTY);
+                s.main.removeCallbacks(s.leaseExpired);s.main.postDelayed(s.leaseExpired,OwnerSession.LEASE_MS);
+                return "Owner authorization granted for 15 minutes";
+            }catch(Exception e){return "Authorization refused; inspect recovery state";}
+        }
     }
     static void revokeLocal(){EpdcService s=live;if(s!=null)s.revokeAndRecover();}
     static String restoreLocal(){
@@ -63,15 +69,18 @@ public final class EpdcService extends Service {
         if(s==null||s.closed||!s.deploymentVerified())return "Recovery unavailable; reconnect approved controller";
         s.revokeAndRecover();return "Recovery requested; reconnect to inspect actual readback";
     }
-    @Override public void onCreate(){super.onCreate();live=this;}
-    @Override public boolean onUnbind(Intent intent){revokeAndRecover();return false;}
+    private final android.content.BroadcastReceiver screenOff=new android.content.BroadcastReceiver(){
+        @Override public void onReceive(android.content.Context c,Intent i){if(Intent.ACTION_SCREEN_OFF.equals(i.getAction()))revokeAndRecover();}
+    };
+    @Override public void onCreate(){super.onCreate();live=this;registerReceiver(screenOff,new android.content.IntentFilter(Intent.ACTION_SCREEN_OFF));}
+    @Override public boolean onUnbind(Intent intent){revokeAndRecover();unlinkOwner();return false;}
     @Override public void onDestroy(){
-        closed=true;ownerSession.revoke();main.removeCallbacks(leaseExpired);unlinkOwner();
+        closed=true;ownerSession.revoke();main.removeCallbacks(leaseExpired);unlinkOwner();unregisterReceiver(screenOff);
         if(live==this)live=null;
         operations.shutdown();super.onDestroy();
     }
     private synchronized void unlinkOwner(){
-        if(ownerToken!=null){ownerToken.unlinkToDeath(death,0);ownerToken=null;}
+        if(ownerToken!=null){try{ownerToken.unlinkToDeath(death,0);}catch(java.util.NoSuchElementException ignored){}ownerToken=null;}
     }
     private synchronized boolean linkOwner(IBinder token){
         if(token==null)return false;
@@ -81,8 +90,7 @@ public final class EpdcService extends Service {
         catch(android.os.RemoteException e){return false;}
     }
     private void revokeAndRecover(){
-        ownerSession.revoke();main.removeCallbacks(leaseExpired);
-        synchronized(this){if(closed)return;recoveryRequested=true;}
+        synchronized(this){ownerSession.revoke();main.removeCallbacks(leaseExpired);if(closed)return;recoveryRequested=true;}
         // If a request owns the single slot, its worker drains recovery before publishing completion.
         if(!mailbox.running())submitRecovery();
     }
@@ -99,6 +107,7 @@ public final class EpdcService extends Service {
         boolean recover;
         synchronized(this){recover=recoveryRequested;recoveryRequested=false;}
         if(recover&&op!=EpdcProtocol.RESTORE){
+            result="Authorization revoked; inspect recovery state";
             try{if(recovery()==RecoveryEpoch.State.CURRENT){String restored=handle(EpdcProtocol.RESTORE,null);
                 result="OK".equals(restored)?"Authorization revoked; original values read back":"Authorization revoked; recovery pending";}}
             catch(Exception e){result="Authorization revoked; recovery pending";}
@@ -107,7 +116,7 @@ public final class EpdcService extends Service {
         synchronized(this){if(recoveryRequested&&!closed)submitRecovery();}
     }
     private synchronized String submit(int op,String arg,IBinder token){
-        if(closed||!deploymentVerified())return "LOCKED";
+        if(closed||!DEPLOYMENT_APPROVED||!OWNER_AUTHORIZATION_IMPLEMENTED)return "LOCKED";
         if(!linkOwner(token))return "Caller session unavailable";
         if(mailbox.running()||recoveryRequested)return "BUSY";
         String ticket=mailbox.accept();if(ticket==null)return "BUSY";
@@ -223,15 +232,8 @@ public final class EpdcService extends Service {
         }
         if(op==EpdcProtocol.RESTORE) {
             if(!RecoveryEpoch.canRestore(recovery())||!OwnerSession.permitsRecovery(observedIdentity(),journal().getString("build",null),true))return "No verified current-identity recovery; no writes";
-            String before=journal().getString("before",null), target=journal().getString("target",null);
-            if(before==null||target==null) return "No complete recovery record";
-            String[] original=before.split(",",-1), requested=target.split(",",-1), current=tx.snapshot();
-            if(original.length!=current.length||requested.length!=current.length) return "Invalid recovery record";
-            for(Policy.Field f:Policy.Field.values()) {
-                int i=f.ordinal(); PropertyTransaction.validateRaw(f,original[i]); PropertyTransaction.validateRaw(f,requested[i]);
-                if(!current[i].equals(original[i])&&!current[i].equals(requested[i])) return "External property change; refusing overwrite";
-            }
-            tx.restore(original,requested);
+            RecoveryRecord record=RecoveryRecord.parse(journal().getString("before",null),journal().getString("target",null));
+            record.restore(tx);
             return journal().edit().clear().commit()?"OK":"Original read back; journal clear failed";
         }
         return "Unsupported operation";

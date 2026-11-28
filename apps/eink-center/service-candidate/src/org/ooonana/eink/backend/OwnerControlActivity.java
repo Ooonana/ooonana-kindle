@@ -27,7 +27,7 @@ public final class OwnerControlActivity extends Activity {
         LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(24,24,24,24);setContentView(body);
         status=new TextView(this);body.addView(status);
-        auto=new CheckBox(this);auto.setText("Also permit automatic foreground profiles");auto.setFilterTouchesWhenObscured(true);body.addView(auto);
+        auto=new CheckBox(this);auto.setText("Also permit automatic foreground profiles (source approval required)");auto.setFilterTouchesWhenObscured(true);body.addView(auto);
         Button grant=button(body,"Confirm owner authorization",()->requestGrant());
         grant.setEnabled(EpdcService.ownerInterfaceAvailable());
         button(body,"Revoke authorization",()->{challenge=false;EpdcService.revokeLocal();update("Consent revoked; recovery may be required.");});

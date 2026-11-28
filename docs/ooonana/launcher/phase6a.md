@@ -28,7 +28,7 @@ Reviewed repository patch sources, not a newly extracted/signed APK or applied A
 - apps/eink-center/AndroidManifest.xml verifies org.ooonana.eink and
   .MainActivity MAIN/LAUNCHER. No display backend integration is needed to open UI.
 
-## Implemented first draft
+## Initial draft (historical; superseded by continuation.md)
 
 Monochrome home, visible navigation buttons, 1–3 column grid/list,
 search by label/component, 8 items per drawer page, favorites (24 cap),
@@ -51,7 +51,7 @@ databases or broad storage permissions. Provider metadata title is bounded.
 Team 7 owns full library functionality; a verified reader-hub entry point can
 be linked through ordinary MAIN/LAUNCHER once available.
 
-## Permission and fallback contract
+## Initial permission and fallback contract (historical)
 
 Exact requested permission set empty. One exported HomeActivity with two MAIN
 filters, HOME/DEFAULT and LAUNCHER. No extras or deep links interpreted.
@@ -98,7 +98,7 @@ and ghosting; no unapproved EPDC writes. Use authorized device diagnostics for
 PSS/RSS, launch latency, frame/update count and idle CPU; record baseline
 Launcher3Go under identical apps and conditions. Proposed provisional targets
 (not measured): median warm return <500ms, cold first frame <2s, steady launcher
-PSS <35MiB on 512MiB PW3, no periodic work while idle. Measure at least 10 cold
+PSS <=25MiB (revised by HQ; see continuation.md) on 512MiB PW3, no periodic work while idle. Measure at least 10 cold
 and warm samples each, and after 100 app/home transitions plus sleep/wake.
 Report median/p95, actual free memory and failures, not simulated figures.
 

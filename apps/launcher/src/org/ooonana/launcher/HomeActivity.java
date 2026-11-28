@@ -5,12 +5,10 @@ package org.ooonana.launcher;
 import android.app.Activity;
 import android.content.*;
 import android.content.pm.*;
-import android.database.Cursor;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.net.Uri;
 import android.os.Bundle;
-import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.text.*;
 import android.view.*;
@@ -18,11 +16,24 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import org.json.*;
 import java.util.*;
+import java.util.concurrent.*;
 import static org.ooonana.launcher.LauncherModel.*;
 
 public final class HomeActivity extends Activity {
     private static final String CENTER = "org.ooonana.eink";
-    private static final int PICK_BOOK = 101;
+    private static final String HUB = "org.ooonana.readerhub/org.ooonana.readerhub.MainActivity";
+    private static final int PICK_WALLPAPER = 102;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final Generation catalogGeneration = new Generation();
+    private final Generation wallpaperGeneration = new Generation();
+    private Future<?> catalogTask, wallpaperTask;
+    private boolean active, catalogReady, catalogFailed, homeSettings;
+    private volatile boolean destroyed;
+    private List<App> otherHomes = Collections.emptyList();
+    private Bitmap wallpaper;
+    private boolean wallpaperBusy;
+    private String wallpaperStatus = "";
+    private ScrollView scroll;
     private SharedPreferences prefs;
     private State state = new State(Screen.HOME, "", 0);
     private List<App> apps = new ArrayList<>();
@@ -42,8 +53,25 @@ public final class HomeActivity extends Activity {
     }
     @Override protected void onResume() {
         super.onResume();
-        refreshApps();
+        active = true;
         render();
+        refreshApps();
+        if (wallpaper == null && !wallpaperBusy) loadWallpaper();
+    }
+    @Override protected void onStop() {
+        active = false;
+        catalogGeneration.next();
+        if (catalogTask != null) catalogTask.cancel(true);
+        super.onStop();
+    }
+    @Override protected void onDestroy() {
+        destroyed = true;
+        catalogGeneration.next();
+        wallpaperGeneration.next();
+        if (catalogTask != null) catalogTask.cancel(true);
+        if (wallpaperTask != null) wallpaperTask.cancel(true);
+        worker.shutdownNow();
+        super.onDestroy();
     }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
@@ -63,17 +91,68 @@ public final class HomeActivity extends Activity {
         if (state.screen != Screen.HOME) go(Screen.HOME);
         else if (!getIntent().hasCategory(Intent.CATEGORY_HOME)) super.onBackPressed();
     }
-    private void refreshApps() {
+    private List<App> discover(String category, boolean systemOnly) {
         List<App> list = new ArrayList<>();
-        Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        for (ResolveInfo ri : getPackageManager().queryIntentActivities(query, 0)) {
+        Intent query = new Intent(Intent.ACTION_MAIN).addCategory(category);
+        for (ResolveInfo ri : getPackageManager().queryIntentActivities(query,
+                systemOnly ? PackageManager.MATCH_DEFAULT_ONLY : 0)) {
+            if (Thread.currentThread().isInterrupted()) throw new CancellationException();
             ActivityInfo ai = ri.activityInfo;
-            if (ai == null || !ai.exported || !ai.enabled || getPackageName().equals(ai.packageName)) continue;
+            if (ai == null || !ai.exported || !ai.enabled || !ai.applicationInfo.enabled
+                    || getPackageName().equals(ai.packageName)) continue;
+            if (systemOnly && (ai.applicationInfo.flags & (ApplicationInfo.FLAG_SYSTEM
+                    | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) == 0) continue;
             ComponentName cn = new ComponentName(ai.packageName, ai.name);
             CharSequence label = ri.loadLabel(getPackageManager());
-            list.add(new App(cn.flattenToString(), label == null ? ai.packageName : label.toString()));
+            String title = label == null ? ai.packageName : label.toString();
+            list.add(new App(cn.flattenToString(), title.substring(0, Math.min(120, title.length()))));
         }
-        apps = search(list, "");
+        return search(list, "");
+    }
+    private void refreshApps() {
+        final int token = catalogGeneration.next();
+        if (catalogTask != null) catalogTask.cancel(true);
+        catalogTask = worker.submit(() -> {
+            try {
+                retireLegacyBooks();
+                List<App> catalog = discover(Intent.CATEGORY_LAUNCHER, false);
+                List<App> homes = discover(Intent.CATEGORY_HOME, true);
+                boolean settings = new Intent(Settings.ACTION_HOME_SETTINGS).resolveActivity(getPackageManager()) != null;
+                runOnUiThread(() -> {
+                    if (!active || destroyed || !catalogGeneration.current(token)) return;
+                    apps = catalog; otherHomes = homes; homeSettings = settings;
+                    catalogReady = true; catalogFailed = false;
+                    updateCatalogViews();
+                });
+            } catch (CancellationException ignored) {
+            } catch (RuntimeException ex) {
+                runOnUiThread(() -> {
+                    if (!active || destroyed || !catalogGeneration.current(token)) return;
+                    catalogFailed = true;
+                    updateCatalogViews();
+                });
+            }
+        });
+    }
+    private void updateCatalogViews() {
+        // Do not replace the search field or keyboard focus when the result arrives.
+        if ((state.screen == Screen.APPS || state.screen == Screen.FAVORITES) && results != null)
+            drawResults();
+        else render();
+    }
+    private void retireLegacyBooks() {
+        // Draft-to-draft migration only. Do not transfer grants or metadata to another app.
+        if (prefs.getBoolean("hub_only_v1", false)) return;
+        SharedPreferences.Editor edit = prefs.edit();
+        for (String id : read("books")) {
+            Uri uri = Uri.parse(id);
+            if ("content".equals(uri.getScheme())) {
+                try { getContentResolver().releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+                catch (SecurityException | IllegalArgumentException ignored) { }
+            }
+            edit.remove("title:" + id);
+        }
+        edit.remove("books").putBoolean("hub_only_v1", true).apply();
     }
     private List<String> read(String key) {
         List<String> result = new ArrayList<>();
@@ -99,13 +178,13 @@ public final class HomeActivity extends Activity {
     }
     private GradientDrawable border(int fill) {
         GradientDrawable d = new GradientDrawable();
-        d.setColor(fill); d.setStroke(dp(1), ink); return d;
+        d.setColor(fill); d.setStroke(dp(1), ink); d.setCornerRadius(dp(4)); return d;
     }
     private TextView text(String value, int size) {
         TextView v = new TextView(this);
         v.setText(value); v.setTextColor(ink); v.setTextSize(size);
         v.setTypeface(Typeface.create(font, Typeface.NORMAL));
-        v.setPadding(dp(8), dp(6), dp(8), dp(6));
+        v.setPadding(dp(8), dp(6), dp(8), dp(6)); v.setBackgroundColor(paper);
         return v;
     }
     private LinearLayout vertical() {
@@ -114,16 +193,25 @@ public final class HomeActivity extends Activity {
     private TextView button(String label, Runnable click) {
         android.widget.Button v = new android.widget.Button(this);
         v.setAllCaps(false); v.setText(label); v.setTextColor(ink); v.setTextSize(textSize);
-        v.setTypeface(Typeface.create(font, Typeface.NORMAL)); v.setMinHeight(dp(48));
+        v.setTypeface(Typeface.create(font, Typeface.NORMAL)); v.setMinHeight(dp(64));
         v.setPadding(dp(8), dp(6), dp(8), dp(6));
-        v.setBackground(border(paper)); v.setOnClickListener(w -> click.run());
+        StateListDrawable bg = new StateListDrawable();
+        GradientDrawable focus = border(paper); focus.setStroke(dp(3), ink);
+        bg.addState(new int[]{android.R.attr.state_focused}, focus);
+        bg.addState(new int[]{android.R.attr.state_pressed}, focus);
+        bg.addState(new int[]{}, border(paper));
+        v.setBackground(bg); v.setOnClickListener(w -> click.run());
         return v;
     }
     private void add(LinearLayout parent, View child) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = dp(6); parent.addView(child, lp);
+        lp.bottomMargin = dp(8); parent.addView(child, lp);
     }
-    private void heading(String label) { add(root, text(label, textSize + 4)); }
+    private void heading(String label) {
+        TextView title = text(label, textSize + 4);
+        title.setTypeface(Typeface.create(font, Typeface.BOLD)); title.setBackgroundColor(paper);
+        add(root, title);
+    }
     private void render() {
         if (prefs == null) return;
         boolean dark = prefs.getBoolean("dark", false);
@@ -136,8 +224,9 @@ public final class HomeActivity extends Activity {
         iconSize = iconSize(prefs.getInt("icon", 40));
         int width = getResources().getConfiguration().screenWidthDp;
         columns = Math.min(columns(prefs.getInt("columns", 2)), Math.max(1, width / 130));
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true); scroll.setBackgroundColor(background);
+        results = null;
+        scroll = new ScrollView(this);
+        scroll.setFillViewport(true); applyWallpaper();
         root = vertical(); root.setPadding(dp(12), dp(8), dp(12), dp(8));
         root.setFocusableInTouchMode(true);
         scroll.addView(root); setContentView(scroll); root.requestFocus();
@@ -153,18 +242,21 @@ public final class HomeActivity extends Activity {
     }
     private void home() {
         add(root, button("All apps", () -> go(Screen.APPS)));
-        add(root, button("Recent books", () -> go(Screen.BOOKS)));
+        App hub = findApp(HUB);
+        if (hub != null) add(root, button("Library & recent books", () -> launch(hub)));
+        else add(root, text(catalogReady ? "Reader Hub not installed." : "Loading library availability…", textSize));
         add(root, button("E Ink Center", () -> openPackage(CENTER)));
         add(root, button("Settings & shortcuts", () -> go(Screen.SETTINGS)));
         heading("Favorites");
         List<App> favorites = available(apps, read("favorites"));
-        if (favorites.isEmpty()) add(root, text("Long-press an app in All apps to add a favorite.", textSize));
+        if (favorites.isEmpty()) add(root, text(catalogReady ? "Use Pin in All apps to add a favorite." : "Loading applications…", textSize));
         // First eight on Home; all favorites accessible via the drawer's filter.
         appRows(root, page(favorites, 0), true);
         if (favorites.size() > PAGE_SIZE) add(root, button("All favorites", () -> go(Screen.FAVORITES)));
         heading("Recently opened here");
         List<App> recent = available(apps, read("recent"));
         if (recent.isEmpty()) add(root, text("Apps opened from this launcher appear here.", textSize));
+        if (catalogFailed) add(root, button("App loading failed — retry", this::refreshApps));
         appRows(root, recent, false);
     }
     private void drawer() {
@@ -172,7 +264,7 @@ public final class HomeActivity extends Activity {
         searchBox.setSingleLine(true); searchBox.setTextColor(ink); searchBox.setHintTextColor(ink);
         searchBox.setTextSize(textSize); searchBox.setHint("Search apps"); searchBox.setText(state.query);
         searchBox.setBackground(border(paper)); searchBox.setPadding(dp(10), dp(8), dp(10), dp(8));
-        searchBox.setMinHeight(dp(48)); add(root, searchBox);
+        searchBox.setMinHeight(dp(64)); searchBox.setContentDescription("Search installed applications"); add(root, searchBox);
         add(root, button("Clear search", () -> searchBox.setText("")));
         results = vertical(); add(root, results); drawResults();
         searchBox.addTextChangedListener(new TextWatcher() {
@@ -187,7 +279,8 @@ public final class HomeActivity extends Activity {
         results.removeAllViews();
         List<App> filtered = search(state.screen == Screen.FAVORITES ? available(apps, read("favorites")) : apps, state.query);
         state = state.page(clamp(state.page, 0, pages(filtered.size()) - 1));
-        if (filtered.isEmpty()) add(results, text("No matching applications.", textSize));
+        if (catalogFailed) add(results, button("App loading failed — retry", this::refreshApps));
+        if (filtered.isEmpty()) add(results, text(catalogReady ? "No matching applications." : "Loading applications…", textSize));
         appRows(results, page(filtered, state.page), true);
         if (pages(filtered.size()) > 1) {
             add(results, text("Page " + (state.page + 1) + " / " + pages(filtered.size()), textSize));
@@ -206,24 +299,35 @@ public final class HomeActivity extends Activity {
             TextView tile = button((favoriteIds.contains(app.id) ? "\u2605 " : "") + app.label, () -> launch(app));
             tile.setMaxLines(3);
             tile.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            try {
-                Drawable icon = getPackageManager().getActivityIcon(ComponentName.unflattenFromString(app.id)).mutate();
-                ColorMatrix m = new ColorMatrix(); m.setSaturation(0);
-                icon.setColorFilter(new ColorMatrixColorFilter(m));
-                icon.setBounds(0, 0, dp(iconSize), dp(iconSize));
-                tile.setCompoundDrawables(null, icon, null, null);
-            } catch (PackageManager.NameNotFoundException | RuntimeException ignored) { }
-            if (pin) tile.setOnLongClickListener(v -> {
-                List<String> previous = read("favorites");
-                List<String> next = favorite(previous, app.id);
-                write("favorites", next);
-                if (previous.equals(next)) toast("Favorites full; remove one first.");
-                if (state.screen == Screen.APPS || state.screen == Screen.FAVORITES) drawResults(); else render();
-                return true;
-            });
+            // Generated text glyphs avoid loading arbitrary unbounded package artwork.
+            TextView glyph = text(monogram(app.label), iconSize);
+            glyph.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, iconSize); glyph.setGravity(Gravity.CENTER); glyph.setBackgroundColor(paper);
+            tile.setContentDescription(app.label + (favoriteIds.contains(app.id) ? ", favorite" : ""));
+            LinearLayout cell = vertical();
+            add(cell, glyph); add(cell, tile);
+            if (pin) {
+                Runnable toggleFavorite = () -> {
+                    List<String> previous = read("favorites");
+                    List<String> next = favorite(previous, app.id);
+                    write("favorites", next);
+                    if (previous.equals(next)) toast("Favorites full; remove one first.");
+                    if (state.screen == Screen.APPS || state.screen == Screen.FAVORITES) drawResults(); else render();
+                };
+                tile.setOnLongClickListener(v -> { toggleFavorite.run(); return true; });
+                if (state.screen != Screen.HOME) {
+                    TextView manage = button(favoriteIds.contains(app.id) ? "Unpin" : "Pin", toggleFavorite);
+                    manage.setContentDescription((favoriteIds.contains(app.id) ? "Remove favorite " : "Add favorite ") + app.label);
+                    add(cell, manage);
+                }
+            }
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-            lp.rightMargin = dp(4); row.addView(tile, lp);
+            if (i % columns != columns - 1) lp.rightMargin = dp(8);
+            row.addView(cell, lp);
         }
+    }
+    private App findApp(String id) {
+        for (App app : apps) if (app.id.equals(id)) return app;
+        return null;
     }
     private void launch(App app) {
         ComponentName component = ComponentName.unflattenFromString(app.id);
@@ -242,8 +346,11 @@ public final class HomeActivity extends Activity {
         }
     }
     private void openPackage(String pkg) {
-        Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
-        if (i == null) toast("Application not installed."); else open(i);
+        for (App app : apps) {
+            ComponentName c = ComponentName.unflattenFromString(app.id);
+            if (c != null && pkg.equals(c.getPackageName())) { launch(app); return; }
+        }
+        toast(catalogReady ? "Application not installed." : "Applications still loading.");
     }
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
     private void change(String key, int value) { prefs.edit().putInt(key, value).apply(); render(); }
@@ -254,89 +361,89 @@ public final class HomeActivity extends Activity {
         add(root, button("Icon size: " + iconSize + " dp", () -> change("icon", iconSize >= 64 ? 32 : iconSize + 8)));
         add(root, button("Theme: " + (prefs.getBoolean("dark", false) ? "Dark" : "Light"), () -> toggle("dark")));
         add(root, button("Static background: " + (prefs.getInt("background", 0) == 1 ? "Gray" : "Plain"), () -> change("background", prefs.getInt("background", 0) == 1 ? 0 : 1)));
+        add(root, button("Choose image wallpaper", this::pickWallpaper));
+        add(root, button("Remove image wallpaper", this::removeWallpaper));
+        if (!wallpaperStatus.isEmpty()) add(root, text(wallpaperStatus, textSize));
         add(root, button("Font: " + font, () -> toggle("serif")));
         add(root, button("Android settings", () -> open(new Intent(Settings.ACTION_SETTINGS))));
         add(root, button("Wi-Fi settings", () -> open(new Intent(Settings.ACTION_WIFI_SETTINGS))));
-        add(root, button("Home app / return to original", () -> open(new Intent(Settings.ACTION_HOME_SETTINGS))));
+        if (homeSettings) add(root, button("Choose default Home app", () -> open(new Intent(Settings.ACTION_HOME_SETTINGS))));
+        else add(root, text(catalogReady ? "Home settings unavailable; check Android settings." : "Checking Home settings…", textSize));
+        for (App candidate : otherHomes) {
+            add(root, text("System Home: " + candidate.label + "\n" + candidate.id, textSize));
+        }
+        if (catalogReady && otherHomes.isEmpty()) add(root, text("No alternate system Home discovered.", textSize));
         add(root, button("Files", () -> openPackage("com.android.documentsui")));
         add(root, button("Clear recent apps", () -> { write("recent", Collections.emptyList()); toast("Cleared."); }));
-        add(root, button("Clear recent books", this::clearBooks));
+
         add(root, text("Home app selection uses Android settings. The original launcher is not changed.", textSize));
     }
     private void books() {
-        add(root, button("Open a book from Files", this::pickBook));
-        List<String> ids = read("books");
-        if (ids.isEmpty()) add(root, text("Books you select and open here will appear here.", textSize));
-        for (String id : ids) {
-            Uri uri = Uri.parse(id);
-            add(root, button(prefs.getString("title:" + id, "Book"), () -> openBook(uri, false)));
-            add(root, button("Remove from recent books", () -> {
-                List<String> next = read("books"); next.remove(id); write("books", next); forgetBook(id); render();
-            }));
-        }
+        // Old saved screen from the first draft routes to the canonical library.
+        add(root, text("Reader Hub owns the library and recent books.", textSize));
+        App hub = findApp(HUB);
+        if (hub != null) add(root, button("Open Reader Hub", () -> launch(hub)));
+        else add(root, text("Reader Hub unavailable.", textSize));
     }
-    private void pickBook() {
+    private void applyWallpaper() {
+        if (scroll == null) return;
+        if (state.screen == Screen.HOME && wallpaper != null) {
+            BitmapDrawable image = new BitmapDrawable(getResources(), wallpaper);
+            image.setGravity(Gravity.FILL);
+            ColorMatrix m = new ColorMatrix(); m.setSaturation(0);
+            image.setColorFilter(new ColorMatrixColorFilter(m));
+            scroll.setBackground(image);
+        } else scroll.setBackgroundColor(background);
+    }
+    private void pickWallpaper() {
+        if (wallpaperBusy) { toast("Wallpaper operation in progress."); return; }
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,
-                        new String[]{"application/pdf", "application/epub+zip", "text/plain",
-                                "application/x-mobipocket-ebook", "application/vnd.amazon.ebook"})
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        try { startActivityForResult(i, PICK_BOOK); }
-        catch (ActivityNotFoundException | SecurityException ex) { toast("Document picker not available."); }
+                .setType("image/*").putExtra(Intent.EXTRA_MIME_TYPES,
+                    new String[]{"image/jpeg", "image/png", "image/webp"})
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try { startActivityForResult(i, PICK_WALLPAPER); }
+        catch (ActivityNotFoundException | SecurityException ex) { toast("Document picker unavailable."); }
     }
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
-        if (code != PICK_BOOK || result != RESULT_OK || data == null || data.getData() == null) return;
+        if (code != PICK_WALLPAPER || result != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
-        if (!"content".equals(uri.getScheme())) { toast("Unsupported document."); return; }
-        boolean retained = false;
-        if ((data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0) {
-            try { getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION); retained = true; }
-            catch (SecurityException ignored) { }
+        if (!validDocumentUri(uri.toString()) || (data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0) {
+            toast("Choose a readable image document."); return;
         }
-        openBook(uri, retained);
-        if (retained && !read("books").contains(uri.toString())) forgetBook(uri.toString());
+        runWallpaperJob(() -> WallpaperStore.importImage(this, uri));
     }
-    private boolean hasReadGrant(Uri uri) {
-        for (UriPermission p : getContentResolver().getPersistedUriPermissions())
-            if (p.isReadPermission() && p.getUri().equals(uri)) return true;
-        return false;
+    private interface WallpaperJob { Bitmap work() throws Exception; }
+    private void loadWallpaper() { runWallpaperJob(() -> WallpaperStore.load(this)); }
+    private void removeWallpaper() {
+        if (wallpaperBusy) { toast("Wallpaper operation in progress."); return; }
+        runWallpaperJob(() -> { WallpaperStore.remove(this); return null; });
     }
-    private String title(Uri uri) {
-        try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-            if (c != null && c.moveToFirst() && !c.isNull(0)) {
-                String s = c.getString(0);
-                return s.substring(0, Math.min(160, s.length()));
-            }
-        } catch (RuntimeException ignored) { }
-        return "Book";
-    }
-    private void openBook(Uri uri, boolean newlyRetained) {
-        String id = uri.toString();
-        if (!"content".equals(uri.getScheme())) return;
-        if (!newlyRetained && read("books").contains(id) && !hasReadGrant(uri)) {
-            toast("Access expired. Select the book again."); return;
-        }
-        String type;
-        try { type = getContentResolver().getType(uri); }
-        catch (RuntimeException ex) { toast("Book unavailable."); return; }
-        Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, type == null ? "application/octet-stream" : type)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        if (open(view) && hasReadGrant(uri)) {
-            List<String> old = read("books"), next = touch(old, id, MAX_BOOKS);
-            prefs.edit().putString("title:" + id, title(uri)).apply();
-            write("books", next);
-            for (String item : old) if (!next.contains(item)) forgetBook(item);
-        }
-    }
-    private void forgetBook(String id) {
-        try { getContentResolver().releasePersistableUriPermission(Uri.parse(id), Intent.FLAG_GRANT_READ_URI_PERMISSION); }
-        catch (SecurityException | IllegalArgumentException ignored) { }
-        prefs.edit().remove("title:" + id).apply();
-    }
-    private void clearBooks() {
-        List<String> old = read("books"); write("books", Collections.emptyList());
-        for (String item : old) forgetBook(item);
-        toast("Recent books cleared.");
+    private void runWallpaperJob(WallpaperJob job) {
+        final int token = wallpaperGeneration.next();
+        if (wallpaperTask != null) wallpaperTask.cancel(true);
+        wallpaperBusy = true;
+        wallpaperTask = worker.submit(() -> {
+            Bitmap bitmap = null;
+            String error = "";
+            try { bitmap = job.work(); }
+            catch (Exception | OutOfMemoryError ex) { error = "Wallpaper unavailable; previous image retained."; }
+            final Bitmap result = bitmap;
+            final String status = error;
+            runOnUiThread(() -> {
+                if (destroyed || !wallpaperGeneration.current(token)) {
+                    if (result != null) result.recycle();
+                    return;
+                }
+                wallpaperBusy = false;
+                wallpaperStatus = status;
+                if (status.isEmpty()) wallpaper = result;
+                if (active) {
+                    applyWallpaper();
+                    if (state.screen == Screen.SETTINGS) render();
+                    if (!status.isEmpty()) toast(status);
+                }
+            });
+        });
     }
 }

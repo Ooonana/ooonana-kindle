@@ -58,7 +58,8 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(items["android:navigationBarColor"], "#FFFFFF")
         icon = ET.parse(ROOT / "res/drawable/ic_launcher.xml").getroot()
         self.assertEqual(icon.tag, "vector")
-        self.assertEqual({p.get(NS+"fillColor") for p in icon.findall("path")}, {"#000000", "#FFFFFF"})
+        self.assertEqual({p.get(NS+"fillColor") for p in icon.findall("path")}, {"#00000000", "#FFFFFF"})
+        self.assertEqual(icon.findall("path")[1].get(NS+"strokeColor"), "#000000")
 
     def test_runtime_source_boundaries(self):
         source = (SRC / "HomeActivity.java").read_text()
@@ -66,11 +67,20 @@ class LauncherTests(unittest.TestCase):
                           "UsageStatsManager", "AccessibilityService", "Settings.Secure",
                           "FLAG_GRANT_WRITE_URI_PERMISSION", "FLAG_GRANT_PREFIX_URI_PERMISSION"):
             self.assertNotIn(forbidden, source)
-        for expected in ("Intent.ACTION_OPEN_DOCUMENT", "takePersistableUriPermission",
-                         "releasePersistableUriPermission", "Intent.FLAG_GRANT_READ_URI_PERMISSION",
+        for expected in ("Intent.ACTION_OPEN_DOCUMENT", "releasePersistableUriPermission",
+                         "Intent.FLAG_GRANT_READ_URI_PERMISSION", "org.ooonana.readerhub",
+                         "catalogGeneration.current(token)", "worker.submit",
                          "Settings.ACTION_HOME_SETTINGS", "org.ooonana.eink",
                          "onSaveInstanceState", "onResume", "queryIntentActivities"):
             self.assertIn(expected, source)
+        for absent in ("takePersistableUriPermission", "Intent.ACTION_VIEW", "getActivityIcon", "getLaunchIntentForPackage", "OpenableColumns"):
+            self.assertNotIn(absent, source)
+        wallpaper = (SRC / "WallpaperStore.java").read_text()
+        for expected in ("DocumentsContract.isDocumentUri", "checkUriPermission", "imageTypesMatch",
+                         "withinInputLimit", "inJustDecodeBounds", "imageSample", "decodedSize", "AtomicFile", "failWrite"):
+            self.assertIn(expected, wallpaper)
+        self.assertNotIn("takePersistableUriPermission", wallpaper)
+        self.assertNotIn("FLAG_GRANT_WRITE_URI_PERMISSION", wallpaper)
 
 
 if __name__ == "__main__":

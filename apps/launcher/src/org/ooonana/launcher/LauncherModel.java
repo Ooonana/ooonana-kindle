@@ -3,6 +3,8 @@
 package org.ooonana.launcher;
 
 import java.util.*;
+import java.net.URI;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** Pure Java state shared with the host tests. No device or global usage data. */
 public final class LauncherModel {
@@ -23,6 +25,54 @@ public final class LauncherModel {
         public State search(String q) { return new State(screen, q, 0); }
         public State page(int p) { return new State(screen, query, p); }
         public State back() { return go(Screen.HOME); }
+    }
+    /** Cancellation token checked at publication, including after resume/rotation. */
+    public static final class Generation {
+        private final AtomicInteger value = new AtomicInteger();
+        public int next() { return value.incrementAndGet(); }
+        public boolean current(int token) { return value.get() == token; }
+    }
+    public static final int MAX_IMAGE_EDGE = 16384;
+    public static final long MAX_SOURCE_PIXELS = 64L * 1024 * 1024;
+    public static final long MAX_DECODE_PIXELS = 512L * 1024;
+    public static final long MAX_SOURCE_BYTES = 12L * 1024 * 1024;
+    public static boolean validDocumentUri(String value) {
+        if (value == null || value.length() > 4096) return false;
+        try {
+            URI uri = new URI(value);
+            return "content".equals(uri.getScheme()) && uri.getRawAuthority() != null
+                    && !uri.getRawAuthority().isEmpty() && uri.getRawUserInfo() == null
+                    && uri.getRawFragment() == null && uri.getRawPath() != null
+                    && uri.getRawPath().startsWith("/document/") && uri.getRawPath().length() > 10;
+        } catch (java.net.URISyntaxException e) { return false; }
+    }
+    public static boolean imageType(String type) {
+        return "image/jpeg".equals(type) || "image/png".equals(type) || "image/webp".equals(type);
+    }
+    public static boolean imageTypesMatch(String declared, String decoded) {
+        return imageType(declared) && declared.equals(decoded);
+    }
+    /** Conservative ceil divisions match decoder rounding; use long multiplication. */
+    public static int imageSample(int w, int h) {
+        if (w <= 0 || h <= 0 || w > MAX_IMAGE_EDGE || h > MAX_IMAGE_EDGE
+                || (long)w*h > MAX_SOURCE_PIXELS) throw new IllegalArgumentException("image dimensions");
+        int sample = 1;
+        while ((long)((w + sample - 1)/sample)*((h + sample - 1)/sample) > MAX_DECODE_PIXELS)
+            sample *= 2;
+        return sample;
+    }
+    public static boolean decodedSize(int w, int h, long bytes) {
+        return w > 0 && h > 0 && (long)w*h <= MAX_DECODE_PIXELS
+                && bytes > 0 && bytes <= MAX_DECODE_PIXELS*4;
+    }
+    public static boolean withinInputLimit(long current, int next) {
+        return current >= 0 && next >= 0 && current <= MAX_SOURCE_BYTES
+                && next <= MAX_SOURCE_BYTES - current;
+    }
+    public static String monogram(String name) {
+        if (name == null || name.trim().isEmpty()) return "?";
+        String s = name.trim();
+        return new String(Character.toChars(s.codePointAt(0))).toUpperCase(Locale.ROOT);
     }
     public static int clamp(int n, int low, int high) { return Math.max(low, Math.min(n, high)); }
     public static int textSize(int n) { return clamp(n, 16, 28); }

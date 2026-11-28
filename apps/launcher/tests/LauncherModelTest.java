@@ -44,6 +44,34 @@ public final class LauncherModelTest {
         check(state.back().screen == Screen.HOME && state.back().query.isEmpty(), "back resets screen and query");
         check(state.go(Screen.BOOKS).page == 0 && state.go(Screen.BOOKS).query.isEmpty(), "navigation isolation");
         check(new State(Screen.SETTINGS, null, -1).page == 0, "restore clamping");
+        Generation generation = new Generation();
+        int first = generation.next(), second = generation.next();
+        check(!generation.current(first) && generation.current(second), "stale result rejected");
+        generation.next();
+        check(!generation.current(second), "stop invalidates result");
+        check(validDocumentUri("content://com.android.providers.downloads.documents/document/42"), "SAF document");
+        for (String bad : new String[]{null, "file:///sdcard/x.png", "https://a/document/1",
+                "content:///document/1", "content://a/tree/1", "content://a/document/",
+                "content://a/document/1#fragment", "content://user@a/document/1"})
+            check(!validDocumentUri(bad), "reject malformed/non-document URI");
+        check(imageTypesMatch("image/png", "image/png"), "matching image");
+        check(!imageTypesMatch("image/jpeg", "image/png"), "mismatched image");
+        check(!imageTypesMatch("application/pdf", "application/pdf"), "not image");
+        check(!imageType("image/svg+xml") && !imageType("image/gif"), "unsupported formats");
+        check(imageSample(512, 1024) == 1, "exact decoded limit");
+        check(imageSample(1072, 1448) == 2, "PW3 sample");
+        check(imageSample(8192, 8192) == 16, "large sample");
+        for (int[] dim : new int[][]{{0, 1}, {-1, 3}, {16385, 1}, {10000, 10000}, {Integer.MAX_VALUE, 1}}) {
+            boolean rejected = false;
+            try { imageSample(dim[0], dim[1]); } catch (IllegalArgumentException e) { rejected = true; }
+            check(rejected, "reject oversized or malformed dimensions");
+        }
+        check(decodedSize(512, 1024, MAX_DECODE_PIXELS*4), "allocation limit");
+        check(!decodedSize(1024, 1024, 1) && !decodedSize(512, 1024, MAX_DECODE_PIXELS*4+1), "postdecode guard");
+        check(withinInputLimit(MAX_SOURCE_BYTES-1, 1) && !withinInputLimit(MAX_SOURCE_BYTES, 1), "stream limit");
+        check(!withinInputLimit(Long.MAX_VALUE, 1) && !withinInputLimit(0, -1), "stream overflow");
+        check(monogram(" reader").equals("R") && monogram("").equals("?"), "monogram");
+        check(monogram("한글").equals("한"), "unicode glyph");
         System.out.println(checks + " launcher model/UI state checks passed");
     }
 }

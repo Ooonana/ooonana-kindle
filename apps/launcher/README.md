@@ -6,6 +6,20 @@ Native Java 8, framework widgets, software Canvas, no Gradle, no network librari
 no background services and no requested permissions. No stock launcher replacement,
 default selection, database access, or integration authorization.
 
+## Canonical library and wallpaper
+
+Reader Hub (org.ooonana.readerhub/.MainActivity) owns books, recent history and
+document grants. The launcher only sends an explicit MAIN/LAUNCHER launch without
+extras; absent Hub is shown as unavailable. No duplicate book picker, provider
+metadata or reader dispatch. Old draft book metadata/grants are retired locally,
+not transferred. Wallpaper is launcher-local: a user-selected JPEG, PNG or WebP
+document is read once through the transient read grant, checked, sampled and
+atomically copied to private storage. It is not a system wallpaper.
+
+Package queries and wallpaper I/O run on one lifecycle-controlled worker.
+Generated monochrome letter glyphs replace arbitrary package image decoding;
+text labels remain accessible. Proposed steady PSS <=25 MiB, unmeasured.
+
 ## Host tests
 
 The existing common host suite registers the Python unittest entry point

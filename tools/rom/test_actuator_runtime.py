@@ -52,6 +52,13 @@ public class ActuatorTest {
   j.refuseClear=true;check(!act.recover()&&j.r!=null&&java.util.Arrays.equals(baseline,p.v));j.refuseClear=false;check(act.recover());
   check(act.admit(new SessionDeadline(1,N,1000,901000)));check(act.apply(1,N,1,Policy.preset(Policy.Profile.FAST)));
   p.v[Policy.Field.DIRECT.ordinal()]="7";int count=p.writes;check(!act.recover()&&j.r!=null&&p.writes==count);
+  Authority a2=new Authority();Store j2=new Store();Raw p2=new Raw();p2.store=j2;
+  SerializedActuator act2=new SerializedActuator(a2,j2,p2);java.util.ArrayList<Runnable> queue=new java.util.ArrayList<>();
+  RecoverySupervisor supervisor=new RecoverySupervisor(act2,queue::add);SessionDeadline s1=new SessionDeadline(1,N,1000,901000);
+  check(supervisor.admit(s1));check(act2.apply(1,N,1,Policy.preset(Policy.Profile.FAST)));
+  check(supervisor.lost(s1)&&queue.size()==1&&!s1.allows(1001));check(!supervisor.admit(new SessionDeadline(1,N,1000,901000)));
+  queue.remove(0).run();check(j2.r==null);SessionDeadline s2=new SessionDeadline(1,N,1000,901000);check(supervisor.admit(s2));
+  check(!supervisor.lost(s1)&&s2.allows(1001));check(supervisor.lost(s2));queue.remove(0).run();
   System.out.println("ACTUATOR_HOST_PASS verified journal-first, loss fence, restart restore, readback and conflict cases");
  }
 }'''
@@ -61,7 +68,7 @@ def main():
         for name in ("Policy","PropertyTransaction","RecoveryRecord"):
             f=w/(name+".java"); f.write_bytes(subprocess.check_output(["git","show",PIN+":apps/eink-center/src/org/ooonana/eink/"+name+".java"],cwd=ROOT));files.append(str(f))
         t=w/"ActuatorTest.java";t.write_text(JAVA)
-        subprocess.run(["javac","--release","8","-d",str(w),*files,str(C/"SessionDeadline.java"),str(C/"SerializedActuator.java"),str(t)],check=True)
+        subprocess.run(["javac","--release","8","-d",str(w),*files,str(C/"SessionDeadline.java"),str(C/"SerializedActuator.java"),str(C/"RecoverySupervisor.java"),str(t)],check=True)
         subprocess.run(["java","-cp",str(w),"ActuatorTest"],check=True)
         # Compile actual HWC transport against a small host ABI shape fixture;
         # not an Android headers/linker/SELinux test.

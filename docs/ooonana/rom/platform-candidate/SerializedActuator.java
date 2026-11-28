@@ -34,6 +34,7 @@ public final class SerializedActuator {
     private final Journal journal;
     private final PropertyTransaction.Transport raw;
     private long lastTransaction;
+    private String admittedBinding;
     private volatile SessionDeadline session;
     private boolean uncertain;
     public SerializedActuator(Authority a,Journal j,PropertyTransaction.Transport p){authority=a;journal=j;raw=p;}
@@ -42,6 +43,7 @@ public final class SerializedActuator {
     public synchronized boolean admit(SessionDeadline s){
         try{
             if(s==null||session!=null||uncertain||journal.read()!=null||!Record.binding(authority.currentBinding())||!s.allows(authority.elapsed()))return false;
+            admittedBinding=authority.currentBinding();if(!Record.binding(admittedBinding))return false;
             session=s;lastTransaction=0;return true;
         }catch(Exception e){uncertain=true;return false;}
     }
@@ -65,7 +67,7 @@ public final class SerializedActuator {
         if(s==null||!s.matches(epoch,nonce)||id<=lastTransaction||uncertain)return false;
         try{
             if(!s.allows(authority.elapsed())||!authority.forward(epoch,nonce)||journal.read()!=null)return false;
-            String binding=authority.currentBinding();if(!Record.binding(binding))return false;
+            String binding=admittedBinding;if(!current(binding))return false;
             String[] before=new PropertyTransaction(raw).snapshot();
             Record record=new Record(binding,epoch,nonce,id,String.join(",",before),String.join(",",PropertyTransaction.desired(policy)));
             if(!current(binding)||!s.allows(authority.elapsed())||!authority.forward(epoch,nonce))return false;
@@ -80,6 +82,10 @@ public final class SerializedActuator {
     // Independent cleanup: no foreground/owner lease or backend process needed.
     // Same-boot authority and exact journal remain mandatory. Never clear on
     // conflict, partial restore, unknown binding, storage or readback failure.
+    public synchronized boolean recoverSession(SessionDeadline expected){
+        if(expected==null||session!=expected)return false;
+        return recover();
+    }
     public synchronized boolean recover(){
         SessionDeadline s=session;if(s!=null)s.invalidate();
         try{
@@ -92,7 +98,7 @@ public final class SerializedActuator {
                 journal.clear(record);
                 if(journal.read()!=null)throw new SecurityException("clear readback");
             }else if(uncertain){return false;} // absence cannot prove a failed persist/write was safe
-            uncertain=false;session=null;return true;
+            uncertain=false;session=null;admittedBinding=null;return true;
         }catch(Exception e){uncertain=true;return false;}
     }
 }

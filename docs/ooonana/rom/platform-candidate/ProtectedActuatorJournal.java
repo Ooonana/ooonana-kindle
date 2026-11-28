@@ -20,9 +20,12 @@ final class ProtectedActuatorJournal implements SerializedActuator.Journal {
         FileDescriptor fd=Os.open(dir.getPath(),OsConstants.O_RDONLY|OsConstants.O_DIRECTORY|OsConstants.O_NOFOLLOW,0);
         try{Os.fsync(fd);}finally{Os.close(fd);}
     }
+    private void checkStat(android.system.StructStat st)throws IOException{
+        if(!OsConstants.S_ISREG(st.st_mode)||st.st_nlink!=1||(st.st_mode&0777)!=0600||st.st_uid!=android.os.Process.myUid()||st.st_size<0||st.st_size>2048)throw new IOException("journal metadata");
+    }
     private boolean exists(File f)throws Exception{
         try{android.system.StructStat st=Os.lstat(f.getPath());
-            if(!OsConstants.S_ISREG(st.st_mode)||st.st_nlink!=1||(st.st_mode&0777)!=0600||st.st_size>2048)throw new IOException("journal metadata");
+            checkStat(st);
             return true;
         }catch(android.system.ErrnoException e){if(e.errno==OsConstants.ENOENT)return false;throw e;}
     }
@@ -31,6 +34,7 @@ final class ProtectedActuatorJournal implements SerializedActuator.Journal {
         if(!exists(file))return null;
         FileDescriptor fd=Os.open(file.getPath(),OsConstants.O_RDONLY|OsConstants.O_NOFOLLOW,0);
         try(DataInputStream in=new DataInputStream(new FileInputStream(fd))){
+            checkStat(Os.fstat(fd));verify();
             if(in.readInt()!=0x5057334a)throw new IOException("journal schema");
             String b=in.readUTF();long e=in.readLong();String n=in.readUTF();long t=in.readLong();
             SerializedActuator.Record r=new SerializedActuator.Record(b,e,n,t,in.readUTF(),in.readUTF());

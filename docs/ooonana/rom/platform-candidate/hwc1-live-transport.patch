@@ -1,25 +1,46 @@
 From: Ooonana Kindle Team 3
 Subject: [CANDIDATE ONLY] Bind live HWC1 owner transport
 
-Pinned frameworks/native 5dd8c54fe37a50f4cbf2769176509e90ef42ddf0. Copy Hwc1Transport.h next to HWComposer_hwc1.h before applying in a separately approved compilation checkout. No service registration or activation.
+Pinned frameworks/native 5dd8c54fe37a50f4cbf2769176509e90ef42ddf0. Copy Hwc1Transport.h next to HWComposer_hwc1.h and Pw3HwcEndpoint.h next to SurfaceFlinger.h before separately approved compilation. No service registration or activation.
 
 --- a/services/surfaceflinger/DisplayHardware/HWComposer_hwc1.h
 +++ b/services/surfaceflinger/DisplayHardware/HWComposer_hwc1.h
-@@ -23,1 +23,2 @@
+@@ -20,7 +20,8 @@
+ #include <stdint.h>
+ #include <sys/types.h>
+ 
 -#include <hardware/hwcomposer_defs.h>
 +#include <hardware/hwcomposer_defs.h>
 +#include "Hwc1Transport.h"
-@@ -81,1 +82,2 @@
+ 
+ #include <system/graphics.h>
+ 
+@@ -78,7 +79,8 @@
+             const sp<SurfaceFlinger>& flinger,
+             EventHandler& handler);
+ 
 -    ~HWComposer();
 +    ~HWComposer();
 +    ooonana::Hwc1Transport& pw3Transport() { return mPw3Transport; }
-@@ -373,1 +375,2 @@
+ 
+     status_t initCheck() const;
+ 
+@@ -370,7 +372,8 @@
+ 
+     sp<SurfaceFlinger>              mFlinger;
+     framebuffer_device_t*           mFbDev;
 -    struct hwc_composer_device_1*   mHwc;
 +    struct hwc_composer_device_1*   mHwc;
 +    ooonana::Hwc1Transport mPw3Transport;
+     // invariant: mLists[0] != NULL iff mHwc != NULL
+     // mLists[i>0] can be NULL. that display is to be ignored
+     struct hwc_display_contents_1*  mLists[MAX_HWC_DISPLAYS];
 --- a/services/surfaceflinger/DisplayHardware/HWComposer_hwc1.cpp
 +++ b/services/surfaceflinger/DisplayHardware/HWComposer_hwc1.cpp
-@@ -204,3 +204,4 @@
+@@ -201,9 +201,10 @@
+     if (mVSyncThread != NULL) {
+         mVSyncThread->requestExitAndWait();
+     }
 -    if (mHwc) {
 -        hwc_close_1(mHwc);
 -    }
@@ -27,7 +48,13 @@ Pinned frameworks/native 5dd8c54fe37a50f4cbf2769176509e90ef42ddf0. Copy Hwc1Tran
 +        mPw3Transport.detach();
 +        hwc_close_1(mHwc);
 +    }
-@@ -236,4 +237,5 @@
+     if (mFbDev) {
+         framebuffer_close(mFbDev);
+     }
+@@ -233,10 +234,11 @@
+         ALOGE("%s device version %#x unsupported, will not be used",
+               HWC_HARDWARE_COMPOSER, mHwc->common.version);
+         hwc_close_1(mHwc);
 -        mHwc = NULL;
 -        return;
 -    }
@@ -37,3 +64,45 @@ Pinned frameworks/native 5dd8c54fe37a50f4cbf2769176509e90ef42ddf0. Copy Hwc1Tran
 +    }
 +    mPw3Transport.attach(mHwc); // live validated module only; no authorization
 +}
+ 
+ // Load and prepare the FB HAL, which uses the gralloc module.  Sets mFbDev.
+ int HWComposer::loadFbHalModule()
+--- a/services/surfaceflinger/SurfaceFlinger.h
++++ b/services/surfaceflinger/SurfaceFlinger.h
+@@ -185,7 +185,10 @@
+     };
+ 
+     // post an asynchronous message to the main thread
+-    status_t postMessageAsync(const sp<MessageBase>& msg, nsecs_t reltime = 0, uint32_t flags = 0);
++    status_t postMessageAsync(const sp<MessageBase>& msg, nsecs_t reltime = 0, uint32_t flags = 0);
++#ifndef USE_HWC2
++    ooonana::Hwc1Transport* pw3Hwc1Transport(); // owner thread only
++#endif
+ 
+     // post a synchronous message to the main thread
+     status_t postMessageSync(const sp<MessageBase>& msg, nsecs_t reltime = 0, uint32_t flags = 0);
+--- a/services/surfaceflinger/SurfaceFlinger_hwc1.cpp
++++ b/services/surfaceflinger/SurfaceFlinger_hwc1.cpp
+@@ -72,7 +72,8 @@
+ #include "LayerVector.h"
+ #include "LayerDim.h"
+ #include "MonitoredProducer.h"
+-#include "SurfaceFlinger.h"
++#include "SurfaceFlinger.h"
++#include "Pw3HwcEndpoint.h"
+ 
+ #include "DisplayHardware/FramebufferSurface.h"
+ #include "DisplayHardware/HWComposer.h"
+@@ -960,7 +961,11 @@
+     mEventQueue.refresh();
+ }
+ 
+-status_t SurfaceFlinger::postMessageAsync(const sp<MessageBase>& msg,
++ooonana::Hwc1Transport* SurfaceFlinger::pw3Hwc1Transport() {
++    return mHwc ? &mHwc->pw3Transport() : nullptr;
++}
++
++status_t SurfaceFlinger::postMessageAsync(const sp<MessageBase>& msg,
+         nsecs_t reltime, uint32_t /* flags */) {
+     return mEventQueue.postMessage(msg, reltime);
+ }

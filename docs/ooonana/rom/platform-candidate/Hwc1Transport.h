@@ -62,6 +62,6 @@ public:
         if(!permits(ep)){cancel_(live_,ep,id);*marker=0;return -EACCES;}return result;
     }
     void cancel(uint64_t ep,uint64_t id){if(owner()&&ep==epoch_&&id==id_)cancel_(live_,ep,id);}
-    void detach(){if(!owner())return;invalidate();if(id_)cancel_(live_,epoch_,id_);live_=nullptr;request_=nullptr;status_=nullptr;cancel_=nullptr;}
+    void detach(){invalidate();if(!owner())return;if(id_)cancel_(live_,epoch_,id_);live_=nullptr;request_=nullptr;status_=nullptr;cancel_=nullptr;}
 };
 }

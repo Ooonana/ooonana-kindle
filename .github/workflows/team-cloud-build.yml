@@ -1,86 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
-name: Team 2 cloud build
+# Historical compiler/kernel/reuse workflow retired. Its reviewed scripts remain
+# available for a separately authorized Phase 5 lane. No runner or artifact I/O.
+name: Team 2 cloud build (retired)
 on:
   workflow_dispatch:
-    inputs:
-      expected_sha:
-        type: string
-        required: true
-        description: 'Exact separately authorized Phase 5 checkout SHA'
-      stage:
-        description: 'Measure storage, check compiler pin, compile components, or sync bootstrap'
-        type: choice
-        options: [storage, compiler, unpacker, kernel, sync-bootstrap]
-        default: storage
-      confirm_free_quota:
-        description: 'Owner verified remaining included usage and no possible paid overage'
-        type: boolean
-        default: false
-      aggressive_cleanup:
-        description: 'Remove unused SDKs from this disposable runner'
-        type: boolean
-        default: false
-permissions:
-  contents: read
-concurrency:
-  group: team2-cloud-build
-  cancel-in-progress: false
+permissions: {}
 jobs:
-  experiment:
-    if: github.event_name == 'workflow_dispatch' && github.repository_id == '1473245948' && github.actor_id == '155229451' && github.triggering_actor == github.repository_owner && inputs.confirm_free_quota && vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true' && vars.PHASE5_KERNEL_TRIAL_AUTHORIZED == 'true' && github.ref == 'refs/heads/team/phase5-build'
+  retired:
+    if: ${{ false }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 1
     steps:
-      - name: Check exact Phase 5 checkout and permitted stage before downloads
-        env:
-          EXPECTED_SHA: ${{ inputs.expected_sha }}
-          PHASE5_STAGE: ${{ inputs.stage }}
-        run: |
-          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
-          case "$PHASE5_STAGE" in storage|compiler|unpacker|kernel|sync-bootstrap) ;; *) exit 1 ;; esac
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Measure or reclaim unused runner tool storage
-        if: inputs.stage != 'compiler'
-        env:
-          CLOUD_CLEANUP: ${{ inputs.aggressive_cleanup && 'aggressive' || 'audit' }}
-        run: bash tools/cloud/runner-storage.sh
-      - name: Verify exact historical compiler archive (no compilation)
-        if: inputs.stage == 'compiler'
-        timeout-minutes: 8
-        env:
-          COMPILER_TREE_DIAGNOSE: '1'
-        run: bash tools/cloud/measure.sh compiler timeout 7m bash tools/cloud/compiler-preflight.sh "$RUNNER_TEMP/compiler/aosp-arm-gcc49-0390252.tar.gz"
-      - name: Compile independent ARM unpacker and test public reference image
-        if: inputs.stage == 'unpacker'
-        timeout-minutes: 6
-        run: bash tools/cloud/measure.sh components bash tools/cloud/hosted-components.sh
-      - name: Prepare kernel build host
-        if: inputs.stage == 'kernel'
-        run: bash tools/cloud/hosted-kernel.sh
-      - name: Verify exact compiler archive before spending time compiling
-        if: inputs.stage == 'kernel'
-        timeout-minutes: 8
-        run: sudo -u builder -H timeout 7m bash /mnt/port/tools/cloud/compiler-preflight.sh /mnt/build-share/toolchains/aosp-arm-gcc49-0390252.tar.gz
-      - name: Compile kernel and static unpacker with resource sampling
-        if: inputs.stage == 'kernel'
-        timeout-minutes: 32
-        run: |
-          bash tools/cloud/measure.sh kernel timeout 30m sudo -u builder -H env GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_SHA="$GITHUB_SHA" PW3_KERNEL_JOBS=2 bash /mnt/port/tools/cloud/kernel-stage.sh
-      - name: Collect and verify kernel artifact
-        if: inputs.stage == 'kernel'
-        run: bash tools/cloud/collect-kernel.sh "$RUNNER_TEMP/team2-output"
-      - name: Minimal AOSP bootstrap sync trial (not a build)
-        if: inputs.stage == 'sync-bootstrap'
-        run: |
-          bash tools/cloud/measure.sh bootstrap timeout 12m python3 tools/cloud/aosp-plan.py --profile bootstrap --sync "$RUNNER_TEMP/aosp-bootstrap"
-      - name: Failure context
-        if: failure()
-        run: |
-          df -h "$RUNNER_TEMP"
-          for f in /mnt/build-share/logs/*; do
-            test -f "$f" || continue
-            echo "== $f =="
-            tail -n 40 "$f"
-          done
+      - run: exit 1

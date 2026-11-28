@@ -701,6 +701,52 @@ def main():
         T.check('a report saying the superblock was refused: the image is written again too',
                 r['code'] == 0 and r['repaired'] == 1 and img(ru, 'system.img') == good and
                 'Android refused the system image on start 4' in r['out'], r)
+        # Execute the real installer with interrupted managed restoration,
+        # even if an older legacy corruption report would otherwise repair.
+        # The marker's mere presence (empty, malformed, symlink) inhibits;
+        # no record content is treated as permission to resume.
+        recovery = ru / 'android/recovery-inhibit'
+        partial = ru / 'android/data.img'
+        original_data = partial.read_bytes()
+        original_state = state(ru)
+        original_system = img(ru, 'system.img')
+        rrep.write_bytes(stop_report(5, REPORT_STOP_SYSTEM))
+        report_before = rrep.read_bytes()
+        payload = ru / 'documents' / v1.payload_name
+        payload.write_bytes(p1)
+        for name in ('recovery-inhibit', 'recovery-release', 'recovery-journal'):
+            marker = ru / 'android' / name
+            marker.write_bytes(b'torn')
+            r = T.run(v1, ru, rw, 'online=0')
+            T.check('managed marker blocks ordinary repair: '+name,
+                    r['code'] == E['io'] and r['repaired'] == 0 and r['downloads'] == 0 and
+                    state(ru) == original_state and img(ru,'system.img') == original_system and
+                    partial.read_bytes() == original_data and rrep.read_bytes() == report_before and
+                    payload.read_bytes() == p1, r)
+            marker.unlink()
+        recovery.symlink_to('missing-target')
+        r = T.run(v1, ru, rw, 'online=0')
+        T.check('dangling managed marker inhibits', r['code']==E['io'] and r['repaired']==0 and
+                state(ru)==original_state and payload.read_bytes()==p1, r)
+        recovery.unlink()
+        for reason in ('managed recovery system SHA256 mismatch; review required',
+                       'managed recovery system could not be read through; review required',
+                       'managed recovery system format rejected; review required',
+                       'managed recovery system superblock could not be read; review required'):
+            rrep.write_bytes(stop_report(5,reason))
+            r = T.run(v1,ru,rw,'online=0')
+            T.check('managed diagnostic is not legacy repair: '+reason,
+                    r['code']==E['io'] and r['repaired']==0 and state(ru)==original_state and
+                    img(ru,'system.img')==original_system and partial.read_bytes()==original_data and
+                    payload.read_bytes()==p1, r)
+        # Transient legacy failure still does not request repair.
+        rrep.write_bytes(stop_report(5,'test system image could not be read through'))
+        r = T.run(v1,ru,rw,'online=0')
+        T.check('legacy temporary read failure still does not repair',r['code']==0 and r['repaired']==0 and
+                img(ru,'system.img')==original_system and partial.read_bytes()==original_data,r)
+        # Restore the test baseline for the existing subsequent report cases.
+        (ru/'android/state').write_text(original_state)
+        rrep.write_bytes(stop_report(4,REPORT_STOP_FORMAT))
         # An area that is not a report tells this side nothing, whichever way it
         # is not one. None of these may be read as a refusal or as a completed
         # start, and none of them may fail the tap.

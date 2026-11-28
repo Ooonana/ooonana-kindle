@@ -144,6 +144,15 @@ static void report_stop(const char *message) {
            : "the reason above could not be written to the report area");
 }
 __attribute__((noreturn)) static void stop(const char *message) {
+#ifdef PW3_MANAGED_RECOVERY_CANDIDATE
+    /* All managed stops are non-repair diagnostics, even those from shared
+     * code. Before report ownership/authorization, only kernel/console log. */
+    char managed[320];
+    if(strncmp(message,"managed recovery ",17)){
+        snprintf(managed,sizeof(managed),"managed recovery %s",message);
+        message=managed;
+    }
+#endif
     if (fault_call) {
         char line[480];
         snprintf(line, sizeof(line), "%s; first failed system call this start: %s %s: %s",
@@ -377,4 +386,8 @@ static bool mounted_readonly(const char *path, unsigned long magic, bool noexec,
    on 2026-10-29, and with them lock_physical, cmdline_ok, loop_name and
    attach_loop, which nothing else called. Everything above is shared with
    the entry below and stays. */
+#if defined(PW3_MANAGED_RECOVERY_CANDIDATE)
+#include "ManagedTestFileInit.h"
+#else
 #include "TestFileInit.h"
+#endif

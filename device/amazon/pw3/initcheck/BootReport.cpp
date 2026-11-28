@@ -122,7 +122,7 @@ std::string Read(const std::string& path) {
 // appear here. It is diagnostic, not an authorization or loaded policy proof.
 void RecoveryEvidence() {
     const int fd=open(PW3_RECOVERY_EVIDENCE_PATH,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
-    if(fd<0){Report("managed_recovery_evidence=unavailable");return;}
+    if(fd<0){if(errno!=ENOENT)Report("managed_recovery_evidence=unavailable");return;}
     struct stat st{};
     char line[PW3_RECOVERY_EVIDENCE_MAX];
     bool ok=fstat(fd,&st)==0&&S_ISREG(st.st_mode)&&st.st_uid==0&&st.st_gid==0&&

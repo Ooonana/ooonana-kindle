@@ -9,7 +9,7 @@ import edit_image as rom
 
 ROOT=rom.ROOT
 def check():
-    p=(ROOT/"device/amazon/pw3/preinit/TestFileInit.h").read_text()
+    p=(ROOT/"device/amazon/pw3/preinit/ManagedTestFileInit.h").read_text()
     main=p[p.index("int main(void) {"):]
     needles=["recovery_read_release(&recovery","pw3_fat_cross_check","sha_fd(datafd,data.size",
              "verified_system=open","mount(system,\"/system\"","recovery_consume_release(&recovery",
@@ -21,6 +21,8 @@ def check():
     rom.need("testfile_stamp_matches(" not in p and "testfile_recheck_write(" not in p,"managed cache bypass")
     rom.need("PW3_MANAGED_RECOVERY_CANDIDATE_V11_INHIBITED" in p and
              "return false;\n}\nstatic bool recovery_consume_release" in p,"unavailable trust source")
+    legacy=(ROOT/"device/amazon/pw3/preinit/TestFileInit.h").read_text()
+    rom.need("pw3_recovery_inhibited(FAT_MOUNT)" in legacy and "test system image SHA256 rejected" in legacy,"legacy recovery retained")
     f=(ROOT/"device/amazon/pw3/gralloc/framebuffer.cpp").read_text()
     rom.need(f.count("pw3::WaitUpdate")==1 and f.count("waitFor(d, next, &collision)")==1,"sole completion waiter")
     rom.need("refresh.finished(d->refresh.epochValue()" in f and

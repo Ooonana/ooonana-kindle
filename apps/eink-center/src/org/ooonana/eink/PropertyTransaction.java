@@ -11,6 +11,10 @@ public final class PropertyTransaction {
         /** Switch to the independent reserved recovery allowance before rollback. */
         default void beginRollback() throws Exception {}
     }
+    /** Original values were restored and final readback succeeded. */
+    public static final class RestoredFailure extends IllegalStateException {
+        public RestoredFailure(Exception cause){super("apply failed; original values read back",cause);}
+    }
     private final Transport transport;
     public PropertyTransaction(Transport transport) { this.transport=transport; }
     public static void validateRaw(Policy.Field f,String raw) {
@@ -74,7 +78,7 @@ public final class PropertyTransaction {
             if(!java.util.Arrays.equals(target,snapshot())) throw new IllegalStateException("final readback mismatch");
         } catch(Exception e) {
             try { transport.beginRollback(); restore(before,target); } catch(Exception rollback) { e.addSuppressed(rollback); throw new IllegalStateException("apply failed; rollback incomplete or refused",e); }
-            throw new IllegalStateException("apply failed; original values read back",e);
+            throw new RestoredFailure(e);
         }
     }
 }

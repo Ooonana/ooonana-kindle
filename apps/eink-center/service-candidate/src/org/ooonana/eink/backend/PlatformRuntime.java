@@ -10,6 +10,7 @@ import org.ooonana.eink.CandidateIdentity;
 import org.ooonana.eink.CompositorRefreshBridge;
 import org.ooonana.eink.ForegroundCoordinator;
 import org.ooonana.eink.ForegroundPlanner;
+import org.ooonana.eink.FocusFence;
 import org.ooonana.eink.Policy;
 import org.ooonana.eink.RefreshCompletion;
 import java.util.concurrent.CountDownLatch;
@@ -29,8 +30,7 @@ final class PlatformRuntime implements PlatformEvents.Sink {
     private final PlatformEvents events;private final ForegroundCoordinator foreground;
     private final CompositorRefreshBridge refresh;
     private volatile boolean active,automaticEnabled;
-    private volatile long lastFocus=-1;
-    private volatile boolean focusValid;
+    private final FocusFence focusFence=new FocusFence();
     private long nextRefresh;
     private final long epoch;
     private volatile long outstandingRefresh;
@@ -55,24 +55,26 @@ final class PlatformRuntime implements PlatformEvents.Sink {
     boolean automaticEnabled(){return active&&automaticEnabled;}
     private void cancelOutstanding(){long id=outstandingRefresh;if(id>0)try{port.cancelRefresh(epoch,id);}catch(Exception ignored){}}
     void stop(){
-        active=false;automaticEnabled=false;events.stop();cancelOutstanding();refresh.tick(SystemClock.elapsedRealtime(),false,false,false);
+        active=false;automaticEnabled=false;focusFence.invalidate();events.stop();cancelOutstanding();refresh.tick(SystemClock.elapsedRealtime(),false,false,false);
         CountDownLatch latch=waiting;if(latch!=null)latch.countDown();
         // The service owns restoration via its durable journal; do not enqueue a duplicate here.
     }
     public CandidateIdentity identity(){return host.identity();}
     public boolean permits(CandidateIdentity id,boolean automatic){return active&&host.permits(id,automatic);}
-    boolean freshForeground(){long now=SystemClock.elapsedRealtime();return active&&automaticEnabled&&focusValid&&lastFocus>=0&&now>=lastFocus&&now-lastFocus<2000;}
+    long captureForeground(Policy policy){return active&&automaticEnabled?focusFence.capture(policy,SystemClock.elapsedRealtime()):-1;}
+    boolean freshForeground(long token,Policy policy){return active&&automaticEnabled&&focusFence.allows(token,policy,SystemClock.elapsedRealtime());}
     public void focus(long now,long observed,String pkg,Policy desired,boolean awake){
         if(!active)return;
-        lastFocus=observed;focusValid=awake&&pkg!=null&&desired!=null;
+        if(awake)focusFence.update(observed,pkg,desired);else focusFence.invalidate();
         foreground.event(now,observed,pkg,desired,true,awake,permits(identity(),true));
         if(foreground.blocked())host.revoke();
     }
+    void cancelledAfterRestore(long id){if(active&&!foreground.cancelledAfterRestore(id,SystemClock.elapsedRealtime()))host.revoke();}
     void acknowledge(long id,boolean ok,Policy actual){
         if(active){foreground.acknowledge(id,ok,actual,SystemClock.elapsedRealtime());if(foreground.blocked()||!ok)host.revoke();}
     }
-    public void uncertain(){focusValid=false;if(active){foreground.uncertain();if(foreground.blocked())host.revoke();}}
-    public void lost(){focusValid=false;if(active)host.revoke();}
+    public void uncertain(){focusFence.invalidate();if(active){foreground.uncertain();if(foreground.blocked())host.revoke();}}
+    public void lost(){focusFence.invalidate();if(active)host.revoke();}
     public void accepted(long g,long id,int marker,boolean drained){if(active)refresh.accepted(g,id,marker,SystemClock.elapsedRealtime(),drained);}
     public void finished(long g,long id,int marker,boolean ok){
         if(!active||g!=epoch||id!=outstandingRefresh)return;

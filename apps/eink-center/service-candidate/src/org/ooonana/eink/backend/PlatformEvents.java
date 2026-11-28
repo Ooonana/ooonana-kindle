@@ -28,7 +28,7 @@ final class PlatformEvents implements PlatformPort.Events {
     private long lastDelivered=-1;
     private final Runnable expiry=this::expireFocus;
     private final Runnable deliverFocus=()->drainFocus();
-    private boolean queued;private long focusEpoch,focusTime;private String focusPackage;private boolean focusAwake;
+    private boolean queued,queuedUncertainty,queuedSleep;private long focusEpoch,focusTime;private String focusPackage;private boolean focusAwake;
     private final BroadcastReceiver screen=new BroadcastReceiver(){
         @Override public void onReceive(Context c,Intent i){if(Intent.ACTION_SCREEN_OFF.equals(i.getAction()))sink.lost();}
     };
@@ -44,7 +44,7 @@ final class PlatformEvents implements PlatformPort.Events {
     }
     void stop(){
         if(!registered)return;registered=false;epoch=0;handler.removeCallbacks(expiry);handler.removeCallbacks(deliverFocus);
-        synchronized(this){queued=false;focusPackage=null;}
+        synchronized(this){queued=false;queuedUncertainty=false;queuedSleep=false;focusPackage=null;}
         try{port.unregister();}catch(Exception ignored){}
         try{context.unregisterReceiver(screen);}catch(IllegalArgumentException ignored){}
     }
@@ -53,17 +53,22 @@ final class PlatformEvents implements PlatformPort.Events {
         return registered&&gen==epoch&&id!=null&&port.authorized(id)&&sink.permits(id,auto);
     }
     public void foreground(long gen,long time,String pkg,boolean awake){
-        synchronized(this){if(!registered||gen!=epoch)return;focusEpoch=gen;focusTime=time;focusPackage=pkg;focusAwake=awake;
+        synchronized(this){if(!registered||gen!=epoch)return;
+            if(!awake)queuedSleep=true;
+            if(queued&&(pkg==null||focusPackage==null||!java.util.Objects.equals(pkg,focusPackage)||time<=focusTime))queuedUncertainty=true;
+            focusEpoch=gen;focusTime=time;focusPackage=pkg;focusAwake=awake;
             if(!queued){queued=true;handler.post(deliverFocus);}}
     }
     private void drainFocus(){
-        long gen,time;String pkg;boolean awake;
-        synchronized(this){gen=focusEpoch;time=focusTime;pkg=focusPackage;awake=focusAwake;queued=false;focusPackage=null;}
+        long gen,time;String pkg;boolean awake,uncertainty,sleep;
+        synchronized(this){gen=focusEpoch;time=focusTime;pkg=focusPackage;awake=focusAwake;uncertainty=queuedUncertainty;sleep=queuedSleep;queued=false;queuedUncertainty=false;queuedSleep=false;focusPackage=null;}
         if(!registered||!automatic||gen!=epoch)return; // late callbacks from an old subscription are ignored
         long now=SystemClock.elapsedRealtime();
-        if(!current(gen,true)||!awake){handler.removeCallbacks(expiry);sink.lost();return;}
-        if(time<0||now<time||now-time>=2000||time<=lastDelivered||pkg==null){handler.removeCallbacks(expiry);sink.uncertain();return;}
+        if(!current(gen,true)||!awake||sleep){handler.removeCallbacks(expiry);sink.lost();return;}
+        if(time<0||now<time||now-time>=2000||time<=lastDelivered){handler.removeCallbacks(expiry);sink.uncertain();return;}
         lastDelivered=time;
+        if(uncertainty||pkg==null)sink.uncertain();
+        if(pkg==null){handler.removeCallbacks(expiry);return;}
         try{
             sink.focus(now,time,pkg,port.assigned(pkg),true);
             handler.removeCallbacks(expiry);long remaining=2000-(SystemClock.elapsedRealtime()-time);

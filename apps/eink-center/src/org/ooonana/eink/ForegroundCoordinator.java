@@ -37,5 +37,9 @@ public final class ForegroundCoordinator {
         dispatch(planner.acknowledge(success,actual,now));
         return true;
     }
+    public synchronized boolean cancelledAfterRestore(long id,long now){
+        if(id<=0||id!=pendingId)return false;
+        planner.cancelledAfterRestore(now);pendingId=0;return true;
+    }
     public synchronized boolean blocked(){return blocked;}
 }

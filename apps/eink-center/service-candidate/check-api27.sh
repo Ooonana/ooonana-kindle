@@ -18,7 +18,7 @@ mapfile -t client < <(find src -type f -name '*.java' | LC_ALL=C sort)
 mapfile -t backend < <(find service-candidate/src -type f -name '*.java' | LC_ALL=C sort)
 [[ ${#client[@]} -gt 0 && ${#backend[@]} -gt 0 ]]
 shared=()
-for n in Policy PropertyTransaction RecoveryEpoch CandidateIdentity OwnerSession RollbackBudget AsyncOperation RuntimeEvidence RecoveryRecord SessionFence PlatformEvidence BootEvidence StateCodec EpdcProtocol ForegroundPlanner ForegroundCoordinator CompositorRefreshBridge RefreshCompletion; do
+for n in Policy PropertyTransaction RecoveryEpoch CandidateIdentity OwnerSession RollbackBudget AsyncOperation RuntimeEvidence RecoveryRecord SessionFence PlatformEvidence BootEvidence FocusFence StateCodec EpdcProtocol ForegroundPlanner ForegroundCoordinator CompositorRefreshBridge RefreshCompletion; do
     shared+=("src/org/ooonana/eink/$n.java")
 done
 "$JAVA_HOME/bin/javac" -encoding UTF-8 -source 8 -target 8 -bootclasspath "$jar" -d "$tmp/client" "${client[@]}"

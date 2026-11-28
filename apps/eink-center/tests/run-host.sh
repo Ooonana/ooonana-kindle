@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-javac --release 8 -d "$tmp" src/org/ooonana/eink/{Policy,DisplayBackend,PropertyTransaction,StateCodec,BrightnessTransaction,EpdcProtocol,RecoveryEpoch,ForegroundPlanner,RefreshCompletion,CandidateIdentity,RollbackBudget,OwnerSession,ForegroundCoordinator,CompositorRefreshBridge,AsyncOperation,RuntimeEvidence,RecoveryRecord,SessionFence,PlatformEvidence,BootEvidence}.java tests/PolicyTest.java tests/ExtendedTest.java tests/AdvancedTest.java tests/BackendContinuationTest.java tests/AsyncBackendTest.java tests/ProcessRecoveryTest.java tests/PlatformLifecycleTest.java tests/BootLifetimeTest.java
+javac --release 8 -d "$tmp" src/org/ooonana/eink/{Policy,DisplayBackend,PropertyTransaction,StateCodec,BrightnessTransaction,EpdcProtocol,RecoveryEpoch,ForegroundPlanner,RefreshCompletion,CandidateIdentity,RollbackBudget,OwnerSession,ForegroundCoordinator,CompositorRefreshBridge,AsyncOperation,RuntimeEvidence,RecoveryRecord,SessionFence,PlatformEvidence,BootEvidence,FocusFence}.java tests/PolicyTest.java tests/ExtendedTest.java tests/AdvancedTest.java tests/BackendContinuationTest.java tests/AsyncBackendTest.java tests/ProcessRecoveryTest.java tests/PlatformLifecycleTest.java tests/BootLifetimeTest.java
 java -cp "$tmp" org.ooonana.eink.PolicyTest > "$tmp/profiles"
 java -cp "$tmp" org.ooonana.eink.ExtendedTest
 java -cp "$tmp" org.ooonana.eink.AdvancedTest

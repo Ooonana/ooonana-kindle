@@ -55,6 +55,9 @@ public final class EpdcService extends Service {
     private final RuntimeEvidence.Provider bootEvidence=RuntimeEvidence.UNAVAILABLE;
     private volatile PlatformRuntime runtime;
     private boolean automaticOperation;
+    private long automaticFocus;
+    private Policy automaticPolicy;
+    private boolean focusAllowed(){PlatformRuntime r=runtime;return r!=null&&r.freshForeground(automaticFocus,automaticPolicy);}
     static boolean ownerInterfaceAvailable(){EpdcService s=live;return s!=null&&!s.closed&&s.deploymentVerified();}
     static final class OwnerChallenge {
         final EpdcService service;final long epoch;
@@ -100,16 +103,19 @@ public final class EpdcService extends Service {
     private synchronized void submitAutomatic(long id,org.ooonana.eink.ForegroundPlanner.Kind kind,Policy policy,PlatformRuntime source){
         if(closed||source!=runtime||!ownerSession.permits(observedIdentity(),SystemClock.elapsedRealtime(),true)||mailbox.running()||recoveryRequested)
             throw new IllegalStateException("Automation not admitted");
+        final long focus=kind==org.ooonana.eink.ForegroundPlanner.Kind.APPLY?source.captureForeground(policy):-1;
+        if(kind==org.ooonana.eink.ForegroundPlanner.Kind.APPLY&&focus<0)throw new IllegalStateException("Foreground no longer fresh");
         String ticket=mailbox.accept();if(ticket==null)throw new IllegalStateException("Operation busy");
         try{operations.execute(()->{
-            automaticOperation=true;
+            automaticOperation=true;automaticFocus=focus;automaticPolicy=policy;
             String result;
             try{
                 int op=kind==org.ooonana.eink.ForegroundPlanner.Kind.APPLY?EpdcProtocol.APPLY:EpdcProtocol.RESTORE;
                 result=finishOperation(ticket,op,policy==null?null:policy.serialize());
-            }finally{automaticOperation=false;}
+            }finally{automaticOperation=false;automaticFocus=-1;automaticPolicy=null;}
             boolean ok="OK".equals(result);
-            main.post(()->{if(source==runtime)source.acknowledge(id,ok,kind==org.ooonana.eink.ForegroundPlanner.Kind.APPLY&&ok?policy:null);});
+            final boolean cancelled="FOCUS_CANCELLED_RESTORED".equals(result);
+            main.post(()->{if(source==runtime){if(cancelled)source.cancelledAfterRestore(id);else source.acknowledge(id,ok,kind==org.ooonana.eink.ForegroundPlanner.Kind.APPLY&&ok?policy:null);}});
         });}catch(java.util.concurrent.RejectedExecutionException e){mailbox.finish(ticket,"Automation unavailable");throw e;}
     }
     static void revokeLocal(){EpdcService s=live;if(s!=null)s.revokeAndRecover();}
@@ -193,7 +199,7 @@ public final class EpdcService extends Service {
                 if(!OwnerSession.permitsRecovery(actual,journal().getString("build",null),true))
                     throw new SecurityException("Recovery identity changed");
             }else if(closed||!interactive()||session.challenge()<0||!ownerSession.permits(actual,SystemClock.elapsedRealtime(),automaticOperation)||
-                    (automaticOperation&&(runtime==null||!runtime.freshForeground())))
+                    (automaticOperation&&!focusAllowed()))
                 throw new SecurityException("Owner grant revoked or expired");
             command("/system/bin/setprop",Policy.PREFIX+f.key,value);
         }
@@ -284,7 +290,12 @@ public final class EpdcService extends Service {
             String[] before=tx.snapshot();
             if(!journal().edit().putString("before",encode(before)).putString("target",encode(PropertyTransaction.desired(desired))).putInt("boot",boot()).putString("build",requestIdentity).commit())
                 return "Recovery journal write failed";
-            tx.apply(desired,before);
+            try{tx.apply(desired,before);}
+            catch(PropertyTransaction.RestoredFailure e){
+                // A normal focus transition may abort a write. Resume only after verified rollback and journal clearance.
+                if(automaticOperation&&!focusAllowed()&&deploymentVerified()&&requestIdentity.equals(build())&&journal().edit().clear().commit())return "FOCUS_CANCELLED_RESTORED";
+                throw e;
+            }
             return "OK";
         }
         if(op==EpdcProtocol.RESTORE) {

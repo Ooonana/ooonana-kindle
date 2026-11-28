@@ -29,7 +29,13 @@ public final class BootEvidence {
         if(!trustedSource||!enforcing||!boot.equals(ownBoot)||!policy.equals(expectedPolicy)||
            !contexts.equals(expectedContexts)||!system.equals(expectedSystem)||!entry.equals(expectedEntry)||
            !generation.equals(expectedGeneration)||!loadedPolicy.equals(expectedLoadedPolicy))return null;
-        CandidateIdentity id=new CandidateIdentity(fp,inc,policy,signer,ownDomain,ownBoot,true,true);
+        String binding;
+        try{
+            byte[] hash=java.security.MessageDigest.getInstance("SHA-256").digest(
+                (policy+"\n"+contexts+"\n"+system+"\n"+entry+"\n"+generation+"\n"+loadedPolicy+"\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            StringBuilder hex=new StringBuilder();for(byte b:hash)hex.append(String.format(java.util.Locale.ROOT,"%02x",b&255));binding=hex.toString();
+        }catch(java.security.NoSuchAlgorithmException e){return null;}
+        CandidateIdentity id=new CandidateIdentity(fp,inc,policy,signer,ownDomain,ownBoot,true,true,binding);
         return id.valid()?id:null;
     }
 }

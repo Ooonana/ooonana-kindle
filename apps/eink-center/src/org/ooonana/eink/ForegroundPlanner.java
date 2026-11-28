@@ -72,6 +72,11 @@ public final class ForegroundPlanner {
         if(failed) return new Decision(Kind.BLOCKED,null);
         return active?request(Kind.RESTORE,null):none();
     }
+    /** Only after durable journal clearance and verified original readback, or no writes admitted. */
+    public void cancelledAfterRestore(long now){
+        if(!pending||outstanding!=Kind.APPLY||now<lastTime)throw new IllegalStateException("Unexpected cancellation");
+        pending=false;outstanding=Kind.NONE;requested=null;active=false;applied=null;revokedDuringRequest=false;candidate=null;candidatePolicy=null;lastChange=now;
+    }
     public Decision acknowledge(boolean success,Policy actual,long now){
         if(!pending)throw new IllegalStateException("no outstanding request");
         Kind k=outstanding;Policy expected=requested;pending=false;outstanding=Kind.NONE;requested=null;

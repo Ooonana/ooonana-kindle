@@ -65,12 +65,13 @@ public class ActuatorTest {
  }
  static void denied(Throwing action)throws Exception{try{action.run();}catch(Exception expected){return;}throw new AssertionError("unverified state accepted");}
  interface Throwing{void run()throws Exception;}
- static void durableCases()throws Exception{
+ static void durableCases(String fixturePath)throws Exception{
   String binding=identity(-1).binding();
   Disk disk=new Disk();Anchor anchor=new Anchor();
   DurableActuatorJournal j=new DurableActuatorJournal(disk,anchor);
   denied(()->j.read(binding)); // no implicit commissioning
   byte[] initial=DurableActuatorJournal.initialState(binding,baseline(),B);
+  java.nio.file.Files.write(java.nio.file.Paths.get(fixturePath,"initial.bin"),initial);
   disk.bytes=initial.clone();denied(()->j.read(binding)); // unanchored clean
   anchor.digest=DurableActuatorJournal.digest(initial);
   check(j.read(binding)==null);
@@ -89,8 +90,10 @@ public class ActuatorTest {
   check(act.admit(new SessionDeadline(1,N,1000,901000)));
   a.beforeMutation=()->act.invalidate(1,N);
   check(!act.apply(1,N,1,Policy.preset(Policy.Profile.FAST))&&p.writes==0&&j.read(binding)!=null);
+  java.nio.file.Files.write(java.nio.file.Paths.get(fixturePath,"pending.bin"),disk.bytes);
   check(act.recover()&&j.read(binding)==null);
   byte[] terminal=disk.bytes.clone();
+  java.nio.file.Files.write(java.nio.file.Paths.get(fixturePath,"terminal.bin"),terminal);
   check(!java.util.Arrays.equals(initial,terminal));
   disk.bytes=initial.clone();denied(()->new DurableActuatorJournal(disk,anchor).read(binding)); // rollback
   disk.bytes=terminal.clone();
@@ -157,7 +160,7 @@ public class ActuatorTest {
   System.out.println("AUTHENTICATED_ANCHOR_HOST_PASS signed challenge, pin, CAS, replay and owner rejection");
  }
  public static void main(String[] args)throws Exception{
-  durableCases();signedAnchorCases();
+  durableCases(args[0]);signedAnchorCases();
   String full=identity(-1).binding();
   check(full.equals(identity(-1).binding())&&!full.equals(B));
   for(int i=0;i<13;i++)check(!full.equals(identity(i).binding()));
@@ -217,7 +220,88 @@ def main():
             f=w/(name+".java"); f.write_bytes(subprocess.check_output(["git","show",PIN+":apps/eink-center/src/org/ooonana/eink/"+name+".java"],cwd=ROOT));files.append(str(f))
         t=w/"ActuatorTest.java";t.write_text(JAVA)
         subprocess.run(["javac","--release","8","-d",str(w),*files,str(C/"SessionDeadline.java"),str(C/"SerializedActuator.java"),str(C/"DurableActuatorJournal.java"),str(C/"AuthenticatedActuatorAnchor.java"),str(C/"RecoverySupervisor.java"),str(t)],check=True)
-        subprocess.run(["java","-cp",str(w),"ActuatorTest"],check=True)
+        subprocess.run(["java","-cp",str(w),"ActuatorTest",str(w)],check=True)
+        native=w/"boot-local"; native_src=w/"boot_local.cpp"
+        native_src.write_text(r'''// SPDX-License-Identifier: Apache-2.0
+#include "Pw3BootLocalAuthority.h"
+#include <cassert>
+#include <fstream>
+#include <iterator>
+#include <iostream>
+using namespace pw3boot;
+static Bytes fixture(const char* path){
+    std::ifstream in(path,std::ios::binary);
+    Bytes b((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
+    assert(!b.empty());return b;
+}
+struct TestEvidence:Evidence {
+    bool approved=true,live=true,drift=false;
+    std::string raw;
+    unsigned reads=0;
+    bool commission_approved(const State&)override{return approved;}
+    bool current(const State&)override{return live;}
+    bool snapshot(std::string* out)override{++reads;*out=drift?"invalid":raw;return true;}
+};
+static void put(int dir,const char* name,const Bytes& bytes){
+    Fd fd(openat(dir,name,O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0600));assert(fd.get()>=0);
+    assert(write(fd.get(),bytes.data(),bytes.size())==static_cast<ssize_t>(bytes.size()));
+    assert(fsync(fd.get())==0&&fsync(dir)==0);
+}
+int main(int argc,char** argv){
+    assert(argc==5);
+    Bytes clean=fixture(argv[2]),pending=fixture(argv[3]),terminal=fixture(argv[4]);
+    State a,b,c;assert(decode(clean,&a)&&decode(pending,&b)&&decode(terminal,&c));
+    assert(a.phase==0&&b.phase==1&&c.phase==2&&allowed(a,b)&&allowed(b,c));
+    assert(!allowed(a,c)&&!allowed(b,a)&&!allowed(c,b));
+    State changed=c;changed.target="0,0,0,0,50,50,0,12,gl16,12,350";assert(!allowed(b,changed));
+    changed=b;changed.commission=std::string(64,'c');assert(!allowed(a,changed));
+    Bytes bad=clean;bad.push_back(0);assert(!decode(bad,&changed));
+    assert(reserved_property("debug.pw3.epdc.fast")&&reserved_property("debug.pw3.epdc.unknown"));
+    assert(!reserved_property("debug.pw3.epdc")&&!reserved_property("sys.pw3.ready"));
+    for(const char* name:kPolicyNames)assert(reserved_property(name));
+    Fd root(open(argv[1],O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));assert(root.get()>=0);
+    assert(mkdirat(root.get(),"ledger",0700)==0);
+    Fd dir(openat(root.get(),"ledger",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));assert(dir.get()>=0);
+    put(dir.get(),"owner.lock",{0});
+    TestEvidence e;e.raw=a.baseline;
+    {
+        Store store(dir.get(),getuid());assert(store.owns()&&store.empty());
+        Store competing(dir.get(),getuid());assert(!competing.owns());
+        Authority authority(store,e);Bytes got;
+        assert(authority.commission(clean)&&e.reads==2&&authority.current(&got)&&got==clean);
+        assert(authority.advance(clean,pending)&&authority.current(&got)&&got==pending);
+        assert(authority.advance(pending,terminal)&&authority.current(&got)&&got==terminal);
+        put(dir.get(),"state",clean); // deliberate whole-file rollback within same boot
+        assert(!authority.current(&got));
+        put(dir.get(),"state",terminal);assert(!authority.current(&got)); // permanent inhibition
+    }
+    {
+        Store store(dir.get(),getuid());assert(store.owns());
+        Authority restarted(store,e);Bytes got;
+        assert(!restarted.commission(clean)&&!restarted.current(&got)); // no disk reconstruction
+    }
+    assert(unlinkat(dir.get(),"state",0)==0); // fixture only, never production
+    {
+        Store store(dir.get(),getuid());Authority refused(store,e);e.approved=false;
+        assert(!refused.commission(clean)&&store.empty());
+        e.approved=true;assert(!refused.commission(clean));
+    }
+    {
+        Store store(dir.get(),getuid());Authority authority(store,e);e.drift=true;
+        assert(!authority.commission(clean)&&store.empty());e.drift=false;
+    }
+    {
+        Store store(dir.get(),getuid());Authority authority(store,e);
+        assert(authority.commission(clean));
+        put(dir.get(),"state.new",{1}); // interrupted temp write
+        assert(!authority.advance(clean,pending));
+        assert(unlinkat(dir.get(),"state.new",0)==0);Bytes got;assert(!authority.current(&got));
+    }
+    std::cout<<"BOOT_LOCAL_AUTHORITY_HOST_PASS exact Java v4 bytes, native dirfd durability, exclusive lock and restart inhibition\n";
+}
+''')
+        subprocess.run(["c++","-std=c++14","-Wall","-Wextra","-Werror","-I",str(C),str(native_src),"-o",str(native)],check=True)
+        subprocess.run([str(native),str(w),str(w/"initial.bin"),str(w/"pending.bin"),str(w/"terminal.bin")],check=True)
         # Compile actual HWC transport against a small host ABI shape fixture;
         # not an Android headers/linker/SELinux test.
         inc=w/"hardware";inc.mkdir()

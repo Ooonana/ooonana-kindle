@@ -63,6 +63,9 @@ def closure():
         path="apps/eink-center/platform-contract/src/org/ooonana/platform/epdc/wire/"+name
         data=(ROOT/path).read_bytes()
         need(data==run(["git","show",TEAM5+":"+path]));src["sdk/"+name]=digest(data)
+    for name in ("Pw3BootLocalAuthority.h","init-property-boundary.patch"):
+        src["inactive-init-authority/"+name]=digest((C/name).read_bytes())
+    need(len(BROKER)+len(POLICY)+len(WIRE)==16)
     for name in ("boottime_probe.c","Android.mk"):
         src["probe/"+name]=digest((C/"boottime-probe"/name).read_bytes())
     for sub in ("composer","gralloc","epdc"):
@@ -98,6 +101,15 @@ def check_checkout(root):
                 run(["git","apply",str(C/name)],scratch)
             for name,dest in COPY[project].items():
                 need(not (actual/dest).exists() and (C/name).is_file())
+    # Separate deny-only init experiment; never stage or include in module list.
+    core=root/"system/core"
+    upstream=run(["git","show",PINS["system/core"]+":init/property_service.cpp"],core)
+    need(run(["git","rev-parse",PINS["system/core"]+":init/property_service.cpp"],core).decode().strip()=="fd14bd66f651dab65e2543224514b847493d1d69")
+    with tempfile.TemporaryDirectory(prefix="pw3-init-candidate-") as d:
+        scratch=Path(d);(scratch/"init").mkdir()
+        (scratch/"init/property_service.cpp").write_bytes(upstream)
+        run(["git","init","-q"],scratch)
+        run(["git","apply","--check",str(C/"init-property-boundary.patch")],scratch)
     for sub in ("composer","gralloc","epdc"):
         for p in (ROOT/"device/amazon/pw3"/sub).rglob("*"):
             if p.is_file():need((root/p.relative_to(ROOT)).read_bytes()==p.read_bytes())

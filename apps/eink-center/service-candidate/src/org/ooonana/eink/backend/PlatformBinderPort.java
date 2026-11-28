@@ -20,8 +20,10 @@ import org.ooonana.eink.RuntimeEvidence;
  * pins are required; no discovery/fallback and no public service registration. */
 final class PlatformBinderPort implements PlatformPort {
     interface Assignments { Policy get(String pkg) throws Exception; }
-    private static final String DESCRIPTOR="org.ooonana.platform.epdc.control.v1";
-    private static final int REGISTER=1,UNREGISTER=2,REFRESH=3,CANCEL=4;
+    private static final String DESCRIPTOR="org.ooonana.platform.epdc.control.v2";
+    private static final int REGISTER=1,UNREGISTER=2,REFRESH=3,CANCEL=4,SAMPLE=5;
+    // No approved ordered producer or broker exists yet.
+    private static final boolean ORDERED_FOCUS_APPROVED=false;
     private final Context context;private final Handler handler;private final ComponentName component;
     private final String signer,permission,policy,contexts,system,entry;
     private final Assignments assignments;
@@ -74,7 +76,7 @@ final class PlatformBinderPort implements PlatformPort {
         IBinder target=peer;if(target==null)throw new SecurityException("Disconnected platform");
         Parcel data=Parcel.obtain();try{
             data.writeInterfaceToken(DESCRIPTOR);data.writeLong(epoch);data.writeString(nonce);
-            if(code==REGISTER)data.writeStrongBinder(callback);else if(code==REFRESH||code==CANCEL)data.writeLong(request);
+            if(code==REGISTER)data.writeStrongBinder(callback);else if(code==REFRESH||code==CANCEL||code==SAMPLE)data.writeLong(request);
             if(!target.transact(code,data,null,IBinder.FLAG_ONEWAY))throw new SecurityException("Unsupported platform request");
         }finally{data.recycle();}
     }
@@ -92,7 +94,7 @@ final class PlatformBinderPort implements PlatformPort {
         try{
                 receiver=new PlatformBinderReceiver(uid,epoch,nonce,new PlatformBinderReceiver.Sink(){
                     public void evidence(PlatformEvidence p){/* Legacy callback is not boot authority. */}
-                    public void foreground(long g,long time,String pkg,boolean awake){Events l=listener;if(l!=null)l.foreground(g,time,pkg,awake);}
+                    public void foreground(long g,long seq,long request,long time,String pkg,boolean awake){Events l=listener;if(l!=null)l.foreground(g,seq,request,time,pkg,awake);}
                     public void lost(long g){handler.post(()->{if(g==epoch)PlatformBinderPort.this.lost();});}
                     public void refreshAccepted(long g,long id,int m,boolean ok){Events l=listener;if(l!=null)l.refreshAccepted(g,id,m,ok);}
                     public void refreshFinished(long g,long id,int m,boolean ok){Events l=listener;if(l!=null)l.refreshFinished(g,id,m,ok);}
@@ -102,6 +104,8 @@ final class PlatformBinderPort implements PlatformPort {
         }catch(Exception ex){listener=null;close();throw ex;}
     }
     public void unregister(){listener=null;close();}
+    public boolean orderedFocusApproved(){return ORDERED_FOCUS_APPROVED&&peer!=null&&peer.isBinderAlive();}
+    public void requestFocus(long g,long id)throws Exception{if(!orderedFocusApproved()||g!=epoch||id<=0||listener==null)throw new SecurityException("Unapproved ordered source");send(SAMPLE,id,null);}
     public Policy assigned(String pkg)throws Exception{return assignments.get(pkg);}
     public void enqueueRefresh(long g,long id)throws Exception{if(g!=epoch||id<=0||identity()==null)throw new SecurityException("Unverified refresh channel");send(REFRESH,id,null);}
     public void cancelRefresh(long g,long id)throws Exception{if(g==epoch&&id>0&&peer!=null)send(CANCEL,id,null);}

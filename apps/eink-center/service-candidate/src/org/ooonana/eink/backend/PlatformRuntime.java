@@ -61,18 +61,22 @@ final class PlatformRuntime implements PlatformEvents.Sink {
     }
     public CandidateIdentity identity(){return host.identity();}
     public boolean permits(CandidateIdentity id,boolean automatic){return active&&host.permits(id,automatic);}
-    long captureForeground(Policy policy){return active&&automaticEnabled?focusFence.capture(policy,SystemClock.elapsedRealtime()):-1;}
-    boolean freshForeground(long token,Policy policy){return active&&automaticEnabled&&focusFence.allows(token,policy,SystemClock.elapsedRealtime());}
+    long captureForeground(Policy policy){return active&&automaticEnabled&&events.delivered()?focusFence.capture(policy,SystemClock.elapsedRealtime()):-1;}
+    boolean freshForeground(long token,Policy policy){return active&&automaticEnabled&&events.delivered()&&focusFence.allows(token,policy,SystemClock.elapsedRealtime());}
     public void focus(long now,long observed,String pkg,Policy desired,boolean awake){
         if(!active)return;
         if(awake)focusFence.update(observed,pkg,desired);else focusFence.invalidate();
-        foreground.event(now,observed,pkg,desired,true,awake,permits(identity(),true));
+        foreground.orderedEvent(now,observed,pkg,desired,true,awake,permits(identity(),true));
         if(foreground.blocked())host.revoke();
     }
-    void cancelledAfterRestore(long id){if(active&&!foreground.cancelledAfterRestore(id,SystemClock.elapsedRealtime()))host.revoke();}
+    void cancelledAfterRestore(long id){if(active){if(!foreground.cancelledAfterRestore(id,SystemClock.elapsedRealtime()))host.revoke();else events.reschedule();}}
     void acknowledge(long id,boolean ok,Policy actual){
-        if(active){foreground.acknowledge(id,ok,actual,SystemClock.elapsedRealtime());if(foreground.blocked()||!ok)host.revoke();}
+        if(active){foreground.acknowledge(id,ok,actual,SystemClock.elapsedRealtime());if(foreground.blocked()||!ok)host.revoke();else events.reschedule();}
     }
+    public void invalidateForward(){focusFence.invalidate();}
+    public boolean holding(){return foreground.holding();}
+    public boolean writing(){return foreground.writing();}
+    public long nextEvaluation(){return foreground.nextEvaluation();}
     public void uncertain(){focusFence.invalidate();if(active){foreground.uncertain();if(foreground.blocked())host.revoke();}}
     public void lost(){focusFence.invalidate();if(active)host.revoke();}
     public void accepted(long g,long id,int marker,boolean drained){if(active)refresh.accepted(g,id,marker,SystemClock.elapsedRealtime(),drained);}

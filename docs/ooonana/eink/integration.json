@@ -25,12 +25,12 @@
       "candidateIdentity": "expected incremental/fingerprint/policy hash/signer plus trusted observed domain, enforcing and boot ID; provider unavailable",
       "ownerConsent": "backend-owned signature-protected credential-confirmation activity, ephemeral grant/revoke; owner gate false",
       "rollback": "separate 20s forward and 20s recovery allowances; 250ms command cap; actual recovery not guaranteed",
-      "foreground": "package/policy dispatch fence; uncertain focus or verified cancelled+restored apply retains owner lease; actual producer pending",
+      "foreground": "unselected v2 ordered change feed + matched one-shot snapshots, active-only 30s provisional retention checkpoint, <=2s forward evidence; approved producer pending",
       "refresh": "host transport adapter only, compositor ABI and authorization pending",
       "ipc": "single-slot asynchronous operation mailbox, process-epoch ticket, bounded action-only client status checks; Android Binder IPC not hard cancellable",
       "runtimeEvidence": "unselected boot-local receipt provider, complete six-hash binding in journal, no elapsed age limit; verified publisher/reload exclusion pending",
       "lifecycle": "single-use credential challenge bound to live service/client token; process-wide transaction lock; screen interactive check; revoke/death/disconnect restoration; no auto-restart",
-      "api27": "compile-only script prepared, approved Android jar/JDK required; not executed"
+      "api27": "Java8 host + pinned AOSP API source review, SDK compile-only script prepared, not executed"
     }
   },
   "globalBrightness": "user-granted WRITE_SETTINGS; manual mode; reversible setting request; hardware unverified",

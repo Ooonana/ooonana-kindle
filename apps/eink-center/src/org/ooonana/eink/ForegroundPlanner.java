@@ -27,10 +27,18 @@ public final class ForegroundPlanner {
     /** One fresh single foreground package, or null on ambiguous focus/sleep/lock/unknown.
      * desired is null for unassigned packages. now and eventTime use elapsed realtime. */
     public Decision observe(long now,long eventTime,String packageName,Policy desired,boolean trusted,boolean unlockedAwake) {
+        return observeInternal(now,eventTime,packageName,desired,trusted,unlockedAwake,false);
+    }
+    /** Only an independently approved ordered change feed may bypass the old
+     * inter-event gap assumption; the observation itself must remain fresh. */
+    public Decision observeOrdered(long now,long eventTime,String packageName,Policy desired,boolean trusted,boolean unlockedAwake){
+        return observeInternal(now,eventTime,packageName,desired,trusted,unlockedAwake,true);
+    }
+    private Decision observeInternal(long now,long eventTime,String packageName,Policy desired,boolean trusted,boolean unlockedAwake,boolean ordered){
         if(failed) return new Decision(Kind.BLOCKED,null);
         if(!enabled) return none();
         boolean fresh=now>=0&&eventTime>=0&&now>=eventTime&&now-eventTime<=MAX_AGE_MS&&now>=lastTime&&eventTime>lastEvent;
-        boolean gap=lastTime>=0&&fresh&&now-lastTime>MAX_AGE_MS;
+        boolean gap=!ordered&&lastTime>=0&&fresh&&now-lastTime>MAX_AGE_MS;
         if(!fresh||!trusted||!unlockedAwake||packageName==null||gap) {
             candidate=null;candidatePolicy=null;
             if(fresh)lastTime=now;
@@ -46,11 +54,19 @@ public final class ForegroundPlanner {
         try{StateCodec.packageKey(packageName);}catch(IllegalArgumentException e){candidate=null;candidatePolicy=null;return active?request(Kind.RESTORE,null):none();}
         if(desired==null)return uncertain();
         if(!packageName.equals(candidate)||!desired.equals(candidatePolicy)){
-            candidate=packageName;candidatePolicy=desired;candidateSince=now;return none();
+            candidate=packageName;candidatePolicy=desired;candidateSince=now;
+            if(ordered&&active&&!desired.equals(applied))return request(Kind.RESTORE,null);
+            return none();
         }
         if(now-candidateSince<DWELL_MS||(lastChange>=0&&now-lastChange<MIN_SWITCH_MS)||desired.equals(applied)) return none();
         // A single baseline per session; restore before applying another profile.
         return active?request(Kind.RESTORE,null):request(Kind.APPLY,desired);
+    }
+    public boolean holding(){return enabled&&active&&!pending&&!failed;}
+    public boolean writing(){return enabled&&pending&&outstanding==Kind.APPLY&&!failed;}
+    public long nextEvaluation(){
+        if(!enabled||failed||pending||candidatePolicy==null||candidatePolicy.equals(applied))return -1;
+        return Math.max(candidateSince+DWELL_MS,lastChange<0?0:lastChange+MIN_SWITCH_MS);
     }
     /** Future event source must invoke this watchdog even when no events arrive. */
     public Decision tick(long now){

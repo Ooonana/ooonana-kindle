@@ -28,6 +28,14 @@ public final class ForegroundCoordinator {
         if(!ownerGrant){dispatch(planner.stop());return;}
         dispatch(planner.observe(now,eventTime,pkg,desired,sourceAuthorized,awake));
     }
+    public synchronized void orderedEvent(long now,long eventTime,String pkg,Policy desired,boolean sourceAuthorized,boolean awake,boolean ownerGrant){
+        if(blocked)return;
+        if(!ownerGrant){dispatch(planner.stop());return;}
+        dispatch(planner.observeOrdered(now,eventTime,pkg,desired,sourceAuthorized,awake));
+    }
+    public synchronized boolean holding(){return !blocked&&planner.holding();}
+    public synchronized boolean writing(){return !blocked&&planner.writing();}
+    public synchronized long nextEvaluation(){return blocked?-1:planner.nextEvaluation();}
     public synchronized void tick(long now,boolean ownerGrant){if(!blocked)dispatch(ownerGrant?planner.tick(now):planner.stop());}
     public synchronized void uncertain(){if(!blocked)dispatch(planner.uncertain());}
     public synchronized void revoke(){if(!blocked)dispatch(planner.stop());}

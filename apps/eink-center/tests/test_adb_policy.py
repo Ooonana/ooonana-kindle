@@ -187,3 +187,16 @@ class ManifestContract(unittest.TestCase):
         self.assertIn("public void unregister(){listener=null;close();}",port)
         runtime=(helper/"PlatformRuntime.java").read_text()
         self.assertIn("cancelOutstanding();events.stop()",runtime)
+
+    def test_ordered_reading_watch_remains_gated(self):
+        base=Path(__file__).resolve().parents[1]
+        helper=base/"service-candidate/src/org/ooonana/eink/backend"
+        port=(helper/"PlatformBinderPort.java").read_text()
+        self.assertIn("ORDERED_FOCUS_APPROVED=false;",port)
+        self.assertIn("control.v2",port)
+        self.assertIn("events.v2",(helper/"PlatformBinderReceiver.java").read_text())
+        events=(helper/"PlatformEvents.java").read_text()
+        self.assertIn("watch.accept(sequence,request,time",events)
+        self.assertIn("port.requestFocus(epoch,ticket)",events)
+        self.assertIn("deliveredSequence==watch.sequence()",events)
+        self.assertIn("enableAutomation&&!port.orderedFocusApproved()",events)

@@ -3,6 +3,9 @@
 package org.ooonana.launcher;
 
 import java.util.*;
+import java.io.*;
+import java.nio.file.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import static org.ooonana.launcher.LauncherModel.*;
 
 public final class LauncherModelTest {
@@ -11,7 +14,7 @@ public final class LauncherModelTest {
         checks++; if (!condition) throw new AssertionError(message);
     }
     private static List<String> ids(String... values) { return Arrays.asList(values); }
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         App a = new App("a/Main", "Reader");
         App b = new App("b/Main", "Books");
         App c = new App("a/Other", "reader");
@@ -72,6 +75,66 @@ public final class LauncherModelTest {
         check(!withinInputLimit(Long.MAX_VALUE, 1) && !withinInputLimit(0, -1), "stream overflow");
         check(monogram(" reader").equals("R") && monogram("").equals("?"), "monogram");
         check(monogram("한글").equals("한"), "unicode glyph");
+        check(!generation.publish(second, true, false), "stale callback");
+        int fresh = generation.next();
+        check(generation.publish(fresh, true, false), "resumed current callback");
+        check(!generation.publish(fresh, false, false), "stopped callback");
+        check(!generation.publish(fresh, true, true), "destroyed callback");
+        check(Arrays.equals(wallpaperRect(200,100,100,100,false), new float[]{0,25,100,75}), "fit");
+        check(Arrays.equals(wallpaperRect(200,100,100,100,true), new float[]{-50,0,150,100}), "crop");
+        check(Arrays.equals(wallpaperRect(100,200,100,100,true), new float[]{0,-50,100,150}), "portrait crop");
+        check(Arrays.equals(wallpaperRect(0,200,100,100,false), new float[4]), "invalid geometry");
+        int[][] expected = {{1,0,0,1},{-1,0,0,1},{-1,0,0,-1},{1,0,0,-1},
+                            {0,1,1,0},{0,-1,1,0},{0,-1,-1,0},{0,1,-1,0}};
+        for(int o=1;o<=8;o++) {
+            float[] m=orientationMatrix(o);
+            int[] e=expected[o-1];
+            check(m[0]==e[0] && m[1]==e[1] && m[3]==e[2] && m[4]==e[3], "orientation transform "+o);
+            byte[] tiff={'I','I',42,0,8,0,0,0,1,0,18,1,3,0,1,0,0,0,(byte)o,0,0,0,0,0,0,0};
+            check(ImageOrientation.tiff(tiff,0)==o, "little-endian EXIF "+o);
+            byte[] big={'M','M',0,42,0,0,0,8,0,1,1,18,0,3,0,0,0,1,0,(byte)o,0,0,0,0,0,0};
+            check(ImageOrientation.tiff(big,0)==o, "big-endian EXIF "+o);
+        }
+        check(ImageOrientation.tiff(new byte[]{'I','I',42,0,-1,-1,-1,-1},0)==1, "malformed offset");
+        File dir=Files.createTempDirectory("launcher-fixture").toFile();
+        try {
+            File stale=new File(dir,"wallpaper-import-old.tmp"), other=new File(dir,"unrelated.tmp");
+            Files.write(stale.toPath(),new byte[]{1}); Files.write(other.toPath(),new byte[]{2});
+            ImportScratch.cleanup(dir);
+            check(!stale.exists() && other.exists(), "scratch cleanup limited to import files");
+            byte[] tiff={'I','I',42,0,8,0,0,0,1,0,18,1,3,0,1,0,0,0,6,0,0,0,0,0,0,0};
+            File image=new File(dir,"image.fixture");
+            try(DataOutputStream out=new DataOutputStream(new FileOutputStream(image))) {
+                out.writeShort(0xffd8); out.writeShort(0xffe1); out.writeShort(tiff.length+8);
+                out.write(new byte[]{'E','x','i','f',0,0}); out.write(tiff); out.writeShort(0xffd9);
+            }
+            check(ImageOrientation.read(image,"image/jpeg")==6, "JPEG EXIF container");
+            try(DataOutputStream out=new DataOutputStream(new FileOutputStream(image))) {
+                out.writeLong(0x89504e470d0a1a0aL); out.writeInt(tiff.length); out.writeInt(0x65584966);
+                out.write(tiff); out.writeInt(0);
+            }
+            check(ImageOrientation.read(image,"image/png")==6, "PNG eXIf container");
+            try(DataOutputStream out=new DataOutputStream(new FileOutputStream(image))) {
+                out.writeInt(0x52494646); out.writeInt(Integer.reverseBytes(12+tiff.length));
+                out.writeInt(0x57454250); out.writeInt(0x45584946);
+                out.writeInt(Integer.reverseBytes(tiff.length)); out.write(tiff);
+            }
+            check(ImageOrientation.read(image,"image/webp")==6, "WebP EXIF container");
+            AtomicBoolean valid=new AtomicBoolean(true);
+            ImportScratch.check(valid::get);
+            valid.set(false);
+            boolean cancelled=false;
+            try { ImportScratch.check(valid::get); } catch(InterruptedIOException e) { cancelled=true; }
+            check(cancelled,"invalid generation cancels import");
+            Thread.currentThread().interrupt();
+            cancelled=false;
+            try { ImportScratch.check(() -> true); } catch(InterruptedIOException e) { cancelled=true; }
+            finally { Thread.interrupted(); }
+            check(cancelled,"interrupt cancels import");
+        } finally {
+            for(File f:dir.listFiles()) Files.deleteIfExists(f.toPath());
+            Files.deleteIfExists(dir.toPath());
+        }
         System.out.println(checks + " launcher model/UI state checks passed");
     }
 }

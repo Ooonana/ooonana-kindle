@@ -9,12 +9,14 @@ default selection, database access, or integration authorization.
 ## Canonical library and wallpaper
 
 Reader Hub (org.ooonana.readerhub/.MainActivity) owns books, recent history and
-document grants. The launcher only sends an explicit MAIN/LAUNCHER launch without
-extras; absent Hub is shown as unavailable. No duplicate book picker, provider
-metadata or reader dispatch. Old draft book metadata/grants are retired locally,
-not transferred. Wallpaper is launcher-local: a user-selected JPEG, PNG or WebP
+document grants. The launcher checks and sends explicit SHOW_RECENTS without
+extras or data, falling back to MAIN/LAUNCHER; absent Hub is shown as unavailable.
+No duplicate book picker, provider metadata or reader dispatch. Remaining legacy
+records and grants are preserved locally, not transferred or deleted. Wallpaper is launcher-local: a user-selected JPEG, PNG or WebP
 document is read once through the transient read grant, checked, sampled and
-atomically copied to private storage. It is not a system wallpaper.
+EXIF-normalized and atomically copied to private storage. Center crop and fit are
+rendered directly without allocating a screen-sized bitmap. It is not a system
+wallpaper. Interrupted scratch is cleaned before the next load/import.
 
 Package queries and wallpaper I/O run on one lifecycle-controlled worker.
 Generated monochrome letter glyphs replace arbitrary package image decoding;

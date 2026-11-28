@@ -7,6 +7,8 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Matrix;
+import java.util.function.BooleanSupplier;
 import android.net.Uri;
 import android.os.Process;
 import android.provider.DocumentsContract;
@@ -20,10 +22,12 @@ final class WallpaperStore {
     private static AtomicFile file(Context c) {
         return new AtomicFile(new File(c.getFilesDir(), "wallpaper.jpg"));
     }
-    private static void interrupted() throws InterruptedIOException {
-        if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("cancelled");
+    static Bitmap importImage(Context c, Uri uri, BooleanSupplier current) throws IOException {
+        synchronized (LOCK) { return importLocked(c, uri, current); }
     }
-    static Bitmap importImage(Context c, Uri uri) throws IOException {
+    private static Bitmap importLocked(Context c, Uri uri, BooleanSupplier current) throws IOException {
+        ImportScratch.check(current);
+        ImportScratch.cleanup(c.getCacheDir());
         // URI must be a real SAF document and have a current read grant.
         if (!validDocumentUri(uri.toString()) || !DocumentsContract.isDocumentUri(c, uri)
                 || c.checkUriPermission(uri, Process.myPid(), Process.myUid(),
@@ -42,12 +46,12 @@ final class WallpaperStore {
                 long total = 0;
                 int n;
                 while ((n = in.read(buf)) != -1) {
-                    interrupted();
+                    ImportScratch.check(current);
                     if (n == 0 || !withinInputLimit(total, n)) throw new IOException("image input limit");
                     out.write(buf, 0, n); total += n;
                 }
             }
-            interrupted();
+            ImportScratch.check(current);
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
             BitmapFactory.decodeFile(tmp.getPath(), bounds);
@@ -59,14 +63,23 @@ final class WallpaperStore {
             bitmap = BitmapFactory.decodeFile(tmp.getPath(), options);
             if (bitmap == null || !decodedSize(bitmap.getWidth(), bitmap.getHeight(), bitmap.getAllocationByteCount()))
                 throw new IOException("decoded image limit");
+            int orientation = ImageOrientation.read(tmp, declared);
+            ImportScratch.check(current);
+            if (orientation != 1) {
+                Matrix transform = new Matrix(); transform.setValues(orientationMatrix(orientation));
+                Bitmap rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), transform, false);
+                if (rotated != bitmap) { bitmap.recycle(); bitmap = rotated; }
+                if (!decodedSize(bitmap.getWidth(), bitmap.getHeight(), bitmap.getAllocationByteCount()))
+                    throw new IOException("oriented image limit");
+            }
             synchronized (LOCK) {
-                interrupted();
+                ImportScratch.check(current);
                 AtomicFile target = file(c);
                 FileOutputStream output = target.startWrite();
                 try {
                     if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 85, output))
                         throw new IOException("image encoding");
-                    interrupted();
+                    ImportScratch.check(current);
                     target.finishWrite(output);
                     saved = true;
                 } finally {
@@ -79,8 +92,10 @@ final class WallpaperStore {
             tmp.delete();
         }
     }
-    static Bitmap load(Context c) throws IOException {
+    static Bitmap load(Context c, BooleanSupplier current) throws IOException {
         synchronized (LOCK) {
+            ImportScratch.check(current);
+            ImportScratch.cleanup(c.getCacheDir());
             AtomicFile target = file(c);
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
@@ -97,10 +112,11 @@ final class WallpaperStore {
                 if (bitmap != null) bitmap.recycle();
                 throw new IOException("stored image dimensions");
             }
+            try { ImportScratch.check(current); } catch (IOException cancelled) { bitmap.recycle(); throw cancelled; }
             return bitmap;
         }
     }
-    static void remove(Context c) throws IOException {
-        synchronized (LOCK) { interrupted(); file(c).delete(); }
+    static void remove(Context c, BooleanSupplier current) throws IOException {
+        synchronized (LOCK) { ImportScratch.check(current); ImportScratch.cleanup(c.getCacheDir()); file(c).delete(); }
     }
 }

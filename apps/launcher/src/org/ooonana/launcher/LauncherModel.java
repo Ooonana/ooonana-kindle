@@ -31,6 +31,7 @@ public final class LauncherModel {
         private final AtomicInteger value = new AtomicInteger();
         public int next() { return value.incrementAndGet(); }
         public boolean current(int token) { return value.get() == token; }
+        public boolean publish(int token, boolean active, boolean destroyed) { return active && !destroyed && current(token); }
     }
     public static final int MAX_IMAGE_EDGE = 16384;
     public static final long MAX_SOURCE_PIXELS = 64L * 1024 * 1024;
@@ -73,6 +74,25 @@ public final class LauncherModel {
         if (name == null || name.trim().isEmpty()) return "?";
         String s = name.trim();
         return new String(Character.toChars(s.codePointAt(0))).toUpperCase(Locale.ROOT);
+    }
+    public static float[] orientationMatrix(int orientation) {
+        switch (orientation) {
+            case 2: return new float[]{-1,0,0, 0,1,0, 0,0,1};
+            case 3: return new float[]{-1,0,0, 0,-1,0, 0,0,1};
+            case 4: return new float[]{1,0,0, 0,-1,0, 0,0,1};
+            case 5: return new float[]{0,1,0, 1,0,0, 0,0,1};
+            case 6: return new float[]{0,-1,0, 1,0,0, 0,0,1};
+            case 7: return new float[]{0,-1,0, -1,0,0, 0,0,1};
+            case 8: return new float[]{0,1,0, -1,0,0, 0,0,1};
+            default: return new float[]{1,0,0, 0,1,0, 0,0,1};
+        }
+    }
+    public static float[] wallpaperRect(int w, int h, int vw, int vh, boolean crop) {
+        if (w <= 0 || h <= 0 || vw <= 0 || vh <= 0) return new float[4];
+        float sx = (float)vw/w, sy = (float)vh/h;
+        float scale = crop ? Math.max(sx,sy) : Math.min(sx,sy);
+        float x = (vw-w*scale)/2, y = (vh-h*scale)/2;
+        return new float[]{x,y,x+w*scale,y+h*scale};
     }
     public static int clamp(int n, int low, int high) { return Math.max(low, Math.min(n, high)); }
     public static int textSize(int n) { return clamp(n, 16, 28); }

@@ -1,6 +1,8 @@
 <!-- SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
      SPDX-License-Identifier: Apache-2.0 -->
-# Phase 6A continuation — HQ review of PR 24
+# Phase 6A continuation — historical second revision
+
+Superseded by compilation-contract.md. Earlier automatic legacy retirement has been removed; remaining records and grants are preserved.
 
 ## Baseline evidence
 
@@ -20,7 +22,7 @@ component from discovered launcher activities and sends normal explicit
 MAIN/LAUNCHER with no extras. Missing Hub is a visible unavailable state.
 No shared URI list, document title, provider, broad storage or usage access.
 Removed independent book picker and external reader dispatch; type/extension
-validation and chooser belong to Team 7. Old pre-release stored book entries
+validation and chooser belong to Team 7. At this historical revision, old pre-release stored book entries
 and associated read grants are removed by the worker, not transferred; reselect
 books in the Hub. Existing stock documents and Launcher3Go remain untouched.
 

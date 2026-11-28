@@ -22,16 +22,17 @@ import static org.ooonana.launcher.LauncherModel.*;
 public final class HomeActivity extends Activity {
     private static final String CENTER = "org.ooonana.eink";
     private static final String HUB = "org.ooonana.readerhub/org.ooonana.readerhub.MainActivity";
+    private static final String SHOW_RECENTS = "org.ooonana.readerhub.action.SHOW_RECENTS";
     private static final int PICK_WALLPAPER = 102;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Generation catalogGeneration = new Generation();
     private final Generation wallpaperGeneration = new Generation();
     private Future<?> catalogTask, wallpaperTask;
-    private boolean active, catalogReady, catalogFailed, homeSettings;
+    private boolean active, catalogReady, catalogFailed, homeSettings, hubRecents;
     private volatile boolean destroyed;
     private List<App> otherHomes = Collections.emptyList();
     private Bitmap wallpaper;
-    private boolean wallpaperBusy;
+    private boolean wallpaperBusy, wallpaperLoaded;
     private String wallpaperStatus = "";
     private ScrollView scroll;
     private SharedPreferences prefs;
@@ -56,12 +57,17 @@ public final class HomeActivity extends Activity {
         active = true;
         render();
         refreshApps();
-        if (wallpaper == null && !wallpaperBusy) loadWallpaper();
+        if (!wallpaperLoaded && !wallpaperBusy) loadWallpaper();
     }
     @Override protected void onStop() {
         active = false;
         catalogGeneration.next();
         if (catalogTask != null) catalogTask.cancel(true);
+        if (wallpaperBusy) {
+            wallpaperGeneration.next();
+            if (wallpaperTask != null) wallpaperTask.cancel(true);
+            wallpaperBusy = false; wallpaperLoaded = false;
+        }
         super.onStop();
     }
     @Override protected void onDestroy() {
@@ -100,8 +106,9 @@ public final class HomeActivity extends Activity {
             ActivityInfo ai = ri.activityInfo;
             if (ai == null || !ai.exported || !ai.enabled || !ai.applicationInfo.enabled
                     || getPackageName().equals(ai.packageName)) continue;
-            if (systemOnly && (ai.applicationInfo.flags & (ApplicationInfo.FLAG_SYSTEM
-                    | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) == 0) continue;
+            if (systemOnly && ((ai.applicationInfo.flags & (ApplicationInfo.FLAG_SYSTEM
+                    | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) == 0
+                    || "android".equals(ai.packageName) || "com.android.settings".equals(ai.packageName))) continue;
             ComponentName cn = new ComponentName(ai.packageName, ai.name);
             CharSequence label = ri.loadLabel(getPackageManager());
             String title = label == null ? ai.packageName : label.toString();
@@ -114,20 +121,27 @@ public final class HomeActivity extends Activity {
         if (catalogTask != null) catalogTask.cancel(true);
         catalogTask = worker.submit(() -> {
             try {
-                retireLegacyBooks();
                 List<App> catalog = discover(Intent.CATEGORY_LAUNCHER, false);
                 List<App> homes = discover(Intent.CATEGORY_HOME, true);
                 boolean settings = new Intent(Settings.ACTION_HOME_SETTINGS).resolveActivity(getPackageManager()) != null;
+                boolean recents = false;
+                Intent request = new Intent(SHOW_RECENTS).setPackage("org.ooonana.readerhub");
+                for (ResolveInfo ri : getPackageManager().queryIntentActivities(request, PackageManager.MATCH_DEFAULT_ONLY)) {
+                    ActivityInfo ai = ri.activityInfo;
+                    if (ai != null && ai.exported && ai.enabled && ai.applicationInfo.enabled
+                            && HUB.equals(new ComponentName(ai.packageName, ai.name).flattenToString())) recents = true;
+                }
+                final boolean supportsRecents = recents;
                 runOnUiThread(() -> {
-                    if (!active || destroyed || !catalogGeneration.current(token)) return;
-                    apps = catalog; otherHomes = homes; homeSettings = settings;
+                    if (!catalogGeneration.publish(token, active, destroyed)) return;
+                    apps = catalog; otherHomes = homes; homeSettings = settings; hubRecents = supportsRecents;
                     catalogReady = true; catalogFailed = false;
                     updateCatalogViews();
                 });
             } catch (CancellationException ignored) {
             } catch (RuntimeException ex) {
                 runOnUiThread(() -> {
-                    if (!active || destroyed || !catalogGeneration.current(token)) return;
+                    if (!catalogGeneration.publish(token, active, destroyed)) return;
                     catalogFailed = true;
                     updateCatalogViews();
                 });
@@ -140,25 +154,11 @@ public final class HomeActivity extends Activity {
             drawResults();
         else render();
     }
-    private void retireLegacyBooks() {
-        // Draft-to-draft migration only. Do not transfer grants or metadata to another app.
-        if (prefs.getBoolean("hub_only_v1", false)) return;
-        SharedPreferences.Editor edit = prefs.edit();
-        for (String id : read("books")) {
-            Uri uri = Uri.parse(id);
-            if ("content".equals(uri.getScheme())) {
-                try { getContentResolver().releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION); }
-                catch (SecurityException | IllegalArgumentException ignored) { }
-            }
-            edit.remove("title:" + id);
-        }
-        edit.remove("books").putBoolean("hub_only_v1", true).apply();
-    }
     private List<String> read(String key) {
         List<String> result = new ArrayList<>();
         try {
             JSONArray a = new JSONArray(prefs.getString(key, "[]"));
-            int cap = key.equals("favorites") ? MAX_FAVORITES : key.equals("books") ? MAX_BOOKS : MAX_RECENT;
+            int cap = key.equals("favorites") ? MAX_FAVORITES : MAX_RECENT;
             for (int i = 0; i < Math.min(a.length(), cap); i++) {
                 String value = a.optString(i, "");
                 if (!value.isEmpty() && !result.contains(value)) result.add(value);
@@ -200,7 +200,7 @@ public final class HomeActivity extends Activity {
         bg.addState(new int[]{android.R.attr.state_focused}, focus);
         bg.addState(new int[]{android.R.attr.state_pressed}, focus);
         bg.addState(new int[]{}, border(paper));
-        v.setBackground(bg); v.setOnClickListener(w -> click.run());
+        v.setBackground(bg); v.setStateListAnimator(null); v.setElevation(0); v.setOnClickListener(w -> click.run());
         return v;
     }
     private void add(LinearLayout parent, View child) {
@@ -226,7 +226,7 @@ public final class HomeActivity extends Activity {
         columns = Math.min(columns(prefs.getInt("columns", 2)), Math.max(1, width / 130));
         results = null;
         scroll = new ScrollView(this);
-        scroll.setFillViewport(true); applyWallpaper();
+        scroll.setFillViewport(true); scroll.setScrollbarFadingEnabled(false); applyWallpaper();
         root = vertical(); root.setPadding(dp(12), dp(8), dp(12), dp(8));
         root.setFocusableInTouchMode(true);
         scroll.addView(root); setContentView(scroll); root.requestFocus();
@@ -243,7 +243,7 @@ public final class HomeActivity extends Activity {
     private void home() {
         add(root, button("All apps", () -> go(Screen.APPS)));
         App hub = findApp(HUB);
-        if (hub != null) add(root, button("Library & recent books", () -> launch(hub)));
+        if (hub != null) add(root, button("Library & recent books", this::openHub));
         else add(root, text(catalogReady ? "Reader Hub not installed." : "Loading library availability…", textSize));
         add(root, button("E Ink Center", () -> openPackage(CENTER)));
         add(root, button("Settings & shortcuts", () -> go(Screen.SETTINGS)));
@@ -301,6 +301,7 @@ public final class HomeActivity extends Activity {
             tile.setEllipsize(android.text.TextUtils.TruncateAt.END);
             // Generated text glyphs avoid loading arbitrary unbounded package artwork.
             TextView glyph = text(monogram(app.label), iconSize);
+            glyph.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             glyph.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, iconSize); glyph.setGravity(Gravity.CENTER); glyph.setBackgroundColor(paper);
             tile.setContentDescription(app.label + (favoriteIds.contains(app.id) ? ", favorite" : ""));
             LinearLayout cell = vertical();
@@ -336,14 +337,23 @@ public final class HomeActivity extends Activity {
                 .setComponent(component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         if (open(i)) write("recent", touch(read("recent"), app.id, MAX_RECENT));
     }
-    private boolean open(Intent i) {
-        try {
-            startActivity(i);
-            return true;
-        } catch (ActivityNotFoundException | SecurityException ex) {
-            toast("Not available on this system.");
-            return false;
+    private void openHub() {
+        App hub = findApp(HUB);
+        if (hub == null) { toast("Reader Hub unavailable."); return; }
+        if (hubRecents && tryOpen(new Intent(SHOW_RECENTS)
+                .setComponent(ComponentName.unflattenFromString(HUB))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) {
+            write("recent", touch(read("recent"), hub.id, MAX_RECENT)); return;
         }
+        launch(hub);
+    }
+    private boolean tryOpen(Intent i) {
+        try { startActivity(i); return true; }
+        catch (ActivityNotFoundException | SecurityException ex) { return false; }
+    }
+    private boolean open(Intent i) {
+        if (tryOpen(i)) return true;
+        toast("Not available on this system."); return false;
     }
     private void openPackage(String pkg) {
         for (App app : apps) {
@@ -363,6 +373,7 @@ public final class HomeActivity extends Activity {
         add(root, button("Static background: " + (prefs.getInt("background", 0) == 1 ? "Gray" : "Plain"), () -> change("background", prefs.getInt("background", 0) == 1 ? 0 : 1)));
         add(root, button("Choose image wallpaper", this::pickWallpaper));
         add(root, button("Remove image wallpaper", this::removeWallpaper));
+        add(root, button("Wallpaper: " + (prefs.getBoolean("crop", true) ? "Center crop" : "Fit"), () -> toggleCrop()));
         if (!wallpaperStatus.isEmpty()) add(root, text(wallpaperStatus, textSize));
         add(root, button("Font: " + font, () -> toggle("serif")));
         add(root, button("Android settings", () -> open(new Intent(Settings.ACTION_SETTINGS))));
@@ -370,7 +381,8 @@ public final class HomeActivity extends Activity {
         if (homeSettings) add(root, button("Choose default Home app", () -> open(new Intent(Settings.ACTION_HOME_SETTINGS))));
         else add(root, text(catalogReady ? "Home settings unavailable; check Android settings." : "Checking Home settings…", textSize));
         for (App candidate : otherHomes) {
-            add(root, text("System Home: " + candidate.label + "\n" + candidate.id, textSize));
+            add(root, button("Open system Home: " + candidate.label, () -> openAlternate(candidate)));
+            add(root, text(candidate.id + " — opens once; does not change default.", textSize));
         }
         if (catalogReady && otherHomes.isEmpty()) add(root, text("No alternate system Home discovered.", textSize));
         add(root, button("Files", () -> openPackage("com.android.documentsui")));
@@ -378,21 +390,28 @@ public final class HomeActivity extends Activity {
 
         add(root, text("Home app selection uses Android settings. The original launcher is not changed.", textSize));
     }
+    private void toggleCrop() { prefs.edit().putBoolean("crop", !prefs.getBoolean("crop", true)).apply(); render(); }
+    private void openAlternate(App candidate) {
+        if (!otherHomes.contains(candidate)) return;
+        ComponentName component = ComponentName.unflattenFromString(candidate.id);
+        if (component == null || getPackageName().equals(component.getPackageName())) return;
+        if (!tryOpen(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                .setComponent(component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) {
+            toast("System Home unavailable. Choose Home in Android settings.");
+            open(new Intent(homeSettings ? Settings.ACTION_HOME_SETTINGS : Settings.ACTION_SETTINGS));
+        }
+    }
     private void books() {
         // Old saved screen from the first draft routes to the canonical library.
         add(root, text("Reader Hub owns the library and recent books.", textSize));
         App hub = findApp(HUB);
-        if (hub != null) add(root, button("Open Reader Hub", () -> launch(hub)));
+        if (hub != null) add(root, button("Open Reader Hub", this::openHub));
         else add(root, text("Reader Hub unavailable.", textSize));
     }
     private void applyWallpaper() {
         if (scroll == null) return;
         if (state.screen == Screen.HOME && wallpaper != null) {
-            BitmapDrawable image = new BitmapDrawable(getResources(), wallpaper);
-            image.setGravity(Gravity.FILL);
-            ColorMatrix m = new ColorMatrix(); m.setSaturation(0);
-            image.setColorFilter(new ColorMatrixColorFilter(m));
-            scroll.setBackground(image);
+            scroll.setBackground(new WallpaperDrawable(wallpaper, background, prefs.getBoolean("crop", true)));
         } else scroll.setBackgroundColor(background);
     }
     private void pickWallpaper() {
@@ -411,13 +430,13 @@ public final class HomeActivity extends Activity {
         if (!validDocumentUri(uri.toString()) || (data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0) {
             toast("Choose a readable image document."); return;
         }
-        runWallpaperJob(() -> WallpaperStore.importImage(this, uri));
+        runWallpaperJob(token -> WallpaperStore.importImage(this, uri, () -> wallpaperGeneration.current(token)));
     }
-    private interface WallpaperJob { Bitmap work() throws Exception; }
-    private void loadWallpaper() { runWallpaperJob(() -> WallpaperStore.load(this)); }
+    private interface WallpaperJob { Bitmap work(int token) throws Exception; }
+    private void loadWallpaper() { runWallpaperJob(token -> WallpaperStore.load(this, () -> wallpaperGeneration.current(token))); }
     private void removeWallpaper() {
         if (wallpaperBusy) { toast("Wallpaper operation in progress."); return; }
-        runWallpaperJob(() -> { WallpaperStore.remove(this); return null; });
+        runWallpaperJob(token -> { WallpaperStore.remove(this, () -> wallpaperGeneration.current(token)); return null; });
     }
     private void runWallpaperJob(WallpaperJob job) {
         final int token = wallpaperGeneration.next();
@@ -426,7 +445,7 @@ public final class HomeActivity extends Activity {
         wallpaperTask = worker.submit(() -> {
             Bitmap bitmap = null;
             String error = "";
-            try { bitmap = job.work(); }
+            try { bitmap = job.work(token); }
             catch (Exception | OutOfMemoryError ex) { error = "Wallpaper unavailable; previous image retained."; }
             final Bitmap result = bitmap;
             final String status = error;
@@ -437,7 +456,7 @@ public final class HomeActivity extends Activity {
                 }
                 wallpaperBusy = false;
                 wallpaperStatus = status;
-                if (status.isEmpty()) wallpaper = result;
+                if (status.isEmpty()) { wallpaper = result; wallpaperLoaded = true; }
                 if (active) {
                     applyWallpaper();
                     if (state.screen == Screen.SETTINGS) render();

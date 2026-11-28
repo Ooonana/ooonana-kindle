@@ -17,7 +17,7 @@ class LauncherTests(unittest.TestCase):
     def test_model_and_ui_state(self):
         with tempfile.TemporaryDirectory(prefix="launcher-host-") as out:
             subprocess.run(["javac", "--release", "8", "-encoding", "UTF-8", "-d", out,
-                            str(SRC / "LauncherModel.java"),
+                            str(SRC / "LauncherModel.java"), str(SRC / "ImageOrientation.java"), str(SRC / "ImportScratch.java"),
                             str(ROOT / "tests/LauncherModelTest.java")], check=True, timeout=25)
             subprocess.run(["java", "-cp", out, "org.ooonana.launcher.LauncherModelTest"],
                            check=True, timeout=15)
@@ -67,17 +67,22 @@ class LauncherTests(unittest.TestCase):
                           "UsageStatsManager", "AccessibilityService", "Settings.Secure",
                           "FLAG_GRANT_WRITE_URI_PERMISSION", "FLAG_GRANT_PREFIX_URI_PERMISSION"):
             self.assertNotIn(forbidden, source)
-        for expected in ("Intent.ACTION_OPEN_DOCUMENT", "releasePersistableUriPermission",
+        for expected in ("Intent.ACTION_OPEN_DOCUMENT", "SHOW_RECENTS",
                          "Intent.FLAG_GRANT_READ_URI_PERMISSION", "org.ooonana.readerhub",
-                         "catalogGeneration.current(token)", "worker.submit",
+                         "catalogGeneration.publish(token, active, destroyed)", "worker.submit",
                          "Settings.ACTION_HOME_SETTINGS", "org.ooonana.eink",
                          "onSaveInstanceState", "onResume", "queryIntentActivities"):
             self.assertIn(expected, source)
-        for absent in ("takePersistableUriPermission", "Intent.ACTION_VIEW", "getActivityIcon", "getLaunchIntentForPackage", "OpenableColumns"):
+        for absent in ("takePersistableUriPermission", "releasePersistableUriPermission", "Intent.ACTION_VIEW", "getActivityIcon", "getLaunchIntentForPackage", "OpenableColumns"):
             self.assertNotIn(absent, source)
+        self.assertIn("org.ooonana.readerhub.action.SHOW_RECENTS", source)
+        self.assertIn("Intent.CATEGORY_HOME", source)
+        self.assertIn("ApplicationInfo.FLAG_SYSTEM", source)
+        self.assertNotIn("clearPackagePreferredActivities", source)
+        self.assertNotIn("setComponentEnabledSetting", source)
         wallpaper = (SRC / "WallpaperStore.java").read_text()
         for expected in ("DocumentsContract.isDocumentUri", "checkUriPermission", "imageTypesMatch",
-                         "withinInputLimit", "inJustDecodeBounds", "imageSample", "decodedSize", "AtomicFile", "failWrite"):
+                         "withinInputLimit", "inJustDecodeBounds", "imageSample", "decodedSize", "AtomicFile", "failWrite", "ImageOrientation.read", "ImportScratch.cleanup", "ImportScratch.check"):
             self.assertIn(expected, wallpaper)
         self.assertNotIn("takePersistableUriPermission", wallpaper)
         self.assertNotIn("FLAG_GRANT_WRITE_URI_PERMISSION", wallpaper)

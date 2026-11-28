@@ -199,8 +199,11 @@ def main():
         if len(args.files) != expected:
             raise ValueError("wrong number of input files")
         inputs = [json.loads(x.read_text()) for x in args.files]
-        print(json.dumps({"standby": standby, "standby-compare": standby_comparison, "launch": launch_comparison,
-                          "memory": memory_budget}[args.mode](*inputs), indent=2, allow_nan=False))
+        result = {"standby": standby, "standby-compare": standby_comparison,
+                  "launch": launch_comparison, "memory": memory_budget}[args.mode](*inputs)
+        print(json.dumps({"analysis": result, "exploratory_only": True,
+                          "evidence_bytes_verified": False, "release_approved": False},
+                         indent=2, allow_nan=False))
     except (ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
         p.exit(1, "campaign refused: " + str(exc) + "\n")
 

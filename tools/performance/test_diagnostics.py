@@ -3,6 +3,12 @@
 """Synthetic fixtures only: never contact ADB or a device."""
 import unittest
 import sys
+import hashlib
+import json
+import tempfile
+import uuid
+from pathlib import Path
+import evidence as e
 import campaign as c
 from unittest.mock import patch
 import diagnostics as d
@@ -216,6 +222,197 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(r["launcher"]["status"], "within")
         self.assertEqual(r["persistent_services"]["status"], "exceeds")
         self.assertEqual(r["lightweight_reader"]["status"], "insufficient")
+
+
+class EvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.store = self.root / "store"
+        self.store.mkdir()
+        self.schedule_file = self.root / "schedule.json"
+        self.ledger_file = self.root / "ledger.json"
+        self.token = str(uuid.UUID(int=900, version=4))
+        self.campaign = str(uuid.UUID(int=901, version=4))
+
+    def uid(self, n):
+        return str(uuid.UUID(int=n, version=4))
+
+    def raw(self, data):
+        return json.dumps(data, sort_keys=True).encode()
+
+    def put(self, data):
+        raw = data if isinstance(data, bytes) else self.raw(data)
+        sha = hashlib.sha256(raw).hexdigest()
+        (self.store / sha).write_bytes(raw)
+        return sha
+
+    def plan(self, mode):
+        self.mode = mode
+        self.builds = {"baseline": "a"*64, "candidate": "b"*64}
+        if mode == "memory":
+            self.builds.pop("baseline")
+        self.conditions = {"workload": "fixture", "app_sha256": "c"*64, "data_state": "fixed",
+                           "launch_state": "warm", "frontlight": 0, "radio_state": "off",
+                           "thermal_band": "same", "battery_band": "same", "settle_ms": 1000}
+        count = {"launch": 10, "standby-compare": 6, "memory": 5}[mode]
+        self.planned = []
+        for i in range(count):
+            arm = "candidate" if mode == "memory" else ("baseline","candidate","candidate","baseline")[i%4]
+            row = {"trial_id": self.uid(i+1), "arm": arm}
+            if mode == "standby-compare":
+                row["endpoint_ids"] = [self.uid(100+2*i), self.uid(101+2*i)]
+            if mode == "memory":
+                row["group"] = "launcher"
+            self.planned.append(row)
+        self.schedule = {"schema":1, "campaign_id":self.campaign, "mode":mode,
+                         "device_token":self.token, "builds":self.builds,
+                         "conditions":self.conditions, "trials":self.planned}
+        self.schedule_sha = hashlib.sha256(self.raw(self.schedule)).hexdigest()
+        self.schedule_file.write_bytes(self.raw(self.schedule))
+        self.receipts = [self.receipt(i, plan) for i,plan in enumerate(self.planned)]
+
+    def receipt(self, i, plan):
+        arm = plan["arm"]
+        begin = 10000 + i*30000000
+        end = begin + 28800100 if self.mode == "standby-compare" else begin + 2000
+        epoch = "1" if self.mode == "standby-compare" else "d"*64
+        receipt = dict(plan, schema=1, campaign_id=self.campaign, schedule_sha256=self.schedule_sha,
+                       device_token=self.token, build_sha256=self.builds[arm], conditions=self.conditions,
+                       status="ok", interval={"epoch":epoch, "start_ms":begin, "end_ms":end})
+        if self.mode == "standby-compare":
+            a = {"schema":1, "source":"api27-offline-endpoint", "device_token":self.token,
+                 "build_sha256":self.builds[arm], "device":"pw3", "sdk":27, "boot_count":1,
+                 "charge_uah":200000, "plugged":0, "status":3, "elapsed_before_ms":begin,
+                 "elapsed_after_ms":begin+10, "uptime_ms":1000+i*1100000}
+            b = dict(a, elapsed_before_ms=end-10, elapsed_after_ms=end,
+                     uptime_ms=a["uptime_ms"]+1000000, charge_uah=184000)
+            raw = self.put(("independent fixture "+str(i)).encode())
+            proof = {"method":"continuous-independent-power-isolation", "all_charge_paths_isolated":True,
+                     "no_cable_or_wireless_power":True, "complete_interval":True,
+                     "local_evidence_sha256":raw, "device_token":self.token,
+                     "begin_elapsed_ms":begin, "end_elapsed_ms":end}
+            receipt["evidence"] = {"begin":self.put(a), "end":self.put(b),
+                                   "isolation":self.put(proof), "isolation_record":raw}
+        elif self.mode == "launch":
+            receipt["evidence"] = {"capture":self.put({"identity":"e"*64, "boot_epoch":epoch,
+                                     "active_test":True, "valid_timing":True,
+                                     "total_ms":100+i%2, "wait_ms":200+i})}
+        else:
+            receipt["evidence"] = {"capture":self.put({"group":plan["group"], "boot_epoch":epoch,
+                                                      "pss_kib":24000+i})}
+        return receipt
+
+    def fail(self, i, status):
+        row = self.receipts[i]
+        row["status"] = status
+        row["interval"] = None
+        row["evidence"] = {"failure":self.put({"trial_id":row["trial_id"], "status":status,
+                                              "reason":"synthetic failure retained"})}
+
+    def verify(self, modify=None):
+        ledger = {"schema":1, "campaign_id":self.campaign, "schedule_sha256":self.schedule_sha,
+                  "receipts":[{"trial_id":r["trial_id"], "receipt_sha256":self.put(r)} for r in self.receipts]}
+        if modify:
+            modify(ledger)
+        raw = self.raw(ledger)
+        self.ledger_file.write_bytes(raw)
+        return e.verify(self.schedule_file,self.schedule_sha,self.ledger_file,
+                        hashlib.sha256(raw).hexdigest(),self.store)
+
+    def test_verified_launch_and_failed_attempt(self):
+        self.plan("launch")
+        out = self.verify()
+        self.assertTrue(out["evidence_bytes_verified"])
+        self.assertEqual(out["verified_unique_files"],20)
+        self.assertTrue(out["analysis"]["within_proposed_guardrails"])
+        self.assertFalse(out["release_approved"])
+        self.fail(2,"timeout")
+        self.fail(3,"not_started")
+        out = self.verify()
+        self.assertEqual(out["failed_or_unstarted_attempts"],2)
+        self.assertEqual(len(out["attempts"]),10)
+        self.assertEqual(out["attempts"][2]["status"],"timeout")
+        self.assertEqual(out["attempts"][3]["status"],"not_started")
+        self.assertFalse(out["analysis"]["within_proposed_guardrails"])
+
+    def test_missing_reordered_and_duplicate_attempts(self):
+        self.plan("launch")
+        for change in (lambda l:l["receipts"].pop(),
+                       lambda l:l["receipts"].reverse(),
+                       lambda l:l["receipts"].__setitem__(1,l["receipts"][0])):
+            with self.assertRaises(ValueError):
+                self.verify(change)
+
+    def test_duplicate_receipt_and_capture(self):
+        self.plan("launch")
+        def reuse(ledger):
+            ledger["receipts"][1]["receipt_sha256"] = ledger["receipts"][0]["receipt_sha256"]
+        with self.assertRaisesRegex(ValueError,"duplicate"):
+            self.verify(reuse)
+        self.receipts[3]["evidence"] = self.receipts[0]["evidence"]
+        with self.assertRaisesRegex(ValueError,"duplicate"):
+            self.verify()
+
+    def test_hash_mismatch_and_missing_blob(self):
+        self.plan("launch")
+        path = self.store / self.receipts[0]["evidence"]["capture"]
+        path.write_bytes(b"tampered")
+        with self.assertRaisesRegex(ValueError,"SHA-256 mismatch"):
+            self.verify()
+        path.unlink()
+        with self.assertRaises(OSError):
+            self.verify()
+
+    def test_schedule_pin_and_symlink(self):
+        self.plan("launch")
+        self.schedule_file.write_bytes(b"{}")
+        with self.assertRaisesRegex(ValueError,"SHA-256 mismatch"):
+            self.verify()
+        self.schedule_file.write_bytes(self.raw(self.schedule))
+        path = self.store / self.receipts[0]["evidence"]["capture"]
+        other = self.root / "original"
+        path.rename(other)
+        path.symlink_to(other)
+        with self.assertRaises(OSError):
+            self.verify()
+
+    def test_standby_overlap_and_isolation_bytes(self):
+        self.plan("standby-compare")
+        self.assertTrue(self.verify()["analysis"]["within_proposed_guardrails"])
+        self.receipts[3]["interval"] = dict(self.receipts[0]["interval"])
+        with self.assertRaisesRegex(ValueError,"overlapping"):
+            self.verify()
+        self.receipts[3] = self.receipt(3,self.planned[3])
+        path = self.store / self.receipts[0]["evidence"]["isolation_record"]
+        path.write_bytes(b"incorrect isolation record")
+        with self.assertRaisesRegex(ValueError,"SHA-256 mismatch"):
+            self.verify()
+
+    def test_endpoint_identity_and_raw_receipt_binding(self):
+        self.plan("standby-compare")
+        self.receipts[3]["endpoint_ids"] = self.receipts[0]["endpoint_ids"]
+        with self.assertRaisesRegex(ValueError,"endpoint ID mismatch"):
+            self.verify()
+        self.receipts[3] = self.receipt(3,self.planned[3])
+        self.receipts[3]["evidence"]["begin"] = self.receipts[0]["evidence"]["begin"]
+        with self.assertRaisesRegex(ValueError,"duplicate"):
+            self.verify()
+
+    def test_verified_memory_failure_retained(self):
+        self.plan("memory")
+        out = self.verify()
+        self.assertEqual(out["analysis"]["budgets"]["launcher"]["status"],"within")
+        self.fail(0,"aborted")
+        out = self.verify()
+        self.assertEqual(out["analysis"]["budgets"]["launcher"]["status"],"insufficient")
+        self.assertFalse(out["analysis"]["within_proposed_guardrails"])
+
+    def test_duplicate_json_keys(self):
+        with self.assertRaisesRegex(ValueError,"duplicate JSON key"):
+            e.decode(b'{"status":"timeout","status":"ok"}')
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

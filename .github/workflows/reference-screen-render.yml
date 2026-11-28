@@ -30,6 +30,7 @@ jobs:
             boot/build_launcher.py
             boot/profiles/pw3-5.16.2.1.1.json
             installer/install/install.h
+            device/amazon/pw3/initcheck/BootReport.cpp
             source-lock.json
           sparse-checkout-cone-mode: false
       - name: Reviewed Team 4 independent geometry harness

@@ -35,6 +35,9 @@ public final class LibraryTest {
         store.save(l);check(store.load().size()==Library.MAX);
         Library changed=l.copy();changed.remove(uri(1));store.save(changed);
         check(store.load().size()==Library.MAX-1);check(l.size()==Library.MAX);
+        java.io.File blocked=new java.io.File(dir,"blocked");check(blocked.mkdir());
+        try{new IndexStore(blocked).save(l);throw new AssertionError("replaced directory");}catch(IOException expected){checks++;}
+        check(blocked.isDirectory());check(blocked.delete());check(store.load().size()==Library.MAX-1);
         java.nio.file.Files.write(index.toPath(),new byte[0]);
         try{store.load();throw new AssertionError("empty index");}catch(IOException expected){checks++;}
         check(index.delete());check(dir.delete());

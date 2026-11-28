@@ -4,6 +4,7 @@
 import pathlib
 import subprocess
 import tempfile
+import sys
 import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -22,6 +23,7 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         subprocess.run(["javac", "--release", "8", "-d", temp, str(ROOT / "src/org/ooonana/readerhub/Library.java"), str(ROOT / "src/org/ooonana/readerhub/IndexStore.java"), str(ROOT / "src/org/ooonana/readerhub/ApkEvidence.java"), str(ROOT / "tests/LibraryTest.java")], check=True, timeout=30)
         subprocess.run(["java", "-cp", temp, "org.ooonana.readerhub.LibraryTest"], check=True, timeout=10)
+    subprocess.run([sys.executable, str(ROOT.parents[1] / "docs/ooonana/apps/inspect_apk.py"), "--self-test"], check=True, timeout=10)
     print("Reader Hub manifest contract passed; Android adapter not compiled or executed")
 
 if __name__ == "__main__":

@@ -39,7 +39,7 @@ def check():
              "postDelayed(this" not in producer,"candidate producer remains inhibited and event driven")
     broker=(ROOT/"docs/ooonana/rom/platform-candidate/Pw3PlatformBroker.java").read_text()
     rom.need('private final Port port=null' in broker and 'BACKEND_SIGNER=""' in broker and
-             "Binder.getCallingUid()" in broker and "pkgs.length!=1" in broker and "marker[0]!=acceptedMarker" in broker and
+             "Binder.getCallingUid()" in broker and "pkgs.length!=1" in broker and "delivery.status(state,marker[0]" in broker and
              "port.claimLease(uid,g,n)" in broker and "handler.postDelayed(leaseExpiry,expires-now)" in broker and
              "g!=epoch||n==null||!n.equals(nonce)" in broker and "port.sourceAuthorized(uid,this,g,n)" in broker and
              "reply!=null" not in broker and "PlatformV2Wire.decode" in broker,

@@ -45,7 +45,7 @@ public final class Pw3PlatformBroker extends Service {
     private String nonce;
     private IBinder callback;
     private IBinder.DeathRecipient death;
-    private int acceptedMarker;
+    private RefreshDelivery delivery;
     private FocusOrder focus;
     private final java.util.concurrent.atomic.AtomicInteger queued=new java.util.concurrent.atomic.AtomicInteger();
     private final Runnable sampleTimeout=()->{if(focus!=null&&focus.expired(SystemClock.elapsedRealtime()))closeSession();};
@@ -111,7 +111,7 @@ public final class Pw3PlatformBroker extends Service {
         }
         if(request!=0||id<=lastRequest){closeSession();return;}
         lastRequest=id;request=id;deadline=SystemClock.elapsedRealtime()+10000;
-        acceptedMarker=0;
+        delivery=new RefreshDelivery();
         if(port.refresh(g,id)!=0){closeSession();return;}
         checkRefresh.run();
     }
@@ -169,18 +169,10 @@ public final class Pw3PlatformBroker extends Service {
             if(callback==null||request==0)return;
             if(!authorized(owner,epoch,nonce)||SystemClock.elapsedRealtime()>=deadline){closeSession();return;}
             int[] marker={0};int state=port.status(epoch,request,marker);
-            if(state<0||state>4||state==4){closeSession();return;}
-            if(state==2||state==3){
-                if(marker[0]==0||(acceptedMarker!=0&&marker[0]!=acceptedMarker)){closeSession();return;}
-                if(acceptedMarker==0){
-                    acceptedMarker=marker[0];
-                    if(!send(4,0,0,0,null,false,acceptedMarker,true)){closeSession();return;}
-                }
-                if(state==3){
-                    if(!send(5,0,0,0,null,false,acceptedMarker,true)){closeSession();return;}
-                    request=0;acceptedMarker=0;return;
-                }
-            }
+            int result=delivery==null?-1:delivery.status(state,marker[0],
+                    (code,m,ok)->send(code,0,0,0,null,false,m,ok));
+            if(result<0){closeSession();return;}
+            if(result==1){request=0;delivery=null;return;}
             // Bounded only while an explicit request exists; never foreground polling.
             handler.postDelayed(this,50);
         }
@@ -188,7 +180,7 @@ public final class Pw3PlatformBroker extends Service {
     private void cancel(){
         handler.removeCallbacks(checkRefresh);
         if(port!=null&&request!=0)port.cancel(epoch,request);
-        request=0;acceptedMarker=0;
+        if(delivery!=null)delivery.cancel();delivery=null;request=0;
     }
     private void closeSession(){
         handler.removeCallbacks(sampleTimeout);focus=null;

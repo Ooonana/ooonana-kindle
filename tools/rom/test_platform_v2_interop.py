@@ -60,6 +60,22 @@ public class Interop {
   Parcel badControl=Parcel.obtain();badControl.writeInterfaceToken("org.ooonana.platform.epdc.control.v1");reject(()->PlatformV2Wire.decode(5,badControl,1));
   Parcel trailing=Parcel.obtain();trailing.writeInterfaceToken(PlatformV2Wire.CONTROL);trailing.writeLong(E);trailing.writeString(N);trailing.writeLong(1);trailing.writeInt(2);reject(()->PlatformV2Wire.decode(5,trailing,1));
   Parcel sync=Parcel.obtain();reject(()->PlatformV2Wire.decode(5,sync,0));
+  // Feed actual C++ RefreshTicket receipts through the real broker adapter,
+  // encoder and pinned Java receiver/bridge. No fabricated driver result.
+  java.util.List<String> rows=java.nio.file.Files.readAllLines(java.nio.file.Paths.get(args[0]));
+  Sink nativeSink=new Sink();PlatformBinderReceiver nr=new PlatformBinderReceiver(12345,E,N,nativeSink);
+  check(nativeSink.bridge.request(1,1000,true,true,true,false));RefreshDelivery delivery=new RefreshDelivery();
+  RefreshDelivery.Emit emit=(code,marker,ok)->{try{return deliver(nr,code,event(code,0,0,0,null,false,1,marker,ok));}catch(Exception ex){return false;}};
+  String[] row=rows.get(0).split(" ");check(delivery.status(Integer.parseInt(row[0]),Integer.parseUnsignedInt(row[1]),emit)==0);
+  check(nativeSink.bridge.state()==RefreshCompletion.State.SUBMITTED);
+  row=rows.get(1).split(" ");check(delivery.status(Integer.parseInt(row[0]),Integer.parseUnsignedInt(row[1]),emit)==1);
+  check(nativeSink.bridge.state()==RefreshCompletion.State.COMPLETE);
+  check(nativeSink.bridge.request(2,1000,true,true,true,false));RefreshDelivery stopped=new RefreshDelivery();
+  RefreshDelivery.Emit emit2=(code,marker,ok)->{try{return deliver(nr,code,event(code,0,0,0,null,false,2,marker,ok));}catch(Exception ex){return false;}};
+  row=rows.get(2).split(" ");check(stopped.status(Integer.parseInt(row[0]),Integer.parseUnsignedInt(row[1]),emit2)==0);
+  row=rows.get(3).split(" ");check(stopped.status(Integer.parseInt(row[0]),Integer.parseUnsignedInt(row[1]),emit2)==-1);
+  check(nativeSink.bridge.state()==RefreshCompletion.State.FAILED);
+  stopped.cancel();check(stopped.status(3,2,emit2)==-1&&nativeSink.bridge.state()==RefreshCompletion.State.FAILED);
   System.out.println("V2 INTEROP PASS: actual producer codec + pinned consumer receiver/watch/refresh bridge; synthetic typed Parcel only");
  }
 }"""
@@ -71,7 +87,7 @@ def main():
         def put(path,content):
             f=w/path;f.parent.mkdir(parents=True,exist_ok=True);f.write_text(content);files.append(str(f))
         for path,data in STUBS.items():put(path,data)
-        for name in ("PlatformV2Wire.java","FocusOrder.java"):files.append(str(CANDIDATE/name))
+        for name in ("PlatformV2Wire.java","FocusOrder.java","RefreshDelivery.java"):files.append(str(CANDIDATE/name))
         for name in ("PlatformBinderReceiver","PlatformPort"):
             path=f"apps/eink-center/service-candidate/src/org/ooonana/eink/backend/{name}.java"
             put(f"org/ooonana/eink/backend/{name}.java",subprocess.check_output(["git","show",PIN+":"+path],cwd=ROOT,text=True))
@@ -79,5 +95,25 @@ def main():
             path=f"apps/eink-center/src/org/ooonana/eink/{name}.java"
             put(f"org/ooonana/eink/{name}.java",subprocess.check_output(["git","show",PIN+":"+path],cwd=ROOT,text=True))
         subprocess.run(["javac","--release","8","-d",str(w),*files],check=True)
-        subprocess.run(["java","-cp",str(w),"org.ooonana.eink.backend.Interop"],check=True)
+        # The exact native ticket used by framebuffer.cpp, not a duplicate
+        # refresh state model. Simulate the sole waiter via its public API.
+        native=w/"receipt.cpp"
+        native.write_text(r'''#include "RefreshTicket.h"
+#include <cassert>
+#include <cstdio>
+using namespace ooonana;
+static void emit(RefreshTicket& t){std::printf("%d %u\\n",int(t.state()),t.marker());}
+int main(){
+    RefreshTicket t;assert(t.epoch(7));assert(t.enqueue(7,1,1000,true,false,true));
+    assert(t.accepted(7,1,0xffffffffu,1000,true,true,true,true));emit(t);
+    assert(t.finished(7,1,0xffffffffu,1001,true,false));emit(t);
+    assert(t.enqueue(7,2,1002,true,false,true));assert(t.accepted(7,2,2,1003,true,true,true,true));emit(t);
+    t.cancel();assert(!t.finished(7,2,2,1004,true,false));emit(t);
+}
+'''.replace(r"\\n",r"\n"))
+        exe=w/"receipt"
+        subprocess.run(["c++","-std=c++14","-Wall","-Wextra","-Werror","-I",str(ROOT/"device/amazon/pw3/gralloc"),str(native),"-o",str(exe)],check=True)
+        receipt=w/"receipts.txt"
+        receipt.write_bytes(subprocess.check_output([str(exe)]))
+        subprocess.run(["java","-cp",str(w),"org.ooonana.eink.backend.Interop",str(receipt)],check=True)
 if __name__=="__main__":main()

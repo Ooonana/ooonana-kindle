@@ -12,9 +12,19 @@ import org.ooonana.eink.*;
 public class ActuatorTest {
  static final String N="12345678-1234-1234-1234-123456789abc", B=new String(new char[64]).replace('\0','a');
  static void check(boolean b){if(!b)throw new AssertionError("actuator fixture");}
+ static final String C=B.replace('a','b');
+ // Each field independently changes the canonical identity; synthetic values only.
+ static SerializedActuator.Identity identity(int field){
+  return new SerializedActuator.Identity(field==0?N.replace('8','9'):N,
+    field==1?"org.example.other":"org.example.actuator",field==2?10002:10001,
+    field==3?C:B,field==4?"u:r:other:s0":"u:r:actuator:s0",field==5?C:B,
+    field==6?C:B,field==7?C:B,field==8?C:B,field==9?C:B,field==10?C:B,
+    field==11?C:B,field==12?C:B);
+ }
+ static void reject(Runnable action){try{action.run();}catch(IllegalArgumentException expected){return;}throw new AssertionError("identity accepted");}
  static class Authority implements SerializedActuator.Authority {
-  long time=1000;String binding=B;boolean forward=true;
-  public String currentBinding(){return binding;} public long elapsed(){return time;}
+  long time=1000;SerializedActuator.Identity binding=identity(-1);boolean forward=true;int observations;
+  public SerializedActuator.Identity currentIdentity(){observations++;return binding;} public long elapsed(){return time;}
   public boolean forward(long e,String n){return forward&&e==1&&N.equals(n);}
  }
  static class Store implements SerializedActuator.Journal {
@@ -30,26 +40,41 @@ public class ActuatorTest {
   public void write(Policy.Field f,String x){check(store.r!=null);v[f.ordinal()]=x;writes++;if(onWrite!=null){Runnable r=onWrite;onWrite=null;r.run();}}
  }
  public static void main(String[] args){
+  String full=identity(-1).binding();
+  check(full.equals(identity(-1).binding())&&!full.equals(B));
+  for(int i=0;i<13;i++)check(!full.equals(identity(i).binding()));
+  reject(()->new SerializedActuator.Identity("00000000-0000-0000-0000-000000000000","org.example.actuator",10001,B,"u:r:actuator:s0",B,B,B,B,B,B,B,B));
+  reject(()->new SerializedActuator.Identity(N,"org.example.actuator",10001,B,"u:r:actuator:s0",B,B,B,B,B,B,B,""));
   SessionDeadline d=new SessionDeadline(1,N,1000,901000);
   check(d.retain("org.example.reader",1000,1000));check(d.expiry()==31000);
   check(!d.observe("org.example.reader",true,31000,31000));check(!d.allows(31001));
   SessionDeadline regression=new SessionDeadline(1,N,1000,901000);check(regression.allows(2000));check(!regression.allows(1999));check(!regression.allows(2001));
   SessionDeadline zero=new SessionDeadline(1,N,1000,901000);check(!zero.allows(0));
   Authority a=new Authority();Store j=new Store();Raw p=new Raw();p.store=j;String[] baseline=p.v.clone();
+  SerializedActuator first=new SerializedActuator(a,j,p);
+  check(first.admit(new SessionDeadline(1,N,1000,901000)));check(a.observations==1);
+  check(first.apply(1,N,1,Policy.preset(Policy.Profile.FAST)));check(j.r!=null&&p.writes>0);
+  first.invalidate(2,N);check(!first.apply(1,N,2,Policy.preset(Policy.Profile.FAST))); // pending journal blocks
+  first.invalidate(1,N);a.forward=false;a.time=999999;
+  // Simulated exclusive owner restart: never use the old instance again.
   SerializedActuator act=new SerializedActuator(a,j,p);
-  check(act.admit(new SessionDeadline(1,N,1000,901000)));
-  check(act.apply(1,N,1,Policy.preset(Policy.Profile.FAST)));check(j.r!=null&&p.writes>0);
-  act.invalidate(2,N);check(!act.apply(1,N,2,Policy.preset(Policy.Profile.FAST))); // pending journal blocks
-  act.invalidate(1,N);a.forward=false;a.time=999999;
-  SerializedActuator restarted=new SerializedActuator(a,j,p); // actual journal survives backend/actuator restart
-  check(restarted.recover()&&j.r==null&&java.util.Arrays.equals(baseline,p.v));
-  a.forward=true;a.time=1000;check(act.recover());check(act.admit(new SessionDeadline(1,N,1000,901000)));
+  for(int i=0;i<13;i++){a.binding=identity(i);int writes=p.writes;check(!act.recover()&&j.r!=null&&p.writes==writes);}
+  a.binding=identity(-1);
+  check(act.recover()&&j.r==null&&java.util.Arrays.equals(baseline,p.v));
+  a.forward=true;a.time=1000;check(act.admit(new SessionDeadline(1,N,1000,901000)));
   p.onWrite=()->act.invalidate(1,N);
   check(!act.apply(1,N,1,Policy.preset(Policy.Profile.FAST)));check(j.r!=null);
   check(act.recover()&&java.util.Arrays.equals(baseline,p.v));
   check(act.admit(new SessionDeadline(1,N,1000,901000)));check(act.apply(1,N,1,Policy.preset(Policy.Profile.FAST)));
-  a.binding=null;check(!act.recover()&&j.r!=null);a.binding=B;
+  a.binding=null;check(!act.recover()&&j.r!=null);a.binding=identity(-1);
+  SerializedActuator.Record saved=j.r;j.r=null;
+  check(!act.recover()&&!act.admit(new SessionDeadline(1,N,1000,901000)));j.r=saved;
   j.refuseClear=true;check(!act.recover()&&j.r!=null&&java.util.Arrays.equals(baseline,p.v));j.refuseClear=false;check(act.recover());
+  check(act.admit(new SessionDeadline(1,N,1000,901000)));
+  p.onWrite=()->a.binding=identity(4);
+  check(!act.apply(1,N,1,Policy.preset(Policy.Profile.FAST))&&j.r!=null);
+  int blocked=p.writes;check(!act.recover()&&p.writes==blocked&&j.r!=null);
+  a.binding=identity(-1);check(act.recover()&&java.util.Arrays.equals(baseline,p.v));
   check(act.admit(new SessionDeadline(1,N,1000,901000)));check(act.apply(1,N,1,Policy.preset(Policy.Profile.FAST)));
   p.v[Policy.Field.DIRECT.ordinal()]="7";int count=p.writes;check(!act.recover()&&j.r!=null&&p.writes==count);
   Authority a2=new Authority();Store j2=new Store();Raw p2=new Raw();p2.store=j2;

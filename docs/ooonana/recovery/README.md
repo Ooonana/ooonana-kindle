@@ -1,0 +1,63 @@
+<!-- SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
+     SPDX-License-Identifier: Apache-2.0 -->
+# Phase 8 recovery engineering (draft, not a device procedure)
+
+Base: 0f38b4678ad21669dafe2efdd16a80b1dcb8a8ba. Host-only, no physical acceptance, no new signing keys or private artifact publication.
+
+## Source audit and reuse
+
+- installer/install/install.c: read_state treats unrecognized schema as absent; missing data record with same-size image may be inferred compatible. data=writing permits template recreation; missing data may be recreated. Our advisory gate deliberately stops on ambiguous existing data or interrupted writes.
+- install_system marks writing before output and replaces system.img in place, then marks ready; cleanup follows state durability. This is resumability, not retention of the old system. Preserve a separate original installer/payload pair because successful install removes the copied payload. hand_over requires durable state before allowing Android use of data.
+- installer/install/fatcheck.c checks existing images about to be overwritten for crosslinks; unknown checks may continue upstream. Phase 8 planning instead refuses missing evidence. device/amazon/pw3/preinit/FileMapFormat.h defines 1024 extents; count 1025 is a refusal, not a reason to delete user data. No generic host FIEMAP output is accepted as equivalent to stock FAT mapping. Counts must come from a separately reviewed device-side collector; not yet implemented.
+- boot/profiles/pw3-5.16.2.1.1.json pins machine 4091, stock kernel and function hashes. The back label DP75SDI alone does not identify PW3. Stock root read-only check remains in boot/launcher/helper.c. Neither firmware nor mapping can be proven from manually typed JSON.
+- installer/build_payload.py builds schema 4; boot/build_launcher.py binds installer metadata and launcher receipt. Existing docs/ooonana/baseline/verify.py candidate command checks full build/export/payload/entry receipts, zstd/raw geometry and hashes. tools/cloud/reference-bindings.py handles original embedded helper bindings. Do not substitute Phase 8's lightweight transport check for these.
+- Existing actual C fixtures: installer/install/test_install.py, test_fatcheck.py; installer/unpack/test_unpack.py; tools/preinit-pack/tests/test_file_mapper.c. Our fixtures cover stricter host advisory decisions and conceptual fault cuts, not these C paths.
+
+Error routing: E101 wrong profile, E102 low power, E103 concurrent run, E104 USB, E201 transfer failure, E202 missing offline payload/no Wi-Fi, E203 TLS clock, E302 bad payload, E303 release mismatch, E304 data format, E401 capacity, E402 IO, E403 memory, E404 FAT crosslink. Do not override any check. For E302 retain separate trusted source; for E304 preserve data and investigate; for E404/E402 stop writes and seek storage review. Do not use automatic FAT repair, formatting, defragmentation or delete books to satisfy an estimate.
+
+## Host commands
+
+From repository root, on a permitted standard GitHub runner with reviewed inputs:
+
+    python3 tools/recovery/test_recovery.py -v
+    python3 tools/recovery/recovery.py reference /path/to/offline/documents
+    python3 tools/recovery/recovery.py candidate /path/to/offline/documents \
+      --manifest /path/to/manifest.json --launcher-receipt /path/to/launcher/build-result.json \
+      --manifest-sha256 AUTHENTICATED_HEX --receipt-sha256 AUTHENTICATED_HEX
+    python3 tools/recovery/recovery.py plan /path/to/evidence.json --state /path/to/state
+
+The reference checks original pinned asset bytes. Candidate transport checks exact expected names, lengths, hashes and metadata binding, using existing verification primitives. The data template is embedded, not an additional offline delivery file. Both pin values must be obtained separately through a trusted HQ channel; a package cannot authenticate its own pins. Candidate transport does not parse the embedded ELF, decompress payloads, verify signatures or prove that claimed metadata is true. Actual production signing, raw image checks, binary binding and provenance remain separate gates. Use an immutable/quiescent scratch directory, not a live mounted device; these checks are not race-safe against concurrent file modification. No credentials or device identifiers in repository evidence.
+
+Planning takes operator-collected JSON, not a signed authorization token. Its flags are claims, not measured hardware facts. A zero exit code means REVIEW_ONLY, not permission to install. STOP exits 2; malformed evidence exits nonzero. For first install, the state path must not exist, and the absence must be independently confirmed. For evidence field names and examples see evidence() in test_recovery.py. Minimum free space is intentionally conservative: 64 MiB reserve plus full packed system, staged system and, only if absent, new data. It gives no overwrite/cleanup credit and excludes off-device backup storage. Existing stock free-space and allocation checks still apply; actual staging extents need measurement. Uninstall has no executable operation.
+
+## Proposed transaction / migration contract (not implemented on Kindle)
+
+1. Quiesce Android and verify stock OS entry, identity, power, mappings and exclusive access. Back up stock documents and jailbreak recovery material per owner-approved procedures without exposing private material.
+2. Capture offline Android data.img, system.img, state, matching entry/payload and version/format/app-signing inventory to independent storage. Verify exact byte counts and SHA-256 readback and perform restoration rehearsal on disposable copies. A same-drive copy is not an independent backup. No implicit migration of app data across certificates or incompatible schemas.
+3. Stage candidate alongside old image, verify all bytes and mappings. Require sufficient free space; otherwise stop rather than overwrite. Persist transaction ID and old/new hashes, backup identity and stage status. Recheck identities after interruption.
+4. Persist switch intent and sync files and parent directories before selection. The precise selection protocol must be agreed with Teams 2/3 because FAT is not journaled and current entry expects fixed paths. A rename alone does not establish durable atomic multi-file selection. Never switch bootloader or stock partitions.
+5. Boot only in authorized campaign; accept fresh Android report tied to exact candidate incremental and transaction; confirm apps, documents and stock reboot. If boot fails or selection is ambiguous, preserve both generations and use reviewed rollback. Do not restore stale data over newer data automatically. Application signing mismatches require owner-selected exports and fresh install or supported migration.
+6. Retain previous release and backup until explicit cleanup review. Uninstallation: disable entry only after stock boot and backup checks; remove only verified Android-owned files after explicit review. No wildcard deletion of documents, extensions, jailbreak, or stock partitions. No deletion implementation in this branch.
+
+recover_phase() models seven durable checkpoints. A lost backup, invalid candidate or ambiguous previous system produces STOP_PRESERVE or REVIEW_ROLLBACK; no result authorizes mutation. Unit fault fixtures simulate observation after each boundary, not actual power-cut IO. Need future real FAT fault fixtures with the installer owner, including write/fsync/rename errors, full filesystem, stale/corrupt state, unexpected extents, foreign files, mount/USB races, and power loss during data and system writes.
+
+## Owner / Team interfaces
+
+Team 2: provide exact candidate manifest, launcher receipt, authenticated digest source, full binary and raw-image verification receipt and approved signature policy. Review proposed registry entry for tools/recovery/test_recovery.py in tools/run-tests.py; no registry or workflow change by Team 9 without agreement. No manual build/dispatch or artifact upload. Private artifact retention only after HQ confirms quota, access, retention and source/license requirements; no keys generated here. HQ owns signing keys and revocation/rotation policy; publish independently authenticated expected digest/signature and reject unknown, revoked or rollback-ineligible releases.
+
+Team 3: agree future selection/journal format, raw data compatibility and safe retained-workspace migration; investigate read-only mapping evidence and ext4 identity; no image modification by Team 9. Teams 6/7: owner-selected offline file UI, explicit backup/restore and uninstall review, confirmation showing affected Android paths, no storage writes or silent data reset from UI. Never collect credentials or app secrets into diagnostics.
+
+## English / Korean recovery guidance (planning only)
+
+If Android hangs, the existing docs/install.en.md recommends waiting two minutes for automatic stock recovery, then holding power until the display changes (up to about 40 seconds). This is upstream guidance, not a Team 9 hardware result. Do not repeatedly launch an interrupted upgrade. Reboot to stock, disconnect active Android use, preserve existing files and logs, and request review before any deletion. Keep a separately verified installation pair. Do not reinstall an old jailbreak hotfix or change firmware as part of Android recovery.
+
+Android가 멈추면 기존 안내에 따라 자동 복구를 위해 2분 정도 기다린 뒤 화면이 바뀔 때까지 전원 버튼을 누르십시오(최대 약 40초). 이는 기존 문서의 안내이며 Team 9의 실기기 검증 결과는 아닙니다. 중단된 업데이트를 반복 실행하지 마십시오. 순정 Kindle OS로 돌아온 후 기존 이미지, 문서, 로그를 보존하고 삭제 전에 검토를 요청하십시오. 별도로 검증한 설치 파일을 보관하고, 부트로더·파티션·탈옥 파일은 변경하지 마십시오.
+
+## Acceptance campaign (not authorized yet)
+
+- Host: run all recovery tests through existing common registry after coordination; retain test count and exact commit/run URL. Verify real authenticated offline pair and existing full candidate checks separately.
+- Hardware: owner-approved PW3 exact profile, cold stock boot, jailbreak/library and document inventory; preflight space/extent/battery; clean offline install with network unavailable; stock reboot; baseline Android data/app inventory.
+- Upgrade and rollback: independent backup and restore rehearsal; interrupted download, interrupted system write, data-write interruption on disposable clean data, low power/space and mapping failures; verify refusal and recoverability before retry. Do not intentionally power-cut a populated owner device before disposable-path acceptance.
+- Confirm preserved data after compatible upgrade, explicit refusal of incompatible signing/format, restore recovery, stock reboot and safe uninstall; compare document hashes and verify jailbreak remains functional. Any failed gate blocks stable release. No hardware claim until actual evidence.
+
+Status: initial software and tests; not yet executed on GitHub runner at creation time. No full installation, signing, physical backup/restore or uninstallation implemented.

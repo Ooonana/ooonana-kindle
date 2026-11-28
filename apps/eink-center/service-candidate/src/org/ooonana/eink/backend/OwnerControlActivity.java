@@ -16,6 +16,7 @@ import android.widget.*;
 public final class OwnerControlActivity extends Activity {
     private static final int CONFIRM=91;
     private boolean challenge,automation;
+    private EpdcService.OwnerChallenge pending;
     private TextView status;
     private CheckBox auto;
     @Override public void onCreate(Bundle saved){
@@ -30,7 +31,7 @@ public final class OwnerControlActivity extends Activity {
         auto=new CheckBox(this);auto.setText("Also permit automatic foreground profiles (source approval required)");auto.setFilterTouchesWhenObscured(true);body.addView(auto);
         Button grant=button(body,"Confirm owner authorization",()->requestGrant());
         grant.setEnabled(EpdcService.ownerInterfaceAvailable());
-        button(body,"Revoke authorization",()->{challenge=false;EpdcService.revokeLocal();update("Consent revoked; recovery may be required.");});
+        button(body,"Revoke authorization",()->{challenge=false;pending=null;EpdcService.revokeLocal();update("Consent revoked; recovery may be required.");});
         button(body,"Restore journaled settings",()->update(EpdcService.restoreLocal()));
         button(body,"Close",()->finish());
         update(EpdcService.ownerInterfaceAvailable()?"Confirm using Android device credential.":"Backend deployment locked; no consent can be granted.");
@@ -45,18 +46,20 @@ public final class OwnerControlActivity extends Activity {
         if(km==null||!km.isDeviceSecure()||km.isDeviceLocked()){update("A configured, unlocked owner credential is required.");return;}
         Intent confirm=km.createConfirmDeviceCredentialIntent("E Ink owner authorization","Permit local display control for 15 minutes");
         if(confirm==null){update("Credential confirmation unavailable.");return;}
+        pending=EpdcService.challengeLocal();if(pending==null){update("Owner session unavailable.");return;}
         automation=auto.isChecked();challenge=true;
-        try{startActivityForResult(confirm,CONFIRM);}catch(Exception e){challenge=false;update("Credential confirmation unavailable.");}
+        try{startActivityForResult(confirm,CONFIRM);}catch(Exception e){challenge=false;pending=null;update("Credential confirmation unavailable.");}
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(request!=CONFIRM||!challenge)return;
         challenge=false;
+        EpdcService.OwnerChallenge confirmed=pending;pending=null;
         KeyguardManager km=(KeyguardManager)getSystemService(KEYGUARD_SERVICE);
         if(result!=RESULT_OK||isFinishing()||km==null||km.isDeviceLocked()||!km.isDeviceSecure()){
             update("Authorization cancelled.");return;
         }
-        update(EpdcService.grantLocal(automation));
+        update(EpdcService.grantLocal(confirmed,automation));
     }
-    @Override protected void onDestroy(){challenge=false;super.onDestroy();}
+    @Override protected void onDestroy(){challenge=false;pending=null;super.onDestroy();}
 }

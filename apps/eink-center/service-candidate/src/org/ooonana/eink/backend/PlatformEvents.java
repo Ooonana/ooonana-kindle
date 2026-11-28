@@ -24,6 +24,9 @@ final class PlatformEvents implements PlatformPort.Events {
     }
     private final Context context;private final Handler handler;private final PlatformPort port;private final Sink sink;
     private boolean registered;private long epoch;
+    private final Runnable expiry=()->{if(registered)sink.lost();};
+    private final Runnable deliverFocus=()->drainFocus();
+    private boolean queued;private long focusEpoch,focusTime;private String focusPackage;private boolean focusAwake;
     private final BroadcastReceiver screen=new BroadcastReceiver(){
         @Override public void onReceive(Context c,Intent i){if(Intent.ACTION_SCREEN_OFF.equals(i.getAction()))sink.lost();}
     };
@@ -37,7 +40,8 @@ final class PlatformEvents implements PlatformPort.Events {
         }catch(Exception e){stop();return false;}
     }
     void stop(){
-        if(!registered)return;registered=false;epoch=0;
+        if(!registered)return;registered=false;epoch=0;handler.removeCallbacks(expiry);handler.removeCallbacks(deliverFocus);
+        synchronized(this){queued=false;focusPackage=null;}
         try{port.unregister();}catch(Exception ignored){}
         try{context.unregisterReceiver(screen);}catch(IllegalArgumentException ignored){}
     }
@@ -46,11 +50,19 @@ final class PlatformEvents implements PlatformPort.Events {
         return registered&&gen==epoch&&id!=null&&port.authorized(id)&&sink.permits(id,auto);
     }
     public void foreground(long gen,long time,String pkg,boolean awake){
-        handler.post(()->{
-            if(!current(gen,true)){sink.lost();return;}
-            try{sink.focus(SystemClock.elapsedRealtime(),time,pkg,pkg==null?null:port.assigned(pkg),awake);}
-            catch(Exception e){sink.lost();}
-        });
+        synchronized(this){focusEpoch=gen;focusTime=time;focusPackage=pkg;focusAwake=awake;
+            if(!queued){queued=true;handler.post(deliverFocus);}}
+    }
+    private void drainFocus(){
+        long gen,time;String pkg;boolean awake;
+        synchronized(this){gen=focusEpoch;time=focusTime;pkg=focusPackage;awake=focusAwake;queued=false;focusPackage=null;}
+        if(!registered||gen!=epoch)return; // late callbacks from an old subscription are ignored
+        long now=SystemClock.elapsedRealtime();
+        if(!current(gen,true)||time<0||now<time||now-time>=2000||!awake||pkg==null){handler.removeCallbacks(expiry);sink.lost();return;}
+        try{
+            sink.focus(now,time,pkg,port.assigned(pkg),true);
+            handler.removeCallbacks(expiry);handler.postDelayed(expiry,2000-(now-time));
+        }catch(Exception e){handler.removeCallbacks(expiry);sink.lost();}
     }
     public void lost(long gen){handler.post(()->{if(registered&&gen==epoch)sink.lost();});}
     public void refreshAccepted(long gen,long id,int marker,boolean drained){handler.post(()->{if(current(gen,false))sink.accepted(gen,id,marker,drained);});}

@@ -25,9 +25,11 @@
       "candidateIdentity": "expected incremental/fingerprint/policy hash/signer plus trusted observed domain, enforcing and boot ID; provider unavailable",
       "ownerConsent": "backend-owned signature-protected credential-confirmation activity, ephemeral grant/revoke; owner gate false",
       "rollback": "separate 20s forward and 20s recovery allowances; 250ms command cap; actual recovery not guaranteed",
-      "foreground": "host adapter only, source/actuator unverified",
+      "foreground": "unselected platform Binder receive adapter; one-shot focus expiry, replay rejection, no actual producer",
       "refresh": "host transport adapter only, compositor ABI and authorization pending",
-      "ipc": "single-slot asynchronous operation mailbox, process-epoch ticket, bounded action-only client status checks; Android Binder IPC not hard cancellable"
+      "ipc": "single-slot asynchronous operation mailbox, process-epoch ticket, bounded action-only client status checks; Android Binder IPC not hard cancellable",
+      "runtimeEvidence": "unselected Android consumer: pinned broker receipt, local boot/context/enforcing checks; null default",
+      "lifecycle": "credential challenge bound to live service and client token; process-wide serialization, sleep/disconnect revocation"
     }
   },
   "globalBrightness": "user-granted WRITE_SETTINGS; manual mode; reversible setting request; hardware unverified",

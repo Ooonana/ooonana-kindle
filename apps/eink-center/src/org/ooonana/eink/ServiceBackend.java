@@ -41,7 +41,7 @@ final class ServiceBackend implements DisplayBackend {
             });
         }
         public void onServiceDisconnected(ComponentName name) {
-            remote=null; readiness=EpdcProtocol.Readiness.LOCKED; state="Service disconnected; no further writes."; changed.run();
+            close(); state="Service disconnected; reconnect and inspect recovery explicitly."; changed.run();
         }
         @Override public void onBindingDied(ComponentName name) {
             close(); state="Service binding died; reconnect explicitly."; changed.run();
@@ -90,7 +90,7 @@ final class ServiceBackend implements DisplayBackend {
         try {
             data.writeInterfaceToken(EpdcProtocol.DESCRIPTOR); data.writeInt(EpdcProtocol.VERSION);
             if(arg!=null) data.writeString(arg);
-            if(op!=EpdcProtocol.HELLO&&op!=EpdcProtocol.QUERY)data.writeStrongBinder(clientToken);
+            if(op!=EpdcProtocol.QUERY)data.writeStrongBinder(clientToken);
             if(!target.transact(op,data,reply,0)) throw new IllegalStateException("Unsupported service protocol");
             reply.readException();
             String result=reply.readString();

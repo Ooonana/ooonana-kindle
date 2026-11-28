@@ -122,7 +122,7 @@ class ManifestContract(unittest.TestCase):
         self.assertIn("setFilterTouchesWhenObscured(true)",owner)
         self.assertIn("result!=RESULT_OK",owner)
         svc=(base/"service-candidate/src/org/ooonana/eink/backend/EpdcService.java").read_text()
-        self.assertIn("linkToDeath(death,0)",svc)
+        self.assertIn("linkToDeath(recipient,0)",svc)
         self.assertIn("operations.execute",svc)
         self.assertIn("RuntimeEvidence.UNAVAILABLE",svc)
 
@@ -132,3 +132,14 @@ class ManifestContract(unittest.TestCase):
         self.assertIn("PlatformPort.UNAVAILABLE",(helper/"EpdcService.java").read_text())
         self.assertIn("ACTION_SCREEN_OFF",(helper/"EpdcService.java").read_text())
         self.assertIn("return false;",(helper/"PlatformPort.java").read_text())
+
+    def test_platform_consumer_remains_unselected(self):
+        base=Path(__file__).resolve().parents[1]
+        helper=base/"service-candidate/src/org/ooonana/eink/backend"
+        svc=(helper/"EpdcService.java").read_text()
+        self.assertIn("PlatformPort.UNAVAILABLE",svc)
+        self.assertIn("RuntimeEvidence.UNAVAILABLE",svc)
+        self.assertIn("challenge.service!=s",svc)
+        self.assertIn("PROCESS_TRANSACTION.tryLock()",svc)
+        self.assertIn("Binder.getCallingUid()!=uid",(helper/"PlatformBinderReceiver.java").read_text())
+        self.assertIn("FLAG_ONEWAY",(helper/"PlatformBinderPort.java").read_text())

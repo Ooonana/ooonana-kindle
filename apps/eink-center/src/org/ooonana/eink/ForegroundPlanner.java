@@ -13,14 +13,14 @@ public final class ForegroundPlanner {
     }
     private static final long DWELL_MS=1500, MIN_SWITCH_MS=5000, MAX_AGE_MS=2000;
     private boolean enabled, active, failed, pending, revokedDuringRequest;
-    private long lastTime=-1, candidateSince, lastChange=-1;
+    private long lastTime=-1, lastEvent=-1, candidateSince, lastChange=-1;
     private String candidate;
     private Policy candidatePolicy, applied, requested;
     private Kind outstanding=Kind.NONE;
     /** Must be explicitly authorized for this process session, never restored on boot. */
     public void enable(boolean authorized,boolean recoveryClear) {
         if(enabled||active||pending||failed||!authorized||!recoveryClear) throw new IllegalStateException("session not authorized or unresolved");
-        enabled=true; candidate=null; candidatePolicy=null; lastTime=-1; lastChange=-1; revokedDuringRequest=false;
+        enabled=true; candidate=null; candidatePolicy=null; lastTime=-1; lastEvent=-1; lastChange=-1; revokedDuringRequest=false;
     }
     private Decision none(){return new Decision(Kind.NONE,null);}
     private Decision request(Kind k,Policy p){pending=true;outstanding=k;requested=p;return new Decision(k,p);}
@@ -29,7 +29,7 @@ public final class ForegroundPlanner {
     public Decision observe(long now,long eventTime,String packageName,Policy desired,boolean trusted,boolean unlockedAwake) {
         if(failed) return new Decision(Kind.BLOCKED,null);
         if(!enabled) return none();
-        boolean fresh=now>=0&&eventTime>=0&&now>=eventTime&&now-eventTime<=MAX_AGE_MS&&now>=lastTime;
+        boolean fresh=now>=0&&eventTime>=0&&now>=eventTime&&now-eventTime<=MAX_AGE_MS&&now>=lastTime&&eventTime>lastEvent;
         boolean gap=lastTime>=0&&fresh&&now-lastTime>MAX_AGE_MS;
         if(!fresh||!trusted||!unlockedAwake||packageName==null||gap) {
             candidate=null;candidatePolicy=null;
@@ -37,7 +37,7 @@ public final class ForegroundPlanner {
             if(pending){revokedDuringRequest=true;return none();}
             return active?request(Kind.RESTORE,null):none();
         }
-        lastTime=now;
+        lastTime=now;lastEvent=eventTime;
         if(pending){
             if(!packageName.equals(candidate)||desired==null||!desired.equals(candidatePolicy))revokedDuringRequest=true;
             return none();
@@ -55,8 +55,8 @@ public final class ForegroundPlanner {
     /** Future event source must invoke this watchdog even when no events arrive. */
     public Decision tick(long now){
         if(failed)return new Decision(Kind.BLOCKED,null);
-        if(!enabled||lastTime<0)return none();
-        if(now<lastTime||now-lastTime>MAX_AGE_MS){candidate=null;candidatePolicy=null;if(pending){revokedDuringRequest=true;return none();}if(active)return request(Kind.RESTORE,null);}
+        if(!enabled||lastEvent<0)return none();
+        if(now<lastEvent||now-lastEvent>MAX_AGE_MS){candidate=null;candidatePolicy=null;if(pending){revokedDuringRequest=true;return none();}if(active)return request(Kind.RESTORE,null);}
         return none();
     }
     public Decision stop(){

@@ -49,11 +49,26 @@ WIRE = {
     "BrokerWire": "510269db69a26bb45dfe2d41f5aa4e4b3da9dd1b",
     "AndroidParcelWire": "d981ab7b519193e05e278e897fb8c66513ff89e1",
 }
+# Host-only dependencies beyond the 16 compiler inputs. Both the Team5
+# checkout and the local ROM Git database must supply these exact bytes.
+HOST_EXTRA = {
+    POLICY_DIR + "CandidateIdentity.java": "844eba3ccd368fa11b8811dfcc82e336309a0605",
+    POLICY_DIR + "CompositorRefreshBridge.java": "9c830909f8f8dccf31f1c28a9ae8bf3e38ad611c",
+    POLICY_DIR + "ReadingWatch.java": "c29e788f82db72185f21ce6693a2ee821659d5eb",
+    POLICY_DIR + "RecoveryEpoch.java": "cf177252c92a63edeb585bc7decf46220f76ad1a",
+    POLICY_DIR + "RefreshCompletion.java": "19b4fdcf968b17803a673d61f5fe9fb911976b32",
+    POLICY_DIR + "StateCodec.java": "911ff6c1cbff6930752499a664227dc9688b8883",
+    "apps/eink-center/service-candidate/src/org/ooonana/eink/backend/PlatformBinderReceiver.java":
+        "6cdb1a2976c7746176fca01e4d1dd65a186c809f",
+    "apps/eink-center/service-candidate/src/org/ooonana/eink/backend/PlatformPort.java":
+        "b13d742a68c511336a049994e44ced908ace87c4",
+}
 GUARDS = {
     "GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
     "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REPOSITORY_ID": "1473245948",
     "GITHUB_ACTOR_ID": "155229451", "GITHUB_TRIGGERING_ACTOR": "Ooonana",
-    "GITHUB_REF": "refs/heads/main", "CLOUD_BUILD_FREE_QUOTA_CONFIRMED": "true",
+    "GITHUB_REF": "refs/heads/main", "GITHUB_RUN_ATTEMPT": "1",
+    "CLOUD_BUILD_FREE_QUOTA_CONFIRMED": "true",
     "BROKER_COMPILE_TRIAL_AUTHORIZED": "true",
 }
 
@@ -68,9 +83,14 @@ def authorize(env):
          "separate authorized owner-hosted broker lane required")
 
 
+def offline_git_env(env):
+    return dict(env, GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
+
+
 def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args],
-                                   stderr=subprocess.DEVNULL, timeout=30)
+                                   stderr=subprocess.DEVNULL, timeout=30,
+                                   env=offline_git_env(os.environ))
 
 
 def checkout(root, pin):
@@ -78,8 +98,12 @@ def checkout(root, pin):
     need(Path(os.fsdecode(git(root, "rev-parse", "--show-toplevel").strip())) == root,
          "not exact checkout root")
     need(git(root, "rev-parse", "HEAD").decode().strip() == pin, "wrong checkout pin")
-    need(not git(root, "status", "--porcelain", "--untracked-files=all"),
-         "dirty checkout")
+    # Include ignored artifacts; never clean them away and silently continue.
+    need(not git(root, "status", "--porcelain", "--untracked-files=all",
+                 "--ignored=matching"), "dirty or ignored checkout artifacts")
+    flags = git(root, "ls-files", "-v", "-z").split(b"\0")
+    need(all(row.startswith(b"H ") for row in flags if row),
+         "hidden or skipped tracked checkout paths")
 
 
 def blob(data):
@@ -115,6 +139,22 @@ def inventory_sources(rom, eink):
     return result
 
 
+def verify_host_objects(rom, eink):
+    # Enumerate every Team5 git-show input in the accepted host suite, not
+    # only the five included in the compiler closure. No lazy fetch.
+    expected = dict(HOST_EXTRA)
+    expected.update({POLICY_DIR + n + ".java": h for n, h in POLICY.items()})
+    expected.update({WIRE_DIR + n + ".java": h for n, h in WIRE.items()})
+    need(len(expected) == 13, "transitive host object closure")
+    need(git(rom, "cat-file", "-t", TEAM5).strip() == b"commit",
+         "missing Team5 commit")
+    for path, digest in expected.items():
+        data = read_blob(eink, path, digest)
+        need(git(rom, "show", TEAM5 + ":" + path) == data,
+             "missing or mismatched transitive host object")
+    return expected
+
+
 def expected_classes():
     return ({"org/ooonana/platform/epdc/" + n + ".class" for n in BROKER}
             | {"org/ooonana/eink/" + n + ".class" for n in POLICY}
@@ -123,7 +163,13 @@ def expected_classes():
 
 def validate_classes(out, hashes):
     expected = expected_classes()
-    actual = {p.relative_to(out).as_posix() for p in out.rglob("*.class")}
+    actual = set()
+    for p in out.rglob("*"):
+        need(not p.is_symlink() and p.resolve() == p, "symlinked compiler output")
+        if p.is_dir():
+            continue
+        need(p.is_file() and p.suffix == ".class", "unexpected nonclass output")
+        actual.add(p.relative_to(out).as_posix())
     need(actual == set(hashes) and expected <= actual, "missing or mismatched class inventory")
     for name in actual:
         p = out / name
@@ -145,7 +191,7 @@ def load_compiler():
 
 def host_gate(rom, jdk, apk):
     read_blob(rom, HOST, HOST_BLOB)
-    env = apk.compiler_env()
+    env = offline_git_env(apk.compiler_env())
     env.update(JAVA_HOME=str(jdk), PATH=str(jdk / "bin") + os.pathsep + env["PATH"],
                PYTHONDONTWRITEBYTECODE="1")
     # Accepted managed source gate itself runs the native recovery, canonical
@@ -160,10 +206,12 @@ def compile_broker(rom, eink, sdk, jdk, apk):
     initial = inventory_sources(rom, eink)
     actual = apk.inventory(sdk, jdk)
     need(apk.digest(actual) == LOCK, "approved SDK/JDK lock mismatch")
+    host_objects = verify_host_objects(rom, eink)
     host_gate(rom, jdk, apk)
     checkout(rom, TEAM3)
     checkout(eink, TEAM5)
     need(inventory_sources(rom, eink) == initial, "source changed during host gate")
+    need(verify_host_objects(rom, eink) == host_objects, "host object closure changed")
     with tempfile.TemporaryDirectory(prefix="broker-sdk-compile-") as tmp:
         work = Path(tmp).resolve()
         source = work / "sources"
@@ -184,6 +232,7 @@ def compile_broker(rom, eink, sdk, jdk, apk):
         checkout(rom, TEAM3)
         checkout(eink, TEAM5)
         need(inventory_sources(rom, eink) == initial, "source changed during compilation")
+        need(verify_host_objects(rom, eink) == host_objects, "host object closure changed")
         receipt = {
             "schema": 1, "kind": "broker-api27-sdk-compile-only",
             "team3": TEAM3, "team5": TEAM5, "sdk_lock_sha256": LOCK,
@@ -192,6 +241,7 @@ def compile_broker(rom, eink, sdk, jdk, apk):
                               "sha256": hashlib.sha256(data).hexdigest()}
                         for name, (pin, relative, expected, data) in initial.items()},
             "classes": classes, "compiler": compiler, "host_suite_pass": True,
+            "team5_host_git_blobs": host_objects,
             "apk_created": False, "broker_dex_created": False, "platform_compiled": False,
             "hardware_verified": False, "production_authorized": False,
         }

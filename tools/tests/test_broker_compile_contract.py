@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 from pathlib import Path
 import tempfile
+import subprocess
 import unittest
 from unittest.mock import Mock, patch
 
@@ -25,6 +26,8 @@ class BrokerTests(unittest.TestCase):
                 b.authorize(env)
         with self.assertRaises(ValueError):
             b.authorize(dict(b.GUARDS, GITHUB_REF="refs/heads/team/other"))
+        with self.assertRaises(ValueError):
+            b.authorize(dict(b.GUARDS, GITHUB_RUN_ATTEMPT="2"))
 
     def test_pins(self):
         self.assertEqual(b.TEAM3, "226de0b04ad4244b305327d5d8f1e21a8abd7717")
@@ -100,6 +103,7 @@ class BrokerTests(unittest.TestCase):
         apk = Mock()
         apk.digest.return_value = b.LOCK
         with patch.object(b, "checkout"), patch.object(b, "inventory_sources", return_value={}), \
+             patch.object(b, "verify_host_objects", return_value={}), \
              patch.object(b, "host_gate", side_effect=ValueError("host failure")):
             with self.assertRaises(ValueError):
                 b.compile_broker(Path("rom"), Path("eink"), Path("sdk"), Path("jdk"), apk)
@@ -115,6 +119,150 @@ class BrokerTests(unittest.TestCase):
                 b.compile_broker(Path("rom"), Path("eink"), Path("sdk"), Path("jdk"), apk)
             host.assert_not_called()
         apk.prepare_java8.assert_not_called()
+
+
+    def test_checkout_ignored_untracked_and_hidden(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(root), *args],
+                                               stderr=subprocess.DEVNULL)
+            git("init", "-q")
+            (root / ".gitignore").write_text("ignored.tmp\n")
+            (root / "tracked").write_text("fixture")
+            git("add", ".")
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "commit", "-qm", "synthetic fixture")
+            pin = git("rev-parse", "HEAD").decode().strip()
+            b.checkout(root, pin)
+            for name in ("ignored.tmp", "untracked.tmp"):
+                p = root / name
+                p.write_text("fixture")
+                with self.assertRaises(ValueError):
+                    b.checkout(root, pin)
+                p.unlink()
+                b.checkout(root, pin)
+            git("update-index", "--assume-unchanged", "tracked")
+            with self.assertRaises(ValueError):
+                b.checkout(root, pin)
+            git("update-index", "--no-assume-unchanged", "tracked")
+            git("update-index", "--skip-worktree", "tracked")
+            with self.assertRaises(ValueError):
+                b.checkout(root, pin)
+
+    def test_transitive_objects(self):
+        expected = dict(b.HOST_EXTRA)
+        expected.update({b.POLICY_DIR + n + ".java": h for n, h in b.POLICY.items()})
+        expected.update({b.WIRE_DIR + n + ".java": h for n, h in b.WIRE.items()})
+        self.assertEqual(len(expected), 13)
+        self.assertEqual(len(b.HOST_EXTRA), 8)
+        def get(root, cmd, ref, *rest):
+            if cmd == "cat-file":
+                return b"commit\n"
+            return ref.split(":", 1)[1].encode()
+        with patch.object(b, "read_blob", side_effect=lambda root, path, h: path.encode()), \
+             patch.object(b, "git", side_effect=get):
+            self.assertEqual(b.verify_host_objects(Path("rom"), Path("eink")), expected)
+        for missing in expected:
+            def incomplete(root, cmd, ref, *rest):
+                if cmd == "show" and ref == b.TEAM5 + ":" + missing:
+                    raise subprocess.CalledProcessError(128, "git")
+                return get(root, cmd, ref, *rest)
+            with patch.object(b, "read_blob", side_effect=lambda root, path, h: path.encode()), \
+                 patch.object(b, "git", side_effect=incomplete):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    b.verify_host_objects(Path("rom"), Path("eink"))
+        with patch.object(b, "git", return_value=b"blob\n"):
+            with self.assertRaises(ValueError):
+                b.verify_host_objects(Path("rom"), Path("eink"))
+
+    def test_missing_object_stops_host(self):
+        apk = Mock()
+        apk.digest.return_value = b.LOCK
+        with patch.object(b, "checkout"), patch.object(b, "inventory_sources", return_value={}), \
+             patch.object(b, "verify_host_objects", side_effect=subprocess.CalledProcessError(128, "git")), \
+             patch.object(b, "host_gate") as host:
+            with self.assertRaises(subprocess.CalledProcessError):
+                b.compile_broker(Path("rom"), Path("eink"), Path("sdk"), Path("jdk"), apk)
+            host.assert_not_called()
+        apk.prepare_java8.assert_not_called()
+
+    def test_host_dirtiness_stops_compile(self):
+        apk = Mock()
+        apk.digest.return_value = b.LOCK
+        with patch.object(b, "checkout", side_effect=[None, None, ValueError("dirty")]), \
+             patch.object(b, "inventory_sources", return_value={}), \
+             patch.object(b, "verify_host_objects", return_value={}), \
+             patch.object(b, "host_gate"):
+            with self.assertRaises(ValueError):
+                b.compile_broker(Path("rom"), Path("eink"), Path("sdk"), Path("jdk"), apk)
+        apk.prepare_java8.assert_not_called()
+
+    def test_mock_end_to_end_receipt_cleanup(self):
+        # Exercise real staging, inventory validation, receipts and cleanup;
+        # the compiler and actual host execution are deliberately mocked.
+        initial = {}
+        for group, directory, pin in (
+            (b.BROKER, b.BROKER_DIR, b.TEAM3), (b.POLICY, b.POLICY_DIR, b.TEAM5),
+            (b.WIRE, b.WIRE_DIR, b.TEAM5),
+        ):
+            for name in group:
+                data = name.encode()
+                initial[name] = (pin, directory + name + ".java", b.blob(data), data)
+        actual = {"android_jar_sha256": "a" * 64}
+        objects = {"synthetic-host-object": "b" * 40}
+        roots = []
+        def prepare(sdk, jdk, inventory, work):
+            roots.append(work.parent)
+            work.mkdir()
+            return "mock-boot", work, set(), {"mock_canary": True}
+        def compile_mock(jdk, boot, empty, out, sources, stubs):
+            self.assertEqual(len(sources), 16)
+            self.assertEqual({p.stem: p.read_bytes() for p in sources},
+                             {n: row[3] for n, row in initial.items()})
+            hashes = {}
+            for name in b.expected_classes():
+                p = out / name
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(name.encode())
+                hashes[name] = hashlib.sha256(p.read_bytes()).hexdigest()
+            return hashes
+        apk = Mock()
+        apk.inventory.return_value = actual
+        apk.digest.return_value = b.LOCK
+        apk.prepare_java8.side_effect = prepare
+        apk.compile_java8.side_effect = compile_mock
+        with patch.object(b, "checkout") as check, \
+             patch.object(b, "inventory_sources", return_value=initial) as inventory, \
+             patch.object(b, "verify_host_objects", return_value=objects) as verify, \
+             patch.object(b, "host_gate") as host:
+            receipt = b.compile_broker(Path("rom"), Path("eink"), Path("sdk"), Path("jdk"), apk)
+            self.assertEqual(check.call_count, 6)
+            self.assertEqual(inventory.call_count, 3)
+            self.assertEqual(verify.call_count, 3)
+            host.assert_called_once()
+        self.assertEqual(set(receipt["sources"]), set(initial))
+        self.assertEqual(set(receipt["classes"]), b.expected_classes())
+        self.assertEqual(receipt["team5_host_git_blobs"], objects)
+        self.assertTrue(receipt["host_suite_pass"])
+        for name, row in initial.items():
+            self.assertEqual(receipt["sources"][name]["sha256"], hashlib.sha256(row[3]).hexdigest())
+        for key in ("apk_created", "broker_dex_created", "platform_compiled",
+                    "hardware_verified", "production_authorized"):
+            self.assertFalse(receipt[key])
+        self.assertEqual(len(roots), 1)
+        self.assertFalse(roots[0].exists())
+        def nonclass(*args):
+            hashes = compile_mock(*args)
+            (args[3] / "unexpected.txt").write_text("synthetic")
+            return hashes
+        apk.compile_java8.side_effect = nonclass
+        with patch.object(b, "checkout"), patch.object(b, "inventory_sources", return_value=initial), \
+             patch.object(b, "verify_host_objects", return_value=objects), patch.object(b, "host_gate"):
+            with self.assertRaises(ValueError):
+                b.compile_broker(Path("rom"), Path("eink"), Path("sdk"), Path("jdk"), apk)
+        self.assertEqual(len(roots), 2)
+        self.assertFalse(roots[1].exists())
 
 
 if __name__ == "__main__":

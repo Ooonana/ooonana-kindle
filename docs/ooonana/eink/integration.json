@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "applicationId": "org.ooonana.eink",
+  "minSdk": 27,
+  "targetSdk": 27,
+  "version": "0.1.0-alpha",
+  "source": "apps/eink-center",
+  "artifact": "build/eink-center-unsigned.apk",
+  "runtimePropertyWriter": false,
+  "privilegedInstall": false,
+  "hardwareVerified": false,
+  "phase4Integration": false,
+  "signing": "pending Team 2 and HQ approval",
+  "serviceCandidate": {
+    "path": "apps/eink-center/service-candidate",
+    "enabled": false,
+    "integrated": false,
+    "requires": "Team 1 policy and signer review; Team 2 separate compilation; HQ approval",
+    "protocol": 2,
+    "deploymentGate": false,
+    "recovery": "boot epoch + build/policy identity; stale discard without writes",
+    "clientDeploymentGate": false,
+    "ownerAuthorizationGate": false
+  },
+  "globalBrightness": "user-granted WRITE_SETTINGS; manual mode; reversible setting request; hardware unverified",
+  "perApp": "manual assignments; host-tested candidate arbitration, no event source or auto apply",
+  "manualRefresh": "host-tested request/marker model only; no compositor integration",
+  "requestedPermissions": [
+    "android.permission.WRITE_SETTINGS",
+    "org.ooonana.eink.backend.CONTROL_EPDC"
+  ],
+  "exportedComponents": [
+    {
+      "name": "org.ooonana.eink.MainActivity",
+      "role": "launcher"
+    },
+    {
+      "name": "org.ooonana.eink.CenterTile",
+      "permission": "android.permission.BIND_QUICK_SETTINGS_TILE"
+    }
+  ],
+  "buildContract": {
+    "sourceRoot": "apps/eink-center/src",
+    "resourceRoot": "apps/eink-center/res",
+    "manifest": "apps/eink-center/AndroidManifest.xml",
+    "excluded": [
+      "apps/eink-center/service-candidate"
+    ],
+    "compileSdk": 27,
+    "buildTools": "34.0.0",
+    "jdk": 17,
+    "canonicalLane": "Team 2 standalone APK workflow after HQ SDK lock approval",
+    "apkCompiled": false,
+    "signatureVerified": false
+  },
+  "intake": {
+    "mode": "future separate Phase 5 nonprivileged APK candidate only",
+    "target": "/app/OoonanaEInkCenter/OoonanaEInkCenter.apk",
+    "stableSignerApproved": false,
+    "referenceAlpha001Modified": false
+  }
+}

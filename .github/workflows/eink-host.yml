@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
+# SPDX-License-Identifier: Apache-2.0
+name: E Ink host
+on:
+  pull_request:
+    paths:
+      - 'apps/eink-center/**'
+      - '.github/workflows/eink-host.yml'
+      - 'tools/tests/test_every_test_runs.py'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/eink-center/**'
+      - '.github/workflows/eink-host.yml'
+      - 'tools/tests/test_every_test_runs.py'
+permissions:
+  contents: read
+concurrency:
+  group: eink-host-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Run Java and Python E Ink host tests
+        run: bash apps/eink-center/tests/run-host.sh
+      - name: Check common inventory
+        run: python3 tools/tests/test_every_test_runs.py

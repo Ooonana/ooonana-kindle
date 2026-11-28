@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Phase 4 binding checks
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/cloud/reference-*.py', 'tools/cloud/standalone-apk.py', 'tools/cloud/test-standalone-apk.py', '.github/workflows/standalone-apk.yml', 'tools/cloud/test-reference-metadata.py', 'tools/cloud/phase4-hosted.sh', 'boot/build_launcher.py', '.github/workflows/phase4-*.yml']
+permissions:
+  contents: read
+concurrency:
+  group: phase4-check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  binding:
+    if: github.event_name == 'pull_request' && github.repository_id == '1473245948' && github.event.pull_request.head.repo.id == github.event.repository.id && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'team/phase4-build'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Read reviewed E Ink source while PR #11 is separate
+        if: ${{ hashFiles('apps/eink-center/AndroidManifest.xml') == '' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f0cbd39385e8a0075239681e86876765049b570f
+          path: .team5-manifest-review
+          persist-credentials: false
+          sparse-checkout: apps/eink-center/AndroidManifest.xml
+          sparse-checkout-cone-mode: false
+      - name: Exact public boot binding and small metadata fixture (no compilation)
+        run: |
+          python3 -m py_compile tools/cloud/reference-bindings.py tools/cloud/reference-repack.py tools/cloud/test-reference-metadata.py boot/build_launcher.py
+          bash -n tools/cloud/phase4-hosted.sh
+          curl --proto '=https' --tlsv1.2 -fL --max-time 45 --max-filesize 7828380 -o "$RUNNER_TEMP/Readom.sh" https://github.com/hbyxabc/readom/releases/download/v0.1.0/Readom.sh
+          python3 tools/cloud/reference-bindings.py "$RUNNER_TEMP/Readom.sh" "$RUNNER_TEMP/bindings"
+          python3 - "$RUNNER_TEMP/Readom.sh" "$RUNNER_TEMP/bad.sh" <<'PY'
+          import sys
+          from pathlib import Path
+          x=Path(sys.argv[1]).read_bytes()
+          Path(sys.argv[2]).write_bytes(x[:-1]+bytes([x[-1]^1]))
+          PY
+          if python3 tools/cloud/reference-bindings.py "$RUNNER_TEMP/bad.sh" "$RUNNER_TEMP/reject"; then
+            echo 'Tampered reference accepted'; exit 1
+          fi
+          python3 - "$RUNNER_TEMP/Readom.sh" <<'PY'
+          import importlib.util, sys
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location("bind","tools/cloud/reference-bindings.py")
+          b=importlib.util.module_from_spec(spec); spec.loader.exec_module(b)
+          orig=Path(sys.argv[1]); d,r=b.extract(orig)
+          args=[orig,d["pw3_first_kernel.ko"],d["zImage"],d["public-initramfs.cpio.gz"],d["cmdline.txt"].decode().rstrip("\n"),d["pw3-preinit-original.conf"].decode()]
+          b.validate_reuse(*args)
+          # Regenerate system hash field only; exact other boot inputs must survive.
+          modified=args.copy(); modified[-1]=args[-1].replace(b.RAW_SHA,"a"*64)
+          b.validate_reuse(*modified)
+          for index in (1,2,3,4,5):
+              bad=args.copy()
+              bad[index]=bad[index]+(b"x" if index<4 else "x")
+              try: b.validate_reuse(*bad)
+              except ValueError: pass
+              else: raise AssertionError("changed boot input accepted")
+          print("REFERENCE_REBIND_NEGATIVES_PASS five changed boot/config inputs rejected")
+          PY
+          python3 tools/cloud/test-reference-metadata.py "$RUNNER_TEMP/Readom.sh"
+          python3 tools/cloud/test-standalone-apk.py --eink-manifest .team5-manifest-review/apps/eink-center/AndroidManifest.xml

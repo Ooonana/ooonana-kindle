@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Reviewed APK and backend compilation
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        type: string
+        required: true
+        description: Exact HQ-reviewed build-driver commit
+      sdk_lock_sha256:
+        type: string
+        required: true
+        description: HQ-reviewed API27 SDK/JDK inventory lock
+      app:
+        type: choice
+        options: [launcher, reader-hub, performance-endpoint, eink-backend-compile-only]
+        default: launcher
+      confirm_free_quota:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: reviewed-apk
+  cancel-in-progress: false
+jobs:
+  compile:
+    if: github.event_name == 'workflow_dispatch' && github.repository_id == '1473245948' && github.actor_id == '155229451' && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main' && inputs.confirm_free_quota && vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true' && vars.REVIEWED_APK_TRIAL_AUTHORIZED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Confirm exact approved driver and SDK lock before downloads
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          SDK_LOCK: ${{ inputs.sdk_lock_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
+          [[ "$SDK_LOCK" =~ ^[0-9a-f]{64}$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Reviewed launcher source
+        if: inputs.app == 'launcher'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 0957744d32eb3c039d2f28c3bd8c705fda0f1771
+          path: .reviewed-app
+          sparse-checkout: apps/launcher
+          persist-credentials: false
+      - name: Reviewed Reader Hub source
+        if: inputs.app == 'reader-hub'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 4385997291d79468986a396321b8f6a0c9c6cd0f
+          path: .reviewed-app
+          sparse-checkout: apps/reader-hub
+          persist-credentials: false
+      - name: Reviewed performance endpoint and host tests
+        if: inputs.app == 'performance-endpoint'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: d94a9919bd48fc266bf8011beff4ce98fd2dab1b
+          path: .reviewed-app
+          sparse-checkout: tools/performance
+          persist-credentials: false
+      - name: Reviewed E Ink backend compile-only source
+        if: inputs.app == 'eink-backend-compile-only'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 337511b88007a8a8639318af2843a91f04cfebb2
+          path: .reviewed-app
+          sparse-checkout: apps/eink-center
+          persist-credentials: false
+      - name: Compile exact reviewed source with mandatory host tests
+        env:
+          APP: ${{ inputs.app }}
+          SDK_LOCK: ${{ inputs.sdk_lock_sha256 }}
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?}"
+          jdk="${JAVA_HOME_17_X64:?}"
+          export JAVA_HOME="$jdk"
+          export PATH="$jdk/bin:$PATH"
+          if [[ ! -f "$sdk/platforms/android-27/android.jar" || ! -x "$sdk/build-tools/34.0.0/aapt2" ]]; then
+            timeout 180s "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" --install 'platforms;android-27' 'build-tools;34.0.0' </dev/null
+          fi
+          python3 tools/cloud/reviewed-apk.py --app "$APP" --review-root "$PWD/.reviewed-app" --sdk "$sdk" --jdk "$jdk" --lock "$SDK_LOCK" --output "$RUNNER_TEMP/reviewed-apk"
+      # No uploads, deployment, production keys, platform signing or runtime grants.

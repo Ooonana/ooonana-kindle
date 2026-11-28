@@ -1,0 +1,135 @@
+# SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
+# SPDX-License-Identifier: Apache-2.0
+import contextlib
+import io
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
+import adb_policy as p
+
+class Fake:
+    def __init__(self):
+        self.values={k:"" for k in p.FIELDS}
+        self.fail=None
+    def read(self,k): return self.values[k]
+    def write(self,k,v):
+        if k==self.fail and v!="": raise RuntimeError("denied")
+        self.values[k]=v
+
+class Tests(unittest.TestCase):
+    def test_allowlist_and_bounds(self):
+        for key in p.FIELDS:
+            for bad in (";id","-1","10000",1):
+                d=p.preset("BALANCED"); d[key]=bad
+                with self.assertRaises(ValueError): p.validate(d)
+        d=p.preset("BALANCED"); d["arbitrary"]="1"
+        with self.assertRaises(ValueError): p.validate(d)
+    def test_restore_after_success_and_failure(self):
+        for fail in (None,"contrast"):
+            shell=Fake(); shell.fail=fail
+            with tempfile.TemporaryDirectory() as tmp, patch.object(p,"observe"), contextlib.redirect_stdout(io.StringIO()):
+                path=Path(tmp)/"snapshot.json"
+                if fail:
+                    with self.assertRaises(RuntimeError): p.trial(shell,p.preset("FAST"),path,"fake")
+                else: p.trial(shell,p.preset("FAST"),path,"fake")
+                self.assertTrue(path.exists())
+                self.assertEqual(shell.values,{k:"" for k in p.FIELDS})
+                with self.assertRaises(FileExistsError): p.trial(shell,p.preset("FAST"),path,"fake")
+    def test_restore_reports_denial(self):
+        shell=Fake(); shell.fail="contrast"
+        with self.assertRaisesRegex(RuntimeError,"RESTORE INCOMPLETE"):
+            p.restore(shell,p.preset("BALANCED"))
+    def test_usb_gate(self):
+        with patch.object(p.UsbShell,"run",return_value="List of devices attached\nabc device product:pw3"):
+            with self.assertRaises(RuntimeError): p.UsbShell("abc")
+        with self.assertRaises(ValueError): p.UsbShell("1.2.3.4:5555")
+    def test_readback_mismatch(self):
+        with patch.object(p.UsbShell,"check_usb"), patch.object(p.UsbShell,"run",return_value=""), patch.object(p.UsbShell,"read",return_value="0"):
+            s=p.UsbShell("abc")
+            with self.assertRaisesRegex(RuntimeError,"readback mismatch"): s.write("fast","1")
+            with self.assertRaises(ValueError): s.write("fast","1;id")
+
+
+class ManifestContract(unittest.TestCase):
+    def test_exact_client_permissions_and_disabled_helper(self):
+        import xml.etree.ElementTree as ET
+        base=Path(__file__).resolve().parents[1]
+        ns="{http://schemas.android.com/apk/res/android}"
+        m=ET.parse(base/"AndroidManifest.xml").getroot()
+        self.assertEqual(m.get("package"),"org.ooonana.eink")
+        self.assertEqual(sorted(e.get(ns+"name") for e in m.findall("uses-permission")),["android.permission.WRITE_SETTINGS","org.ooonana.eink.backend.CONTROL_EPDC"])
+        self.assertIsNone(m.get(ns+"sharedUserId"))
+        helper=ET.parse(base/"service-candidate/AndroidManifest.xml").getroot()
+        perm=helper.find("permission");self.assertEqual(perm.get(ns+"protectionLevel"),"signature")
+        svc=helper.find("application/service");self.assertEqual(svc.get(ns+"enabled"),"false");self.assertEqual(svc.get(ns+"permission"),perm.get(ns+"name"))
+        self.assertIsNone(helper.get(ns+"sharedUserId"))
+
+    def test_ordinary_apk_component_and_activation_contract(self):
+        import json
+        import xml.etree.ElementTree as ET
+        base=Path(__file__).resolve().parents[1]
+        repo=base.parents[1]
+        ns="{http://schemas.android.com/apk/res/android}"
+        m=ET.parse(base/"AndroidManifest.xml").getroot()
+        self.assertEqual([x.tag for x in m],["uses-sdk","uses-permission","uses-permission","application"])
+        self.assertEqual(m.find("uses-sdk").attrib,{ns+"minSdkVersion":"27",ns+"targetSdkVersion":"27"})
+        self.assertTrue(all(set(x.attrib)=={ns+"name"} for x in m.findall("uses-permission")))
+        app=m.find("application")
+        self.assertEqual(app.get(ns+"allowBackup"),"false")
+        for k in ("debuggable","persistent","testOnly"):
+            self.assertNotEqual(app.get(ns+k),"true")
+        self.assertEqual([x.tag for x in app],["activity","service"])
+        self.assertEqual(app.find("activity").get(ns+"name"),".MainActivity")
+        self.assertEqual(app.find("service").get(ns+"name"),".CenterTile")
+        self.assertEqual(app.find("service").get(ns+"permission"),"android.permission.BIND_QUICK_SETTINGS_TILE")
+        src=base/"src/org/ooonana/eink"
+        self.assertFalse(list((base/"src").rglob("EpdcService.java")))
+        self.assertIn("CLIENT_DEPLOYMENT_APPROVED=false;",(src/"ServiceBackend.java").read_text())
+        helper=(base/"service-candidate/src/org/ooonana/eink/backend/EpdcService.java").read_text()
+        for marker in ("DEPLOYMENT_APPROVED=false;","OWNER_AUTHORIZATION_IMPLEMENTED=false;"):
+            self.assertIn(marker,helper)
+        contract=json.loads((repo/"docs/ooonana/eink/integration.json").read_text())
+        self.assertEqual(contract["requestedPermissions"],sorted(x.get(ns+"name") for x in m.findall("uses-permission")))
+        self.assertEqual(contract["applicationId"],m.get("package"))
+        self.assertFalse(contract["serviceCandidate"]["enabled"])
+        self.assertFalse(contract["serviceCandidate"]["clientDeploymentGate"])
+        self.assertFalse(contract["runtimePropertyWriter"])
+
+
+class Api27ResourceContract(unittest.TestCase):
+    """Source regression for the reference-only Oreo windowBackground attribute."""
+
+    def assert_white_window_background(self, root):
+        styles = root.findall("style[@name='Mono']")
+        self.assertEqual(len(styles), 1)
+        items = styles[0].findall("item[@name='android:windowBackground']")
+        self.assertEqual(len(items), 1)
+        self.assertEqual((items[0].text or "").strip(), "@android:color/white")
+
+    def test_ordinary_theme_uses_public_white_resource(self):
+        import xml.etree.ElementTree as ET
+        base = Path(__file__).resolve().parents[1]
+        ns = "{http://schemas.android.com/apk/res/android}"
+        manifest = ET.parse(base / "AndroidManifest.xml").getroot()
+        self.assertEqual(manifest.find("application").get(ns + "theme"), "@style/Mono")
+        self.assert_white_window_background(
+            ET.parse(base / "res/values/styles.xml").getroot())
+
+    def test_reject_literal_missing_duplicate_or_wrong_background(self):
+        import xml.etree.ElementTree as ET
+        def item(value):
+            return '<item name="android:windowBackground">' + value + '</item>'
+        white = item("@android:color/white")
+        self.assert_white_window_background(
+            ET.fromstring('<resources><style name="Mono">' + white + '</style></resources>'))
+        for fragment in (item("#FFFFFF"), item("@android:color/black"),
+                         item("@null"), "", white + white):
+            with self.subTest(fragment=fragment):
+                root = ET.fromstring('<resources><style name="Mono">' +
+                                     fragment + '</style></resources>')
+                with self.assertRaises(AssertionError):
+                    self.assert_white_window_background(root)

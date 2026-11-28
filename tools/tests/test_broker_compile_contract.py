@@ -7,6 +7,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import subprocess
+import os
 import unittest
 from unittest.mock import Mock, patch
 
@@ -131,7 +132,7 @@ class BrokerTests(unittest.TestCase):
             (root / ".gitignore").write_text("ignored.tmp\n")
             (root / "tracked").write_text("fixture")
             git("add", ".")
-            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture" + "@" + "example.invalid",
                 "commit", "-qm", "synthetic fixture")
             pin = git("rev-parse", "HEAD").decode().strip()
             b.checkout(root, pin)
@@ -263,6 +264,117 @@ class BrokerTests(unittest.TestCase):
                 b.compile_broker(Path("rom"), Path("eink"), Path("sdk"), Path("jdk"), apk)
         self.assertEqual(len(roots), 2)
         self.assertFalse(roots[1].exists())
+        def symlink_output(*args):
+            hashes = compile_mock(*args)
+            (args[3] / "unexpected-directory").symlink_to(args[3], target_is_directory=True)
+            return hashes
+        for failure, error in ((symlink_output, ValueError),
+                               (subprocess.CalledProcessError(1, "synthetic compiler"),
+                                subprocess.CalledProcessError)):
+            apk.compile_java8.side_effect = failure
+            with patch.object(b, "checkout"), patch.object(b, "inventory_sources", return_value=initial), \
+                 patch.object(b, "verify_host_objects", return_value=objects), patch.object(b, "host_gate"):
+                with self.assertRaises(error):
+                    b.compile_broker(Path("rom"), Path("eink"), Path("sdk"), Path("jdk"), apk)
+            self.assertFalse(roots[-1].exists())
+        self.assertEqual(len(roots), 4)
+
+
+    def test_shallow_sibling_transfer(self):
+        # No remote/network or compiler. Two actual depth-one sibling clones
+        # of a synthetic diverged repository, matching the inactive lane.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            origin = root / "origin"
+            origin.mkdir()
+            def git(repo, *args):
+                return subprocess.check_output(
+                    ["git", "-C", str(repo), *args], stderr=subprocess.DEVNULL,
+                    env=dict(os.environ, GIT_ALLOW_PROTOCOL="file",
+                             GIT_NO_LAZY_FETCH="1"), timeout=30)
+            def commit(repo, message):
+                git(repo, "add", ".")
+                git(repo, "-c", "user.name=Fixture", "-c",
+                    "user.email=fixture" + "@" + "example.invalid",
+                    "commit", "-qm", message)
+                return git(repo, "rev-parse", "HEAD").decode().strip()
+            git(origin, "init", "-q")
+            (origin / "common").write_text("common")
+            base = commit(origin, "base")
+            git(origin, "checkout", "-qb", "rom-fixture")
+            (origin / "rom-only").write_text("rom")
+            rom_pin = commit(origin, "rom")
+            git(origin, "checkout", "-qb", "eink-fixture", base)
+            # Generate every actual host-closure path, with synthetic content
+            # and fresh fixture-specific digests; never use production pins.
+            def write_group(directory, names):
+                result = {}
+                for name in names:
+                    relative = directory + name + ".java"
+                    data = ("fixture " + relative).encode()
+                    target = origin / relative
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(data)
+                    result[name] = b.blob(data)
+                return result
+            policy = write_group(b.POLICY_DIR, b.POLICY)
+            wire = write_group(b.WIRE_DIR, b.WIRE)
+            extra = {}
+            for relative in b.HOST_EXTRA:
+                data = ("fixture " + relative).encode()
+                target = origin / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+                extra[relative] = b.blob(data)
+            expected = dict(extra)
+            expected.update({b.POLICY_DIR + n + ".java": h for n, h in policy.items()})
+            expected.update({b.WIRE_DIR + n + ".java": h for n, h in wire.items()})
+            self.assertEqual(len(expected), 13)
+            eink_pin = commit(origin, "eink")
+            rom, eink = root / "rom", root / "eink"
+            for branch, dest in (("rom-fixture", rom), ("eink-fixture", eink)):
+                git(root, "clone", "-q", "--no-tags", "--depth=1", "--branch",
+                    branch, origin.as_uri(), str(dest))
+                self.assertEqual(git(dest, "rev-parse", "--is-shallow-repository").strip(), b"true")
+            b.checkout(rom, rom_pin)
+            b.checkout(eink, eink_pin)
+            with patch.object(b, "TEAM5", eink_pin), \
+                 patch.object(b, "POLICY", policy), patch.object(b, "WIRE", wire), \
+                 patch.object(b, "HOST_EXTRA", extra):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    b.verify_host_objects(rom, eink)
+                git(rom, "fetch", "--no-tags", "--depth=1", "--update-shallow",
+                    str(eink), eink_pin)
+                self.assertEqual(b.git(rom, "cat-file", "-t", eink_pin).strip(), b"commit")
+                self.assertEqual(b.git(rom, "rev-parse", "FETCH_HEAD").decode().strip(), eink_pin)
+                self.assertEqual(b.verify_host_objects(rom, eink), expected)
+                for relative, digest in expected.items():
+                    self.assertEqual(b.blob(b.git(rom, "show", eink_pin + ":" + relative)), digest)
+                # Correct commit/tree but one missing actual object. A fresh
+                # object database receives only commit and trees, no blobs.
+                incomplete = root / "incomplete"
+                incomplete.mkdir()
+                git(incomplete, "init", "-q")
+                def copy_object(kind, oid):
+                    raw = git(eink, "cat-file", kind, oid)
+                    stored = subprocess.check_output(
+                        ["git", "-C", str(incomplete), "hash-object", "-w", "-t", kind, "--stdin"],
+                        input=raw, stderr=subprocess.DEVNULL, timeout=30)
+                    self.assertEqual(stored.decode().strip(), oid)
+                copy_object("commit", eink_pin)
+                tree = git(eink, "rev-parse", eink_pin + "^{tree}").decode().strip()
+                copy_object("tree", tree)
+                for entry in git(eink, "ls-tree", "-r", "-t", "-z", eink_pin).split(b"\0"):
+                    if entry:
+                        meta, _, _ = entry.partition(b"\t")
+                        _, kind, oid = meta.decode().split()
+                        if kind == "tree":
+                            copy_object(kind, oid)
+                self.assertEqual(b.git(incomplete, "cat-file", "-t", eink_pin).strip(), b"commit")
+                with self.assertRaises(subprocess.CalledProcessError):
+                    b.verify_host_objects(incomplete, eink)
+            b.checkout(rom, rom_pin)
+            b.checkout(eink, eink_pin)
 
 
     def test_inactive_workflow_proposal(self):

@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory(prefix="screen-regression-") as d:
                         assert name in ''.join(lines), (code,lines)
                         assert all(draw.textlength(x,font=font)<=rs.REGION_W for x in lines)
                         checked.add((code,cjk))
-            assert checked=={(code,cjk) for code in ("E201","E202","E203") for cjk in (True,False)}
+            assert checked=={(code,cjk) for code in ("E201","E202","E302") for cjk in (True,False)}
             manifest={"schema":4,"version":v,"files":{"system":{"name":name,"bytes":190831781,"sha256":"a"*64}}}
             mf=root/(v+".json");mf.write_text(json.dumps(manifest))
             output=root/v
@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory(prefix="screen-regression-") as d:
             assert receipt["payload_name"]==name
             assert receipt["region"][3]+rs.REGION_Y<=rs.SCREEN_H
             assert receipt["region"][2]==rs.REGION_W
-            for code in ("E201","E202","E203"):
+            for code in ("E201","E202","E302"):
                 with Image.open(output/"preview"/(code+".png")) as im:
                     assert im.size==(rs.SCREEN_W,rs.SCREEN_H)
             alias=dict(receipt,payload_name=name.replace("phase4-","phaseX-",1))
@@ -79,7 +79,7 @@ with tempfile.TemporaryDirectory(prefix="screen-regression-") as d:
             rejects(lambda:launcher.validate_screen_binding(receipt,mf.read_bytes(),blob+b"x"))
             print("RENDER_FILENAME_PASS "+json.dumps({"name":name,"stage":stage,"region":receipt["region"],
                    "fonts":receipt["fonts"],"screens_sha256":receipt["screens_bin"]["sha256"],
-                   "preview_sha256":{k:receipt["previews_sha256"][k] for k in ("E201","E202","E203")}},sort_keys=True))
+                   "preview_sha256":{k:receipt["previews_sha256"][k] for k in ("E201","E202","E302")}},sort_keys=True))
     bad="readom-system-"+("x"*200)+".img.zst"
     rejects(lambda:rs.filename_parts(draw,bad,fonts.cjk[rs.BODY_ZH],rs.REGION_W))
     rejects(lambda:rs.text_block(fonts,"检查","Checking",[("甲","X"*200)]))

@@ -227,6 +227,7 @@ def main():
     fonts=out/"fonts";fonts.mkdir()
     for n in ("NotoSansCJK-Regular.ttc","Roboto-Regular.ttf","Roboto-Medium.ttf"):
         dump(out/"system.raw.img","/fonts/"+n,fonts/n)
+    print("REFERENCE_SCREEN_FONT_SHA256 "+json.dumps({n:b.file_sha(fonts/n) for n in ("NotoSansCJK-Regular.ttc","Roboto-Regular.ttf","Roboto-Medium.ttf")},sort_keys=True),flush=True)
     screens=out/"screens"
     run(sys.executable,ROOT/"installer/screens/render_screens.py","--manifest",out/"payload/manifest.json",
         "--profile",ROOT/"boot/profiles/pw3-5.16.2.1.1.json","--cjk-font",fonts/"NotoSansCJK-Regular.ttc",

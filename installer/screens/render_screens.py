@@ -142,7 +142,7 @@ BOOT_BODY = [(STUCK_ZH, STUCK_EN), (AGAIN_ZH, AGAIN_EN)]
 def screens(payload_mb, payload_name, supported):
     """Each screen: (name, title_zh, title_en, [(text_zh, text_en)], progress, number).
 
-    payload_name is on two of these screens because it is the one thing the
+    payload_name is on three of these screens because it is the one thing the
     owner cannot work out from the screen: "copy the package into documents"
     does not say which file, and the person reading it has no Wi-Fi and
     therefore cannot read the project page either. install.c looks for exactly
@@ -363,7 +363,8 @@ def wrap(draw, text, font, width, cjk, payload_name=None):
                 else:
                     line = trial
         return [l for l in lines + [line] if l]
-    # Tokens: a run of Latin letters, digits and their punctuation stays whole (Wi-Fi, 196, documents).
+    # Ordinary Latin tokens stay whole. Only the exact oversized payload name
+    # may use existing separators as break opportunities.
     tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9.'/-]*|.", text)
     tokens = [part for tok in tokens for part in
               (filename_parts(draw, tok, font, width) if tok == payload_name else [tok])]

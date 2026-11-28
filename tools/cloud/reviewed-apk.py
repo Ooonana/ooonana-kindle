@@ -19,7 +19,7 @@ SPEC.loader.exec_module(apk)
 # Immutable HQ-accepted source revisions, not moving PR branch heads.
 # The backend uses only the reviewed compile-only contract, no privileged APK.
 TARGETS={
-    "launcher":("436a3badce91cc360ba31697096fd9afc779a6a7","apps/launcher",
+    "launcher":("0957744d32eb3c039d2f28c3bd8c705fda0f1771","apps/launcher",
                 "org.ooonana.launcher",".HomeActivity","apps/launcher/tests/test_launcher.py"),
     "reader-hub":("4385997291d79468986a396321b8f6a0c9c6cd0f","apps/reader-hub",
                   "org.ooonana.readerhub",".MainActivity","apps/reader-hub/tests/run-host.sh"),

@@ -50,7 +50,9 @@ public:
         if(!owner()||!authorized(ep)||ep<=epoch_||!t||until<=t||until-t>900000)return false;
         epoch_=ep;last_=t;deadline_=until;id_=0;fenced_.store(false);return true;
     }
-    void invalidate(){fenced_.store(true);} // binder death/source loss can call before queue
+    void invalidate(){fenced_.store(true);} // local lifecycle destruction
+    // Only on owner thread: delayed cleanup for old capability cannot fence new epoch.
+    void invalidateEpoch(uint64_t ep){if(owner()&&epoch_==ep)fenced_.store(true);}
     int refresh(uint64_t ep,uint64_t id){
         if(!permits(ep)||!id||id<=id_)return -EACCES;
         id_=id;int result=request_(live_,ep,id);

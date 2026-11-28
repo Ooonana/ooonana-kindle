@@ -10,30 +10,34 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class RecoverySupervisor {
     private final SerializedActuator actuator;
     private final Executor executor;
-    private volatile SessionDeadline current;
-    private final AtomicBoolean queued=new AtomicBoolean();
+    private static final class Entry {
+        final SessionDeadline session;final AtomicBoolean queued=new AtomicBoolean();
+        Entry(SessionDeadline s){session=s;}
+    }
+    private volatile Entry current;
     public RecoverySupervisor(SerializedActuator a,Executor e){actuator=a;executor=e;}
     public synchronized boolean admit(SessionDeadline s){
-        if(current!=null||queued.get()||!actuator.admit(s))return false;
-        current=s;return true;
+        if(current!=null||!actuator.admit(s))return false;
+        current=new Entry(s);return true;
     }
     public boolean lost(SessionDeadline s){
-        if(s==null||current!=s)return false;
+        Entry entry=current;
+        if(s==null||entry==null||entry.session!=s)return false;
         s.invalidate();
-        if(!queued.compareAndSet(false,true))return true;
+        if(!entry.queued.compareAndSet(false,true))return true;
         try{
             executor.execute(()->{
                 try{
-                    if(current==s&&actuator.recoverSession(s)){
-                        synchronized(this){if(current==s)current=null;}
+                    if(current==entry&&actuator.recoverSession(s)){
+                        synchronized(this){if(current==entry)current=null;}
                     }
-                }finally{queued.set(false);}
+                }finally{entry.queued.set(false);}
             });
             return true;
-        }catch(RuntimeException e){queued.set(false);return false;}
+        }catch(RuntimeException e){entry.queued.set(false);return false;}
     }
     public synchronized boolean recoverAtStartup(){
         // Startup recovery is a separate authenticated owner operation.
-        return current==null&&!queued.get()&&actuator.recover();
+        return current==null&&actuator.recover();
     }
 }

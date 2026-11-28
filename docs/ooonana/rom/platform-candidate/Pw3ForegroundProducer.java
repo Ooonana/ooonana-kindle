@@ -16,7 +16,13 @@ import android.os.SystemClock;
  * callbacks. Local AM listeners only post work; never call a remote peer under
  * the AM lock. Broadcasts are hints, never positive authorization. */
 final class Pw3ForegroundProducer {
-    interface Authority { boolean stillAuthorized(long epoch,String nonce); }
+    interface Authority {
+        boolean stillAuthorized(long epoch,String nonce);
+        // Local atomic fence only, never remote Binder/IO while AM lock is held.
+        // Actual independently protected provider must implement this and its
+        // corresponding actuator fence before positive production admission.
+        default void invalidateForward(long epoch,String nonce) {}
+    }
     interface Sink { void focus(long sequence,long request,long time,String pkg,boolean awake); void lost(); }
     static final Authority UNAVAILABLE=(epoch,nonce)->false;
     private final ActivityManagerService am;
@@ -63,6 +69,7 @@ final class Pw3ForegroundProducer {
     // sends an immediate uncertain observation before one-shot confirmation.
     void changed(){
         if(!liveSession)return;
+        authority.invalidateForward(epoch,nonce);
         if(generation.incrementAndGet()<=0){invalidate();return;}
         if(changes.incrementAndGet()>32){changes.decrementAndGet();invalidate();return;}
         if(!handler.post(()->{try{if(live){handler.removeCallbacks(confirm);observe(0,false);
@@ -107,7 +114,7 @@ final class Pw3ForegroundProducer {
             if(!awake)stop();
         }catch(RuntimeException e){stop();}
     }
-    void invalidate(){liveSession=false;generation.incrementAndGet();handler.post(this::stop);}
+    void invalidate(){liveSession=false;generation.incrementAndGet();authority.invalidateForward(epoch,nonce);handler.post(this::stop);}
     void stop(){
         if(!live)return;
         live=false;liveSession=false;handler.removeCallbacks(confirm);

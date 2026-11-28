@@ -79,8 +79,8 @@ public final class Pw3PlatformBroker extends Service {
     private void invalidate(SessionDeadline expected){
         if(expected==null)return;
         expected.invalidate(); // synchronous at ingress, not queued behind operations
-        if(port!=null&&fence==expected)port.invalidate(expected.epoch(),expected.nonce());
-        handler.post(()->{if(fence==expected)closeSession();});
+        try{if(port!=null&&fence==expected)port.invalidate(expected.epoch(),expected.nonce());}
+        finally{handler.post(()->{if(fence==expected)closeSession();});}
     }
     @Override public IBinder onBind(Intent intent){return port==null?null:control;}
     private final Binder control=new Binder(){

@@ -59,6 +59,11 @@ public class ActuatorTest {
   check(supervisor.lost(s1)&&queue.size()==1&&!s1.allows(1001));check(!supervisor.admit(new SessionDeadline(1,N,1000,901000)));
   queue.remove(0).run();check(j2.r==null);SessionDeadline s2=new SessionDeadline(1,N,1000,901000);check(supervisor.admit(s2));
   check(!supervisor.lost(s1)&&s2.allows(1001));check(supervisor.lost(s2));queue.remove(0).run();
+  SessionDeadline s3=new SessionDeadline(1,N,1000,901000);check(supervisor.admit(s3));
+  check(act2.apply(1,N,1,Policy.preset(Policy.Profile.FAST)));check(supervisor.lost(s3));
+  j2.refuseClear=true;queue.remove(0).run();check(j2.r!=null&&!s3.allows(1001));
+  check(!supervisor.admit(new SessionDeadline(1,N,1000,901000)));j2.refuseClear=false;
+  check(supervisor.lost(s3));queue.remove(0).run();check(j2.r==null);
   System.out.println("ACTUATOR_HOST_PASS verified journal-first, loss fence, restart restore, readback and conflict cases");
  }
 }'''

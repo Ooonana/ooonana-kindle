@@ -66,18 +66,19 @@ class Pw3HwcEndpoint final : public BBinder {
             if(sf!=nullptr){
                 auto* transport=sf->pw3Hwc1Transport(); // owner thread only
                 if(transport){
-                    if(code==3||!permits(*session)){
-                        transport->invalidate();
+                    if(code==4||!permits(*session)){
+                        transport->invalidateEpoch(session->epoch);
                         if(session->request)transport->cancel(session->epoch,session->request);
-                        if(code==3)rc=0;
+                        if(code==4)rc=0;
                     }else{
                         if(!session->admitted)session->admitted=transport->admit(session->epoch,session->deadline);
                         if(session->admitted&&permits(*session)){
                             if(code==1){rc=transport->refresh(session->epoch,id);if(rc==0)session->request=id;}
                             else if(code==2&&id==session->request)rc=transport->status(session->epoch,id,&marker);
+                            else if(code==3&&id==session->request){transport->cancel(session->epoch,id);rc=0;}
                         }
                         if(!permits(*session)){
-                            transport->invalidate();
+                            transport->invalidateEpoch(session->epoch);
                             if(session->request)transport->cancel(session->epoch,session->request);
                             rc=-EACCES;marker=0;
                         }
@@ -95,9 +96,9 @@ class Pw3HwcEndpoint final : public BBinder {
     Pw3HwcEndpoint(const sp<SurfaceFlinger>& sf,uid_t u,uint64_t e,uint64_t d,const String16& n)
         :flinger_(sf),session_(std::make_shared<Session>(u,e,d,n)){}
     void revoke(){
-        session_->lost.store(true); // before any handler work
+        if(session_->lost.exchange(true))return; // before any handler work
         sp<SurfaceFlinger> sf=flinger_.promote();
-        if(sf!=nullptr)sf->postMessageAsync(new Work(flinger_,session_,nullptr,3,0));
+        if(sf!=nullptr)sf->postMessageAsync(new Work(flinger_,session_,nullptr,4,0));
     }
 public:
     // Protected platform registration would use this factory. No registration
@@ -120,7 +121,6 @@ protected:
            epoch<=0||uint64_t(epoch)!=session_->epoch||nonce!=session_->nonce||id<=0){
             revoke();return BAD_VALUE;
         }
-        if(code==3){revoke();reply->writeInt32(0);return reply->writeInt32(0);}
         if(!permits(*session_)||session_->busy.exchange(true)){revoke();return PERMISSION_DENIED;}
         sp<SurfaceFlinger> sf=flinger_.promote();auto result=std::make_shared<Result>();
         if(sf==nullptr||sf->postMessageAsync(new Work(flinger_,session_,result,code,uint64_t(id)))!=NO_ERROR){

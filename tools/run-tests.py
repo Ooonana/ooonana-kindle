@@ -63,6 +63,7 @@ TESTS = [
     ('usb-gate', 'python', ['tools/tests/test_usb_gate.py'], False),
     ('release-url', 'python', ['tools/tests/test_release_url.py'], False),
     ('launcher-name', 'python', ['tools/tests/test_launcher_name.py'], False),
+    ('ooonana-launcher', 'python', ['apps/launcher/tests/test_launcher.py'], False),
     ('font-config', 'python', ['tools/tests/test_font_config.py'], False),
     ('screens', 'python', ['tools/tests/test_screens.py'], False),
     ('doc-pairs', 'python', ['tools/tests/test_doc_pairs.py'], False),

@@ -1,0 +1,7 @@
+<!-- SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
+     SPDX-License-Identifier: Apache-2.0
+     Adapted from docs/ooonana/branding/art/icon.svg (provisional Team 4 identity). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="256" android:viewportHeight="256">
+    <path android:fillColor="#FFFFFF" android:pathData="M40,0H216Q256,0 256,40V216Q256,256 216,256H40Q0,256 0,216V40Q0,0 40,0Z"/>
+    <path android:fillColor="#00000000" android:strokeColor="#000000" android:strokeWidth="12" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M48,82Q88,64 128,94Q168,64 208,82V174Q168,156 128,186Q88,156 48,174Z M128,94V186 M101,121A11,11 0,1 1,79,121A11,11 0,1 1,101,121 M139,42A11,11 0,1 1,117,42A11,11 0,1 1,139,42 M177,121A11,11 0,1 1,155,121A11,11 0,1 1,177,121"/>
+</vector>

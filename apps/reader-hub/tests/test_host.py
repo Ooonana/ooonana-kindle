@@ -20,7 +20,7 @@ def main():
     assert len(app.findall("activity")) == 1
     assert not any(app.findall(tag) for tag in ("provider", "receiver", "service"))
     with tempfile.TemporaryDirectory() as temp:
-        subprocess.run(["javac", "--release", "8", "-d", temp, str(ROOT / "src/org/ooonana/readerhub/Library.java"), str(ROOT / "tests/LibraryTest.java")], check=True, timeout=30)
+        subprocess.run(["javac", "--release", "8", "-d", temp, str(ROOT / "src/org/ooonana/readerhub/Library.java"), str(ROOT / "src/org/ooonana/readerhub/IndexStore.java"), str(ROOT / "src/org/ooonana/readerhub/ApkEvidence.java"), str(ROOT / "tests/LibraryTest.java")], check=True, timeout=30)
         subprocess.run(["java", "-cp", temp, "org.ooonana.readerhub.LibraryTest"], check=True, timeout=10)
     print("Reader Hub manifest contract passed; Android adapter not compiled or executed")
 

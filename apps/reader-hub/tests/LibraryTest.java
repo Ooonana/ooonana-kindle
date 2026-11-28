@@ -27,6 +27,21 @@ public final class LibraryTest {
         for(int i=3;i<=Library.MAX;i++)check(l.add(book(i,i+".pdf")));
         check(l.size()==Library.MAX);check(!l.add(book(999,"overflow.pdf")));
         check(Library.decode(l.encode()).size()==Library.MAX);
+        check(l.copy().size()==l.size());
+        check(IndexStore.orphanReads(l,Arrays.asList(uri(1),uri(999),"content://evil/document/a")).equals(Collections.singletonList(uri(999))));
+        java.io.File dir=java.nio.file.Files.createTempDirectory("reader-test").toFile();
+        java.io.File index=new java.io.File(dir,"library.index");
+        IndexStore store=new IndexStore(index);
+        store.save(l);check(store.load().size()==Library.MAX);
+        Library changed=l.copy();changed.remove(uri(1));store.save(changed);
+        check(store.load().size()==Library.MAX-1);check(l.size()==Library.MAX);
+        java.nio.file.Files.write(index.toPath(),new byte[0]);
+        try{store.load();throw new AssertionError("empty index");}catch(IOException expected){checks++;}
+        check(index.delete());check(dir.delete());
+        ApkEvidence hash=ApkEvidence.inspect(new java.io.ByteArrayInputStream(new byte[]{97,98,99}),3);
+        check(hash.size==3);check(hash.sha256.equals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));check(hash.candidate().startsWith("No matching"));
+        try{ApkEvidence.inspect(new java.io.ByteArrayInputStream(new byte[4]),3);throw new AssertionError("oversized");}catch(IOException expected){checks++;}
+        try{ApkEvidence.inspect(new java.io.ByteArrayInputStream(new byte[0]),3);throw new AssertionError("empty");}catch(IOException expected){checks++;}
         System.out.println("Reader Hub host model: "+checks+" checks passed");
     }
 }

@@ -12,7 +12,7 @@ public final class Library {
         public final String uri, name, mime;
         public final long size, opened;
         public Book(String uri, String name, String mime, long size, long opened) {
-            if (!validUri(uri) || !validName(name) || !mime.equals(type(name)) || size < -1 || opened < 0)
+            if (!validUri(uri) || !validName(name) || mime == null || !mime.equals(type(name)) || size < -1 || opened < 0)
                 throw new IllegalArgumentException("Invalid document");
             this.uri=uri; this.name=name; this.mime=mime; this.size=size; this.opened=opened;
         }
@@ -53,6 +53,7 @@ public final class Library {
     public static boolean canOpen(Book b, boolean granted, boolean handler) {
         return b!=null && !b.mime.isEmpty() && granted && handler;
     }
+    public Library copy() throws IOException {return decode(encode());}
     public int size(){return books.size();}
     public boolean contains(String uri){return books.containsKey(uri);}
     public boolean add(Book b) {

@@ -228,12 +228,22 @@ def build_incremental(image, expect_sha256):
     return value
 
 
+def validate_screen_binding(screens, manifest_bytes, screens_bin):
+    system = json.loads(manifest_bytes)['files']['system']
+    if (screens.get('schema') != 2 or screens.get('payload_name') != system['name'] or
+            screens.get('manifest_sha256') != sha(manifest_bytes) or
+            screens.get('payload_mb') != round(system['bytes'] / 1e6) or
+            sha(screens_bin) != screens['screens_bin']['sha256']):
+        sys.exit('the screens were rendered for another payload or manifest')
+
+
 def installer_inputs(a, conf, data_path, data_size):
     """The release the entry installs: checked against the entry, as C and blobs."""
     if not (a.screens and a.release_url and a.ca_bundle and a.zstd_archive and a.system_image):
         sys.exit('--installer needs --screens, --system-image, --release-url, --ca-bundle and --zstd-archive')
     lock = json.loads((PORT / 'source-lock.json').read_text())
-    manifest = json.loads((a.installer / 'manifest.json').read_text())
+    manifest_bytes = (a.installer / 'manifest.json').read_bytes()
+    manifest = json.loads(manifest_bytes)
     if manifest['schema'] != 4:
         sys.exit('the payload manifest is not schema 4: ' + str(a.installer))
     system, data = manifest['files']['system'], manifest['files']['data']
@@ -253,8 +263,7 @@ def installer_inputs(a, conf, data_path, data_size):
         sys.exit('the zstd archive is not the one in source-lock.json')
     screens = json.loads((a.screens / 'build-result.json').read_text())
     screens_bin = (a.screens / 'screens.bin').read_bytes()
-    if screens['payload_mb'] != round(system['bytes'] / 1e6) or sha(screens_bin) != screens['screens_bin']['sha256']:
-        sys.exit('the screens were rendered for another payload')
+    validate_screen_binding(screens, manifest_bytes, screens_bin)
     # E101 names the model and firmware this build is for, and a screen that
     # named another one would send someone looking for the wrong thing. The
     # names come from the profile both sides read (boot/profiles/).
@@ -298,6 +307,9 @@ def installer_inputs(a, conf, data_path, data_size):
                'data_template_sha256': data['sha256'], 'boot_image_sha256': manifest['boot_image_sha256'],
                'build_incremental': incremental,
                'screens_sha256': screens['screens_bin']['sha256'],
+               'screens_manifest_sha256': screens['manifest_sha256'],
+               'screens_payload_name': screens['payload_name'],
+               'screen_fonts_sha256': screens['fonts'],
                'ca_bundle': lock['installer_ca_bundle']['version'],
                'zstd': lock['installer_zstd']['version']}
     return {'pw3_data_template': template, 'pw3_ca_bundle': ca, 'pw3_screens': screens_bin}, '\n'.join(release) + '\n', receipt

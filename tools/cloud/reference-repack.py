@@ -91,7 +91,7 @@ def ext4_check(raw, size, empty=False):
 def emit_manifest(raw, raw_sha, template, data_sha, boot, version, epoch, out, original_packed=None):
     b.need(re.fullmatch(r"phase4-[a-z0-9-]{1,32}",version), "candidate version")
     out.mkdir()
-    packed=out/f"readom-system-{version}.img.zst"
+    packed=out/load("reference_names",ROOT/"tools/cloud/reference-names.py").payload_name(version)
     data=out/f"readom-data-{version}.img.zst"
     if original_packed is not None:
         b.need(raw_sha==b.RAW_SHA and b.file_sha(original_packed)==b.PACKED_SHA,"control packed reference")
@@ -227,6 +227,7 @@ def main():
     fonts=out/"fonts";fonts.mkdir()
     for n in ("NotoSansCJK-Regular.ttc","Roboto-Regular.ttf","Roboto-Medium.ttf"):
         dump(out/"system.raw.img","/fonts/"+n,fonts/n)
+    print("REFERENCE_SCREEN_FONT_SHA256 "+json.dumps({n:b.file_sha(fonts/n) for n in ("NotoSansCJK-Regular.ttc","Roboto-Regular.ttf","Roboto-Medium.ttf")},sort_keys=True),flush=True)
     screens=out/"screens"
     run(sys.executable,ROOT/"installer/screens/render_screens.py","--manifest",out/"payload/manifest.json",
         "--profile",ROOT/"boot/profiles/pw3-5.16.2.1.1.json","--cjk-font",fonts/"NotoSansCJK-Regular.ttc",

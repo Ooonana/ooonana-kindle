@@ -28,9 +28,9 @@ concurrency:
 jobs:
   packaging:
     name: Reference ${{ inputs.stage }}
-    if: github.event_name == 'workflow_dispatch' && inputs.confirm_free_quota && vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_free_quota && vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true' && github.ref == 'refs/heads/main' && (inputs.stage == 'control' || inputs.stage == 'alpha-001')
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: ${{ inputs.stage == 'alpha-001' && 20 || 16 }}
     steps:
       - name: Confirm exact reviewed checkout before downloads
         env:
@@ -65,5 +65,11 @@ jobs:
       - name: Rebuild and verify installer
         env:
           PHASE4_STAGE: ${{ inputs.stage }}
-        run: bash tools/cloud/measure.sh reference timeout 17m bash tools/cloud/phase4-hosted.sh
+        run: |
+          case "$PHASE4_STAGE" in
+            control) limit=13m ;;
+            alpha-001) limit=17m ;;
+            *) exit 1 ;;
+          esac
+          bash tools/cloud/measure.sh reference timeout "$limit" bash tools/cloud/phase4-hosted.sh
       # HQ explicitly disables all artifact uploads. Hashes/receipts are logged.

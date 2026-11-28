@@ -142,7 +142,7 @@ BOOT_BODY = [(STUCK_ZH, STUCK_EN), (AGAIN_ZH, AGAIN_EN)]
 def screens(payload_mb, payload_name, supported):
     """Each screen: (name, title_zh, title_en, [(text_zh, text_en)], progress, number).
 
-    payload_name is on two of these screens because it is the one thing the
+    payload_name is on three of these screens because it is the one thing the
     owner cannot work out from the screen: "copy the package into documents"
     does not say which file, and the person reading it has no Wi-Fi and
     therefore cannot read the project page either. install.c looks for exactly
@@ -335,21 +335,39 @@ def screens(payload_mb, payload_name, supported):
     return s
 
 
-def wrap(draw, text, font, width, cjk):
+def filename_parts(draw, name, font, width):
+    """Only the exact payload filename may break at existing separators.
+    No inserted characters, truncation or changes to the name.
+    An oversized indivisible component remains a hard error.
+    """
+    if draw.textlength(name, font=font) <= width:
+        return [name]
+    parts = re.findall(r"[^.-]+[.-]*", name)
+    if ''.join(parts) != name or any(draw.textlength(p, font=font) > width for p in parts):
+        sys.exit('a filename component is wider than the region: ' + name)
+    return parts
+
+
+def wrap(draw, text, font, width, cjk, payload_name=None):
     """Lines no wider than width: Chinese breaks between characters (not before closing
     or after opening punctuation), English between words."""
     if not cjk:
         lines, line = [], ''
         for word in text.split(' '):
-            trial = (line + ' ' + word).strip()
-            if line and draw.textlength(trial, font=font) > width:
-                lines.append(line)
-                line = word
-            else:
-                line = trial
+            parts = filename_parts(draw, word, font, width) if word == payload_name else [word]
+            for i, part in enumerate(parts):
+                trial = (line + (' ' if i == 0 else '') + part).strip()
+                if line and draw.textlength(trial, font=font) > width:
+                    lines.append(line)
+                    line = part
+                else:
+                    line = trial
         return [l for l in lines + [line] if l]
-    # Tokens: a run of Latin letters, digits and their punctuation stays whole (Wi-Fi, 196, documents).
+    # Ordinary Latin tokens stay whole. Only the exact oversized payload name
+    # may use existing separators as break opportunities.
     tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9.'/-]*|.", text)
+    tokens = [part for tok in tokens for part in
+              (filename_parts(draw, tok, font, width) if tok == payload_name else [tok])]
     lines, line = [], []
     for tok in tokens:
         if not line and tok == ' ':
@@ -402,16 +420,16 @@ class Fonts:
         self.latin_title = ImageFont.truetype(str(latin_title), TITLE_EN)
 
 
-def text_block(fonts, title_zh, title_en, paragraphs):
+def text_block(fonts, title_zh, title_en, paragraphs, payload_name=None):
     """The screen's text as one grey bitmap of the region's width."""
     scratch = ImageDraw.Draw(Image.new('L', (1, 1)))
     rows = []   # (text, font, size, gap before)
     rows.append((title_zh, fonts.cjk[TITLE_ZH], TITLE_ZH, 0))
     rows.append((title_en, fonts.latin_title, TITLE_EN, GAP_LANG))
     for zh, en in paragraphs:
-        for i, line in enumerate(wrap(scratch, zh, fonts.cjk[BODY_ZH], REGION_W, True)):
+        for i, line in enumerate(wrap(scratch, zh, fonts.cjk[BODY_ZH], REGION_W, True, payload_name)):
             rows.append((line, fonts.cjk[BODY_ZH], BODY_ZH, GAP_PARA if i == 0 else 0))
-        for i, line in enumerate(wrap(scratch, en, fonts.latin[BODY_EN], REGION_W, False)):
+        for i, line in enumerate(wrap(scratch, en, fonts.latin[BODY_EN], REGION_W, False, payload_name)):
             rows.append((line, fonts.latin[BODY_EN], BODY_EN, GAP_LANG if i == 0 else 0))
     height = sum(round(size * LINE) + gap for _, _, size, gap in rows)
     img = Image.new('L', (REGION_W, height), 255)
@@ -489,9 +507,17 @@ def main():
     a = ap.parse_args()
     if platform.node() != 'lima-pw3' or os.geteuid() == 0:
         sys.exit('Run as the builder in the build VM.')
-    manifest = json.loads(a.manifest.read_text())
+    render(a)
+
+
+def render(a):
+    """Render the production bitmaps on supplied local files; no device or network."""
+    manifest_bytes = a.manifest.read_bytes()
+    manifest = json.loads(manifest_bytes)
     payload_mb = round(manifest['files']['system']['bytes'] / 1e6)
     payload_name = manifest['files']['system']['name']
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*\.img\.zst', payload_name):
+        sys.exit('unsafe payload filename: ' + payload_name)
     fonts = Fonts(a.cjk_font, a.latin_font, a.latin_title_font)
     out = a.output
     out.mkdir(parents=True, exist_ok=False)
@@ -501,7 +527,7 @@ def main():
     supported = (profile['supported_zh'], profile['supported_en'])
     defs = screens(payload_mb, payload_name, supported)
     glyph_img, chars, xs, widths = glyphs(fonts)
-    texts = [text_block(fonts, title_zh, title_en, paras) for _, title_zh, title_en, paras, _, _ in defs]
+    texts = [text_block(fonts, title_zh, title_en, paras, payload_name) for _, title_zh, title_en, paras, _, _ in defs]
     # How tall each screen draws, as screen_render draws it: its text, then a
     # progress bar with the percentage under it, or the number by itself, or
     # neither. The region is the tallest of those, because the device clears the
@@ -558,6 +584,7 @@ def main():
         previews[name] = sha(path.read_bytes())
 
     result = {'schema': 2, 'payload_mb': payload_mb, 'payload_name': payload_name,
+              'manifest_sha256': sha(manifest_bytes),
               'supported': list(supported),
               'profile': a.profile.name, 'region': [REGION_X, REGION_Y, REGION_W, region_h],
               'screens': [d[0] for d in defs], 'screens_bin': {'bytes': len(blob), 'sha256': sha(blob)},

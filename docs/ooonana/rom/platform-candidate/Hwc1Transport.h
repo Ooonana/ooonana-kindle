@@ -51,6 +51,7 @@ public:
         epoch_=ep;last_=t;deadline_=until;id_=0;fenced_.store(false);return true;
     }
     void invalidate(){fenced_.store(true);} // local lifecycle destruction
+    void powerTransition(){invalidate();if(owner()&&id_)cancel_(live_,epoch_,id_);}
     // Only on owner thread: delayed cleanup for old capability cannot fence new epoch.
     void invalidateEpoch(uint64_t ep){if(owner()&&epoch_==ep)fenced_.store(true);}
     int refresh(uint64_t ep,uint64_t id){

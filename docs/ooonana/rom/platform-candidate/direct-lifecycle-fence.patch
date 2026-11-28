@@ -1,0 +1,163 @@
+From: Ooonana Kindle Team 3
+Subject: [CANDIDATE ONLY] Synchronous framework lifecycle invalidation
+
+Exact frameworks/base 7e7ea0991020d15cdb69c5da933c282c92f884ef. No automatic application or positive authorization; framework-local generation only.
+
+--- a/services/core/java/com/android/server/power/PowerManagerService.java
++++ b/services/core/java/com/android/server/power/PowerManagerService.java
+@@ -1571,8 +1571,9 @@
+ 
+     @VisibleForTesting
+     void setWakefulnessLocked(int wakefulness, int reason) {
+-        if (mWakefulness != wakefulness) {
+-            mWakefulness = wakefulness;
++        if (mWakefulness != wakefulness) {
++            com.android.server.Pw3LifecycleFence.changed();
++            mWakefulness = wakefulness;
+             mWakefulnessChanging = true;
+             mDirty |= DIRTY_WAKEFULNESS;
+             if (mNotifier != null) {
+@@ -2635,8 +2636,9 @@
+         return false;
+     }
+ 
+-    private void setHalAutoSuspendModeLocked(boolean enable) {
+-        if (enable != mHalAutoSuspendModeEnabled) {
++    private void setHalAutoSuspendModeLocked(boolean enable) {
++        if (enable != mHalAutoSuspendModeEnabled) {
++            com.android.server.Pw3LifecycleFence.changed(); // before native suspend admission
+             if (DEBUG) {
+                 Slog.d(TAG, "Setting HAL auto-suspend mode to " + enable);
+             }
+--- a/services/core/java/com/android/server/am/ActivityStack.java
++++ b/services/core/java/com/android/server/am/ActivityStack.java
+@@ -1067,7 +1067,8 @@
+         if (mCurrentUser == userId) {
+             return;
+         }
+-        mCurrentUser = userId;
++        com.android.server.Pw3LifecycleFence.changed();
++        mCurrentUser = userId;
+ 
+         // Move userId's tasks to the top.
+         int index = mTaskHistory.size();
+@@ -1319,7 +1320,8 @@
+ 
+         if (DEBUG_STATES) Slog.v(TAG_STATES, "Moving to PAUSING: " + prev);
+         else if (DEBUG_PAUSE) Slog.v(TAG_PAUSE, "Start pausing: " + prev);
+-        mResumedActivity = null;
++        com.android.server.Pw3LifecycleFence.changed();
++        mResumedActivity = null;
+         mPausingActivity = prev;
+         mLastPausedActivity = prev;
+         mLastNoHistoryActivity = (prev.intent.getFlags() & Intent.FLAG_ACTIVITY_NO_HISTORY) != 0
+@@ -2272,7 +2274,8 @@
+         return result;
+     }
+ 
+-    void setResumedActivityLocked(ActivityRecord r, String reason) {
++    void setResumedActivityLocked(ActivityRecord r, String reason) {
++        com.android.server.Pw3LifecycleFence.changed();
+         // TODO: move mResumedActivity to stack supervisor,
+         // there should only be 1 global copy of resumed activity.
+         mResumedActivity = r;
+@@ -3860,7 +3863,8 @@
+         mStackSupervisor.mGoingToSleepActivities.remove(r);
+         mStackSupervisor.mActivitiesWaitingForVisibleActivity.remove(r);
+         if (mResumedActivity == r) {
+-            mResumedActivity = null;
++            com.android.server.Pw3LifecycleFence.changed();
++            mResumedActivity = null;
+         }
+         final ActivityState prevState = r.state;
+         if (DEBUG_STATES) Slog.v(TAG_STATES, "Moving to FINISHING: " + r);
+@@ -4052,7 +4056,8 @@
+      */
+     void onActivityRemovedFromStack(ActivityRecord r) {
+         if (mResumedActivity == r) {
+-            mResumedActivity = null;
++            com.android.server.Pw3LifecycleFence.changed();
++            mResumedActivity = null;
+         }
+         if (mPausingActivity == r) {
+             mPausingActivity = null;
+@@ -5045,7 +5050,8 @@
+      * @param app The app of the activity that died.
+      * @return result from removeHistoryRecordsForAppLocked.
+      */
+-    boolean handleAppDiedLocked(ProcessRecord app) {
++    boolean handleAppDiedLocked(ProcessRecord app) {
++        com.android.server.Pw3LifecycleFence.changed();
+         if (mPausingActivity != null && mPausingActivity.app == app) {
+             if (DEBUG_PAUSE || DEBUG_CLEANUP) Slog.v(TAG_PAUSE,
+                     "App died while pausing: " + mPausingActivity);
+--- a/services/core/java/com/android/server/am/ActivityRecord.java
++++ b/services/core/java/com/android/server/am/ActivityRecord.java
+@@ -1947,8 +1947,9 @@
+         synchronized (service) {
+             mStackSupervisor.reportActivityVisibleLocked(this);
+             if (DEBUG_SWITCH) Log.v(TAG_SWITCH, "windowsVisibleLocked(): " + this);
+-            if (!nowVisible) {
+-                nowVisible = true;
++            if (!nowVisible) {
++                com.android.server.Pw3LifecycleFence.changed();
++                nowVisible = true;
+                 lastVisibleTime = SystemClock.uptimeMillis();
+                 if (idle || mStackSupervisor.isStoppingNoHistoryActivity()) {
+                     // If this activity was already idle or there is an activity that must be
+@@ -1977,8 +1978,9 @@
+     }
+ 
+     @Override
+-    public void onWindowsGone() {
+-        synchronized (service) {
++    public void onWindowsGone() {
++        synchronized (service) {
++            com.android.server.Pw3LifecycleFence.changed();
+             if (DEBUG_SWITCH) Log.v(TAG_SWITCH, "windowsGone(): " + this);
+             nowVisible = false;
+         }
+--- a/services/core/java/com/android/server/am/ActivityStackSupervisor.java
++++ b/services/core/java/com/android/server/am/ActivityStackSupervisor.java
+@@ -712,7 +712,8 @@
+ 
+         if (focusCandidate != mFocusedStack) {
+             mLastFocusedStack = mFocusedStack;
+-            mFocusedStack = focusCandidate;
++            com.android.server.Pw3LifecycleFence.changed();
++            mFocusedStack = focusCandidate;
+ 
+             EventLogTags.writeAmFocusedStack(
+                     mCurrentUser, mFocusedStack == null ? -1 : mFocusedStack.getStackId(),
+@@ -3491,7 +3492,8 @@
+ 
+         mUserStackInFront.put(mCurrentUser, focusStackId);
+         final int restoreStackId = mUserStackInFront.get(userId, HOME_STACK_ID);
+-        mCurrentUser = userId;
++        com.android.server.Pw3LifecycleFence.changed();
++        mCurrentUser = userId;
+ 
+         mStartingUsers.add(uss);
+         for (int displayNdx = mActivityDisplays.size() - 1; displayNdx >= 0; --displayNdx) {
+--- a/services/core/java/com/android/server/am/KeyguardController.java
++++ b/services/core/java/com/android/server/am/KeyguardController.java
+@@ -103,7 +103,8 @@
+         if (!showingChanged && secondaryDisplayShowing == mSecondaryDisplayShowing) {
+             return;
+         }
+-        mKeyguardShowing = showing;
++        com.android.server.Pw3LifecycleFence.changed();
++        mKeyguardShowing = showing;
+         mSecondaryDisplayShowing = secondaryDisplayShowing;
+         if (showingChanged) {
+             dismissDockedStackIfNeeded();
+@@ -233,7 +234,8 @@
+     private void visibilitiesUpdated() {
+         final boolean lastOccluded = mOccluded;
+         final ActivityRecord lastDismissingKeyguardActivity = mDismissingKeyguardActivity;
+-        mOccluded = false;
++        com.android.server.Pw3LifecycleFence.changed();
++        mOccluded = false;
+         mDismissingKeyguardActivity = null;
+         final ArrayList<ActivityStack> stacks = mStackSupervisor.getStacksOnDefaultDisplay();
+         for (int stackNdx = stacks.size() - 1; stackNdx >= 0; --stackNdx) {

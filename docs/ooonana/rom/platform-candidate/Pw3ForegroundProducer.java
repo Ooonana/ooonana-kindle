@@ -3,6 +3,7 @@
 package com.android.server.am;
 
 import android.app.TaskStackListener;
+import com.android.server.Pw3LifecycleFence;
 import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -79,16 +80,17 @@ final class Pw3ForegroundProducer {
     // Only the protected internal AM transport may invoke this; it must
     // authenticate the actual broker and bind the current lease.
     void sample(long request){
-        handler.post(()->{
+        if(!handler.post(()->{
             if(!live)return;
             if(request<=lastRequest||!authority.stillAuthorized(epoch,nonce)){stop();return;}
             lastRequest=request;observe(request,true);
-        });
+        }))invalidate();
     }
     private void observe(long request,boolean confirmed){
         if(!live)return;
         if(!authority.stillAuthorized(epoch,nonce)){stop();return;}
         final long observedGeneration=generation.get();
+        final long lifecycle=Pw3LifecycleFence.capture();
         try{
             PowerManager pm=(PowerManager)context.getSystemService(Context.POWER_SERVICE);
             KeyguardManager km=(KeyguardManager)context.getSystemService(Context.KEYGUARD_SERVICE);
@@ -108,7 +110,7 @@ final class Pw3ForegroundProducer {
             boolean awake=interactive&&!locked&&amAwake;
             // A real transition with an awake/unlocked screen sends null,true.
             // A positive identity requires the one-shot post-change dwell.
-            if(time<=0||time<lastClock||observedGeneration!=generation.get()||!liveSession||sequence==Long.MAX_VALUE){stop();return;}
+            if(time<=0||time<lastClock||observedGeneration!=generation.get()||!Pw3LifecycleFence.current(lifecycle)||!liveSession||sequence==Long.MAX_VALUE){stop();return;}
             lastClock=time;
             sink.focus(++sequence,request,time,awake&&confirmed?pkg:null,awake);
             if(!awake)stop();

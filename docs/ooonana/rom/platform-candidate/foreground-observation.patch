@@ -1,15 +1,15 @@
 From: Ooonana Kindle Team 3
-Subject: [CANDIDATE] Observe strictly resumed activity under AM lock
+Subject: [CANDIDATE ONLY] Strict resumed activity under AM lock
 
-Do not apply automatically or publish events until trusted producer integration is reviewed.
-Pinned AOSP frameworks/base 7e7ea0991020d15cdb69c5da933c282c92f884ef.
+Pinned frameworks/base 7e7ea0991020d15cdb69c5da933c282c92f884ef. No registration or positive authorization.
 
 --- a/services/core/java/com/android/server/am/ActivityStackSupervisor.java
 +++ b/services/core/java/com/android/server/am/ActivityStackSupervisor.java
-@@ -938,6 +938,42 @@
+@@ -938,7 +938,43 @@
          return candidateTaskId;
      }
  
+-    ActivityRecord getResumedActivityLocked() {
 +    /**
 +     * Candidate-only platform observation. Called under the ActivityManager lock
 +     * by a future authenticated, session-scoped producer. No fallback to pausing
@@ -46,6 +46,7 @@ Pinned AOSP frameworks/base 7e7ea0991020d15cdb69c5da933c282c92f884ef.
 +        return found == null ? null : found.packageName;
 +    }
 +
-     ActivityRecord getResumedActivityLocked() {
++    ActivityRecord getResumedActivityLocked() {
          ActivityStack stack = mFocusedStack;
          if (stack == null) {
+             return null;

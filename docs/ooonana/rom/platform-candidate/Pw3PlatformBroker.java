@@ -6,6 +6,7 @@ import android.app.Service;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
+import android.content.pm.PermissionInfo;
 import android.os.Binder;
 import android.os.Handler;
 import android.os.IBinder;
@@ -64,6 +65,9 @@ public final class Pw3PlatformBroker extends Service {
             if(pkgs==null||pkgs.length!=1||!BACKEND_PACKAGE.equals(pkgs[0])||
                     pm.getApplicationInfo(BACKEND_PACKAGE,0).uid!=uid||
                     pm.checkPermission(PERMISSION,BACKEND_PACKAGE)!=PackageManager.PERMISSION_GRANTED)return false;
+            PermissionInfo permission=pm.getPermissionInfo(PERMISSION,0);
+            if(!getPackageName().equals(permission.packageName)||
+                    (permission.protectionLevel&PermissionInfo.PROTECTION_MASK_BASE)!=PermissionInfo.PROTECTION_SIGNATURE)return false;
             Signature[] certs=pm.getPackageInfo(BACKEND_PACKAGE,PackageManager.GET_SIGNATURES).signatures;
             if(certs==null||certs.length!=1)return false;
             StringBuilder hex=new StringBuilder();

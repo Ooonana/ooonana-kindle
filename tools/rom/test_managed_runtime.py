@@ -60,5 +60,6 @@ def check():
     subprocess.run(["bash",str(ROOT/"apps/eink-center/platform-contract/run-host.sh")],check=True)
     subprocess.run(["python3",str(ROOT/"tools/rom/test_platform_v2_interop.py")],check=True)
     subprocess.run(["python3",str(ROOT/"tools/rom/test_actuator_runtime.py")],check=True)
+    subprocess.run(["python3",str(ROOT/"tools/rom/test_oreo_compile_preflight.py")],check=True)
     print("MANAGED SOURCE GATES PASS: native parser and source ordering; no runtime proof")
 if __name__=="__main__":check()

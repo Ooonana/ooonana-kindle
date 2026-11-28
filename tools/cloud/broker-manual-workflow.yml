@@ -81,11 +81,11 @@ jobs:
           test "$(git -C eink rev-parse HEAD)" = "$TEAM5"
           # A local shallow fetch, not a second network download or a merge.
           git -C rom fetch --no-tags --depth=1 --update-shallow "$PWD/eink" "$TEAM5"
-          git -C rom cat-file -e "$TEAM5^{commit}"
+          GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= git -C rom cat-file -e "$TEAM5^{commit}"
           test "$(git -C rom rev-parse FETCH_HEAD)" = "$TEAM5"
           test "$(git -C rom rev-parse HEAD)" = "$TEAM3"
           for repo in driver rom eink; do
-            test -z "$(git -C "$repo" status --porcelain --untracked-files=all)"
+            test -z "$(git -C "$repo" status --porcelain --untracked-files=all --ignored=matching)"
           done
           size=$(du -sk driver rom eink | awk '{s+=$1} END {print s}')
           [[ "$size" =~ ^[0-9]+$ && "$size" -le 524288 ]]
@@ -110,5 +110,7 @@ jobs:
           export PATH="$jdk/bin:$PATH"
           command -v cc >/dev/null
           command -v c++ >/dev/null
+          command -v python3 >/dev/null
+          command -v bash >/dev/null
           python3 driver/tools/cloud/broker-compile.py --rom "$PWD/rom" --eink "$PWD/eink" --sdk "$sdk" --jdk "$jdk" --expected-sha "$EXPECTED_SHA" --lock "$SDK_LOCK"
       # No artifact upload, cache, APK, broker DEX, signing or device execution.

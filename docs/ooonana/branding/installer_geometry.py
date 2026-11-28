@@ -77,6 +77,10 @@ def audit(rs, manifest, profile, fonts, generated=None):
         if advance>rs.REGION_W or bbox[0]<0 or bbox[2]>rs.REGION_W:
             raise ValueError("filename does not fit intact in "+lang+": "+name)
     glyph,chars,xs,ws=rs.glyphs(fonts)
+    if len(chars)!=len(xs) or len(chars)!=len(ws) or any(w<=0 for w in ws) or sum(ws)!=glyph.width:
+        raise ValueError("numeric glyph geometry")
+    if xs!=[sum(ws[:i]) for i in range(len(ws))]:
+        raise ValueError("numeric glyph offsets")
     texts=[]
     metrics={}
     for key,zh,en,paras,progress,number in defs:
@@ -85,10 +89,15 @@ def audit(rs, manifest, profile, fonts, generated=None):
         rows=[(zh,fonts.cjk[rs.TITLE_ZH],rs.TITLE_ZH,0),
               (en,fonts.latin_title,rs.TITLE_EN,rs.GAP_LANG)]
         for a,b in paras:
-            for i,line in enumerate(rs.wrap(draw,a,fonts.cjk[rs.BODY_ZH],rs.REGION_W,True)):
-                rows.append((line,fonts.cjk[rs.BODY_ZH],rs.BODY_ZH,rs.GAP_PARA if i==0 else 0))
-            for i,line in enumerate(rs.wrap(draw,b,fonts.latin[rs.BODY_EN],rs.REGION_W,False)):
-                rows.append((line,fonts.latin[rs.BODY_EN],rs.BODY_EN,rs.GAP_LANG if i==0 else 0))
+            for text,font,size,cjk,gap in ((a,fonts.cjk[rs.BODY_ZH],rs.BODY_ZH,True,rs.GAP_PARA),
+                                           (b,fonts.latin[rs.BODY_EN],rs.BODY_EN,False,rs.GAP_LANG)):
+                lines=rs.wrap(draw,text,font,rs.REGION_W,cjk)
+                if "".join(lines).replace(" ","")!=text.replace(" ",""):
+                    raise ValueError(key+": wrap lost or duplicated visible characters")
+                if name in text and sum(line.count(name) for line in lines)!=text.count(name):
+                    raise ValueError(key+": filename split or altered")
+                for i,line in enumerate(lines):
+                    rows.append((line,font,size,gap if i==0 else 0))
         # A separate future English-first renderer needs an explicit matching
         # audit; comparing rendered bytes below prevents accidental acceptance.
         height=sum(round(size*rs.LINE)+gap for _,_,size,gap in rows)
@@ -155,13 +164,23 @@ def audit(rs, manifest, profile, fonts, generated=None):
             offset+=length
         if offset!=len(blob):
             raise ValueError("unindexed screens bytes")
-        for key, *_ in defs:
+        # Compare the generated previews against the exact existing renderer's
+        # composition for every screen, including progress and numeric labels.
+        samples={"DOWNLOAD":(370,None),"VERIFY":(820,None),"SYSTEM":(450,None),
+                 "DATA":(90,None),"E401":(None,"812 MB")}
+        for (key, _, _, _, progress, number),text in zip(defs,texts):
+            p,n=samples.get(key,(None,None))
+            expected=rs.compose(text,p if progress else None,
+                n if number else ("%d%%"%(p//10) if progress else None),
+                glyph,chars,xs,ws,region_h)
             png=generated/"preview"/(key+".png")
             if sha(png.read_bytes())!=receipt["previews_sha256"][key]:
                 raise ValueError("preview digest mismatch: "+key)
             with Image.open(png) as image:
                 if image.size!=(rs.SCREEN_W,rs.SCREEN_H):
                     raise ValueError("preview geometry mismatch: "+key)
+                if image.convert("L").tobytes()!=expected.tobytes():
+                    raise ValueError("preview pixels differ from audited composition: "+key)
                 outside=image.convert("L")
                 outside.paste(255,(rs.REGION_X,rs.REGION_Y,rs.REGION_X+rs.REGION_W,rs.REGION_Y+region_h))
                 if ImageChops.difference(outside,Image.new("L",outside.size,255)).getbbox():

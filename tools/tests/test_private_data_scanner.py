@@ -33,6 +33,8 @@ everything, which is how a scan that had stopped looking would read.
 """
 import base64
 import hashlib
+import io
+from types import SimpleNamespace
 import importlib.util
 import sys
 import subprocess
@@ -157,6 +159,69 @@ def main():
     check(False in encoded_flags(before),
           '标记之前的明文私钥被标成「在编码区里」，等于把它算进可以放过的那一堆')
 
+    samples = [
+        ('PGP private key', b'-----BEGIN ' + b'PGP PRIVATE KEY BLOCK-----'),
+        ('GitHub credential', b'gh' + b'p_' + b'A'*36),
+        ('GitHub credential', b'github' + b'_pat_' + b'A'*60),
+        ('GitLab credential', b'gl' + b'pat-' + b'A'*20),
+        ('AWS access key identifier', b'AK' + b'IA' + b'1'*16),
+        ('AWS access key identifier', b'AS' + b'IA' + b'1'*16),
+        ('Google API key', b'AI' + b'za' + b'A'*35),
+        ('Slack credential', b'xo' + b'xb-' + b'A'*24),
+        ('npm credential', b'np' + b'm_' + b'A'*36),
+        ('Stripe secret credential', b'sk' + b'_live_' + b'A'*24),
+        ('authorization credential', b'Authorization:' + b' Bearer ' + b'A'*24),
+        ('authorization credential', b'authorization:' + b' Basic ' + b'A'*24),
+    ]
+    for category, value in samples:
+        check(category in kinds(value), 'modern credential category missing: ' + category)
+        check(category in kinds(b'\x00' + value), 'binary credential category missing: ' + category)
+    check(not findings(b'gh' + b'p_short'), 'short GitHub placeholder matched')
+    check(not findings(b'Authorization:' + b' Bearer placeholder'), 'short header placeholder matched')
+
+    def blob_record(payload, algorithm='sha1'):
+        digest = hashlib.new(algorithm, b'blob ' + str(len(payload)).encode() + b'\0' + payload).hexdigest()
+        return digest, (digest + ' blob ' + str(len(payload)) + '\n').encode() + payload + b'\n'
+
+    oid, record = blob_record(b'fixture')
+    for algorithm, payload in [('sha1', b'fixture'), ('sha1', b''), ('sha256', b'fixture')]:
+        digest, raw = blob_record(payload, algorithm)
+        check(scanner.read_history_blob(io.BytesIO(raw), digest) == payload, 'valid batch record rejected')
+
+    def rejected(call, label):
+        try:
+            call()
+        except (ValueError, OSError):
+            check(True, label)
+        else:
+            check(False, label)
+
+    for raw, label in [
+        (record[:-1], 'missing terminator'),
+        (record[:-3], 'short body'),
+        (record[:-1] + b'X', 'wrong terminator'),
+        (record.replace(b' blob ', b' tree ', 1), 'wrong object type'),
+        (b'0'*40 + record[40:], 'wrong object identity'),
+        (record.replace(b'blob 7\n', b'blob -7\n', 1), 'negative size'),
+        (record.replace(b'blob 7\n', b'blob 07\n', 1), 'noncanonical size'),
+        (record.replace(b'fixture', b'changed'), 'content digest mismatch'),
+        (b'X'*300 + b'\n', 'oversized header'),
+        (b'', 'missing header'),
+    ]:
+        rejected(lambda: scanner.read_history_blob(io.BytesIO(raw), oid), label)
+
+    class NoBodyRead(io.BytesIO):
+        def read(self, *args):
+            raise AssertionError('oversized body was read')
+    rejected(lambda: scanner.read_history_blob(NoBodyRead(record), oid, limit=6),
+             'size cap applied before body')
+    for tail, status, label in [(b'extra', 0, 'trailing bytes'), (b'', 1, 'child failure')]:
+        proc = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(tail), wait=lambda: status)
+        rejected(lambda: scanner.finish_history_batch(proc), label)
+    proc = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(), wait=lambda: 0)
+    scanner.finish_history_batch(proc)
+    check(proc.stdin.closed, 'successful batch did not close input')
+
     # Exercise the actual CLI, including filenames, historical blobs, staged
     # objects and error paths. The synthetic value is never printed.
     with tempfile.TemporaryDirectory() as box:
@@ -191,10 +256,22 @@ def main():
               'staged finding was lost')
         git('-c', 'user.name=Fixture', '-c', 'user.email=fixture' + '@' + 'example.invalid',
             'commit', '-qm', 'synthetic scanner fixture')
+        git('branch', 'fixture-other')
+        git('tag', 'fixture-tag')
         carrier.unlink()
         result, log = invoke('--history')
         check(result.returncode == 1 and b'Kindle serial number: 1' in log,
               'historical finding was lost')
+        check(b'History scope: 3 local refs, HEAD' in log
+              and b'remote/unfetched refs' in log, 'history scope receipt missing')
+        head = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=root, check=True,
+                              capture_output=True).stdout
+        shallow = root / '.git/shallow'
+        shallow.write_bytes(head)
+        result, log = invoke('--history')
+        check(result.returncode == 2 and b'Privacy scan stopped' in log,
+              'shallow history accepted')
+        shallow.unlink()
         private = root / 'private'
         private.mkdir()
         (private / 'denylist.json').write_text('{"entries":[{"kind":"' + SERIAL.decode() + '"}]}')

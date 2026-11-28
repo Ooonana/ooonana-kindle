@@ -26,7 +26,9 @@ public. The working tree is what the other modes see, and a value removed from a
 is gone from the working tree and still in the history: `git log -p` hands it to
 anybody, and so does a clone. There is no fixing that afterwards -- a published commit
 has been fetched -- so this walks every (path, blob) pair in every commit reachable
-from any ref and applies the same two checks to each.
+from local refs and HEAD and applies the same two checks to each. Remote refs,
+unfetched pull-request refs, unreachable objects and commit metadata are outside
+this scan; local completeness does not establish publication-wide clearance.
 """
 import argparse, base64, binascii, fnmatch, hashlib, json, re, subprocess, sys
 from pathlib import Path
@@ -41,6 +43,15 @@ MAC = re.compile(rb'(?<![0-9A-Fa-f:-])((?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2})(
 PATTERNS = [
     ('MAC address', MAC),
     ('private key', re.compile(rb'-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----')),
+    ('PGP private key', re.compile(rb'-----BEGIN PGP ' rb'PRIVATE KEY BLOCK-----')),
+    ('GitHub credential', re.compile(rb'(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{50,255})(?![A-Za-z0-9_])')),
+    ('GitLab credential', re.compile(rb'(?<![A-Za-z0-9_-])glpat-[A-Za-z0-9_-]{20,255}(?![A-Za-z0-9_-])')),
+    ('AWS access key identifier', re.compile(rb'(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])')),
+    ('Google API key', re.compile(rb'(?<![A-Za-z0-9_-])AIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])')),
+    ('Slack credential', re.compile(rb'(?<![A-Za-z0-9_-])xox[baprs]-[A-Za-z0-9-]{15,255}(?![A-Za-z0-9-])')),
+    ('npm credential', re.compile(rb'(?<![A-Za-z0-9_])npm_[A-Za-z0-9]{36}(?![A-Za-z0-9_])')),
+    ('Stripe secret credential', re.compile(rb'(?<![A-Za-z0-9_])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,255}(?![A-Za-z0-9_])')),
+    ('authorization credential', re.compile(rb'(?i)\bauthorization[ \t]*:[ \t]*(?:bearer|basic)[ \t]+[A-Za-z0-9._~+/\-=]{20,}')),
     ('adb public key', re.compile(rb'QAAAA[A-Za-z0-9+/]{200,}')),
     ('Kindle serial number', re.compile(rb'(?<![0-9A-Za-z])(?:G0|90)[0-9A-Z]{14}(?![0-9A-Za-z])')),
     ('home folder', re.compile(rb'/Users/[^/\s"\'`)]+|/home/(?!builder\b)[a-z_][a-z0-9_-]*|[Cc]:\\\\Users\\\\[^\\\s]+')),
@@ -163,54 +174,125 @@ def staged_bytes(rel):
     return subprocess.run(['git', '-C', str(ROOT), 'show', ':' + rel], capture_output=True, check=True).stdout
 
 
-def history_pairs():
-    """Every (path, blob) the history holds, once each, and the number of commits.
+OID = re.compile(rb'(?:[0-9a-f]{40}|[0-9a-f]{64})')
+BATCH_HEADER = re.compile(rb'([0-9a-f]{40}|[0-9a-f]{64}) blob (0|[1-9][0-9]{0,19})\n')
 
-    Per commit and not `rev-list --objects`: that lists each object once, under
-    whichever path it was first reached by, and the path decides which allow-list
-    rules apply. A blob that lives at two paths has to be checked under both, or
-    a rule written for one of them forgives it under the other.
+
+def history_git(*args, input=None):
+    result = subprocess.run(['git', '--no-replace-objects', '-C', str(ROOT), *args],
+                            input=input, capture_output=True, check=True)
+    if result.stderr:
+        raise ValueError('Git history inventory warning')
+    return result.stdout
+
+
+def history_snapshot():
+    if history_git('rev-parse', '--is-shallow-repository') != b'false\n':
+        raise ValueError('shallow or unknown history')
+    head = history_git('rev-parse', '--verify', 'HEAD').removesuffix(b'\n')
+    if not OID.fullmatch(head):
+        raise ValueError('invalid HEAD')
+    refs = {}
+    raw = history_git('for-each-ref', '--format=%(objectname) %(refname)')
+    if raw and not raw.endswith(b'\n'):
+        raise ValueError('incomplete ref inventory')
+    for line in raw.splitlines():
+        oid, sep, name = line.partition(b' ')
+        if not sep or not OID.fullmatch(oid) or len(oid) != len(head) or not name.startswith(b'refs/') or name in refs:
+            raise ValueError('invalid ref inventory')
+        refs[name] = oid
+    return head, refs
+
+
+def history_pairs(snapshot):
+    """Scan every path/blob in commits reachable from captured local roots.
+
+    Reject non-commit refs rather than silently omit them. Allowlist rules
+    depend on the path, so the same blob at different paths is scanned twice.
     """
-    commits = subprocess.run(['git', '-C', str(ROOT), 'rev-list', '--all'],
-                             capture_output=True, check=True, text=True).stdout.split()
-    pairs = {}
+    head, refs = snapshot
+    commits_at_roots = set()
+    for oid in sorted({head, *refs.values()}):
+        commit = history_git('rev-parse', '--verify', oid.decode('ascii') + '^{commit}').removesuffix(b'\n')
+        if not OID.fullmatch(commit) or len(commit) != len(head):
+            raise ValueError('invalid ref target')
+        commits_at_roots.add(commit)
+    out = history_git('rev-list', '--stdin', input=b'\n'.join(sorted(commits_at_roots)) + b'\n')
+    commits = out.splitlines()
+    if (not out.endswith(b'\n') or not commits or len(set(commits)) != len(commits)
+            or not commits_at_roots.issubset(commits)
+            or any(not OID.fullmatch(c) or len(c) != len(head) for c in commits)):
+        raise ValueError('incomplete commit inventory')
+    pairs = set()
+    gitlinks = 0
     for commit in commits:
-        out = subprocess.run(['git', '-C', str(ROOT), 'ls-tree', '-r', '-z', '--full-tree', commit],
-                             capture_output=True, check=True).stdout
-        for record in out.split(b'\0'):
-            if not record:
-                continue
-            # "<mode> <type> <sha>\t<path>"
-            meta, _, path = record.partition(b'\t')
+        out = history_git('ls-tree', '-r', '-z', '--full-tree', commit.decode('ascii'))
+        if out and not out.endswith(b'\0'):
+            raise ValueError('incomplete tree stream')
+        seen = set()
+        for record in out.split(b'\0')[:-1]:
+            meta, sep, path = record.partition(b'\t')
             fields = meta.split(b' ')
-            if len(fields) != 3 or fields[1] != b'blob':
-                continue        # a submodule's commit, a subtree
-            pairs[(path.decode('utf-8', 'surrogateescape'), fields[2].decode())] = None
-    return sorted(pairs), len(commits)
+            if not sep or not path or path in seen or len(fields) != 3:
+                raise ValueError('invalid tree record')
+            seen.add(path)
+            mode, kind, oid = fields
+            if not OID.fullmatch(oid) or len(oid) != len(head):
+                raise ValueError('invalid tree object')
+            if mode == b'160000' and kind == b'commit':
+                gitlinks += 1
+                continue
+            if mode not in (b'100644', b'100755', b'120000') or kind != b'blob':
+                raise ValueError('unexpected tree object')
+            pairs.add((path.decode('utf-8', 'surrogateescape'), oid.decode('ascii')))
+    return sorted(pairs), len(commits), gitlinks
+
+
+def read_history_blob(stream, blob, limit=MAX_BYTES):
+    """Validate a complete batch record, including the Git content digest."""
+    expected = blob.encode('ascii')
+    if not OID.fullmatch(expected):
+        raise ValueError('invalid requested object')
+    match = BATCH_HEADER.fullmatch(stream.readline(256))
+    if not match or match[1] != expected:
+        raise ValueError('invalid batch object header')
+    size = int(match[2])
+    if size > limit:
+        raise ValueError('object exceeds scan limit')
+    data = stream.read(size)
+    if len(data) != size or stream.read(1) != b'\n':
+        raise ValueError('incomplete batch object')
+    digest = hashlib.new('sha1' if len(expected) == 40 else 'sha256')
+    digest.update(b'blob ' + str(size).encode('ascii') + b'\0')
+    digest.update(data)
+    if digest.hexdigest().encode('ascii') != expected:
+        raise ValueError('batch object digest mismatch')
+    return data
+
+
+def finish_history_batch(proc):
+    proc.stdin.close()
+    if proc.stdout.read(1) != b'' or proc.wait() != 0:
+        raise ValueError('invalid batch stream completion')
 
 
 def history_items(pairs):
-    """(path, rel, data, blob) for each pair, read through one cat-file process.
-
-    One process for every blob in a 169-commit history is 2,000 processes and
-    most of a minute; `--batch` is one.
-    """
+    """Read each pair through one cat-file process, failing on incomplete exit."""
     if not pairs:
         return
-    proc = subprocess.Popen(['git', '-C', str(ROOT), 'cat-file', '--batch'],
+    proc = subprocess.Popen(['git', '--no-replace-objects', '-C', str(ROOT), 'cat-file', '--batch'],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     try:
         for rel, blob in pairs:
-            proc.stdin.write((blob + '\n').encode())
+            if not OID.fullmatch(blob.encode('ascii')):
+                raise ValueError('invalid object request')
+            proc.stdin.write((blob + '\n').encode('ascii'))
             proc.stdin.flush()
-            header = proc.stdout.readline().split()
-            if len(header) != 3 or header[1] != b'blob':
-                raise SystemExit('git cat-file %s: %s' % (blob, b' '.join(header).decode()))
-            size = int(header[2])
-            data = proc.stdout.read(size)
-            proc.stdout.read(1)                 # the newline after the object
-            yield ROOT / rel, rel, data, blob
+            yield ROOT / rel, rel, read_history_blob(proc.stdout, blob), blob
+        finish_history_batch(proc)
     finally:
+        if proc.poll() is None:
+            proc.kill()
         proc.stdin.close()
         proc.stdout.close()
         proc.wait()
@@ -458,7 +540,8 @@ def main():
         items = [(ROOT / rel, rel, staged_bytes(rel), None) for rel in staged_files()]
         counted, what = len(items), 'files'
     elif a.history:
-        pairs, commits = history_pairs()
+        snapshot = history_snapshot()
+        pairs, commits, gitlinks = history_pairs(snapshot)
         items = history_items(pairs)
         counted, what = len(pairs), 'versions of files in %d commits' % commits
     else:
@@ -487,6 +570,12 @@ def main():
             categories[(name, bool(machine))] += 1
             total += 1
             machine_hits += bool(machine)
+    if a.history and not a.staged:
+        if history_snapshot() != snapshot:
+            raise ValueError('local refs changed during scan')
+        print('History scope: %d local refs, HEAD, %d gitlink occurrences excluded; '
+              'remote/unfetched refs, unreachable objects and commit metadata not verified.'
+              % (len(snapshot[1]), gitlinks))
     for (name, machine), count in sorted(categories.items()):
         print('%s: %d finding(s)%s' % (name, count,
               ' [in machine-generated bytes]' if machine else ''))

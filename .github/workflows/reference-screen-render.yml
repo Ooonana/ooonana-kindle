@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Reference screen renderer
+on:
+  pull_request:
+    branches: [main]
+    paths: ['installer/screens/render_screens.py','boot/build_launcher.py','tools/cloud/reference-names.py','tools/cloud/test-reference-screen-render.py','tools/cloud/fetch-screen-fonts.py','.github/workflows/reference-screen-render.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reference-screen-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  render:
+    if: github.head_ref == 'team/phase4-render-fix'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Actual renderer and pinned AOSP font regression
+        env:
+          REVIEW_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if ! /usr/bin/python3 -c 'from PIL import Image' || ! command -v zstd; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends python3-pil zstd
+          fi
+          /usr/bin/python3 tools/cloud/fetch-screen-fonts.py "$RUNNER_TEMP/fonts"
+          /usr/bin/python3 tools/cloud/test-reference-screen-render.py --commit "$REVIEW_SHA" \
+            --cjk-font "$RUNNER_TEMP/fonts/NotoSansCJK-Regular.ttc" \
+            --latin-font "$RUNNER_TEMP/fonts/Roboto-Regular.ttf" \
+            --latin-title-font "$RUNNER_TEMP/fonts/Roboto-Medium.ttf"
+          bash -n tools/cloud/phase4-hosted.sh
+      # No system image, APK, compilation, upload or manual dispatch.

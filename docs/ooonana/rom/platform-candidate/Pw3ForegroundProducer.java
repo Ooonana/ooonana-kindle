@@ -1,67 +1,98 @@
 // SPDX-License-Identifier: Apache-2.0
-// Candidate source intended for frameworks/base/services/core/java/com/android/server/am.
-// Not installed, registered, or compiled by this branch.
+// Candidate system_server source, not installed or registered.
 package com.android.server.am;
 
+import android.app.TaskStackListener;
+import android.app.KeyguardManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.os.Handler;
-import android.os.IBinder;
-import android.os.Parcel;
+import android.os.PowerManager;
 import android.os.SystemClock;
 
-/** Actual event encoder for Team5's events.v1 callback. Only the future
- * authenticated platform broker may create a session. No caller-provided
- * package, display or policy evidence is accepted. */
+/** Platform observation only; the separate authenticated broker owns Binder
+ * callbacks. Local AM listeners only post work; never call a remote peer under
+ * the AM lock. Broadcasts are hints, never positive authorization. */
 final class Pw3ForegroundProducer {
-    interface Authority {
-        boolean stillAuthorized(long epoch, String nonce);
-    }
-    static final Authority UNAVAILABLE = (epoch,nonce)->false;
+    interface Authority { boolean stillAuthorized(long epoch,String nonce); }
+    interface Sink { void focus(long time,String pkg,boolean awake); void lost(); }
+    static final Authority UNAVAILABLE=(epoch,nonce)->false;
     private final ActivityManagerService am;
     private final ActivityStackSupervisor stacks;
+    private final Context context;
     private final Handler handler;
     private final Authority authority;
-    private final IBinder callback;
+    private final Sink sink;
     private final long epoch;
     private final String nonce;
-    private boolean live;
-    private final IBinder.DeathRecipient death;
-    Pw3ForegroundProducer(ActivityManagerService am, ActivityStackSupervisor stacks,
-            Handler handler, Authority authority, IBinder callback,long epoch,String nonce) {
-        this.am=am;this.stacks=stacks;this.handler=handler;this.authority=authority;
-        this.callback=callback;this.epoch=epoch;this.nonce=nonce;
-        this.death=()->this.handler.post(this::stop);
-    }
-    // All lifecycle calls on this handler; no binder calls under AM lock.
-    boolean start() {
-        if(live||epoch<=0||nonce==null||!nonce.matches("[0-9a-f-]{36}")||callback==null||authority==null)return false;
-        // Deliberately no positive authority available in candidate.
-        if(authority!=UNAVAILABLE||!authority.stillAuthorized(epoch,nonce))return false;
-        try{callback.linkToDeath(death,0);}catch(android.os.RemoteException e){return false;}
-        live=true;handler.post(sample);return true;
-    }
-    private boolean send(int code,long time,String pkg) {
-        Parcel p=Parcel.obtain();
-        try {
-            p.writeInterfaceToken("org.ooonana.platform.epdc.events.v1");
-            p.writeLong(epoch);p.writeString(nonce);
-            if(code==2){p.writeLong(time);p.writeString(pkg);p.writeInt(pkg==null?0:1);}
-            return callback.transact(code,p,null,IBinder.FLAG_ONEWAY);
-        } catch(android.os.RemoteException|RuntimeException e){return false;}
-        finally{p.recycle();}
-    }
-    private final Runnable sample=new Runnable(){
-        public void run(){
-            if(!live)return;
-            if(!authority.stillAuthorized(epoch,nonce)){stop();return;}
-            String pkg;long time;
-            synchronized(am){pkg=stacks.pw3SingleResumedPackageLocked();time=SystemClock.elapsedRealtime();}
-            if(!authority.stillAuthorized(epoch,nonce)||!send(2,time,pkg)){stop();return;}
-            handler.postDelayed(this,1000);
-        }
+    private boolean live,registered,receiverRegistered;
+    private final TaskStackListener tasks=new TaskStackListener(){
+        @Override public void onTaskStackChanged(){changed();}
     };
+    private final BroadcastReceiver power=new BroadcastReceiver(){
+        @Override public void onReceive(Context c,Intent i){changed();}
+    };
+    Pw3ForegroundProducer(ActivityManagerService am,ActivityStackSupervisor stacks,Context context,
+            Handler handler,Authority authority,Sink sink,long epoch,String nonce){
+        this.am=am;this.stacks=stacks;this.context=context;this.handler=handler;
+        this.authority=authority;this.sink=sink;this.epoch=epoch;this.nonce=nonce;
+        this.change=this::onChange;this.confirm=()->observe(true);
+    }
+    boolean start(){
+        if(live||epoch<=0||nonce==null||!nonce.matches("[0-9a-f-]{36}")||sink==null)return false;
+        // No substitute provider may enable this candidate.
+        if(authority!=UNAVAILABLE||!authority.stillAuthorized(epoch,nonce))return false;
+        live=true;
+        try{
+            am.mTaskChangeNotificationController.registerTaskStackListener(tasks);registered=true;
+            IntentFilter filter=new IntentFilter();
+            filter.addAction(Intent.ACTION_SCREEN_ON);filter.addAction(Intent.ACTION_SCREEN_OFF);
+            filter.addAction(Intent.ACTION_USER_PRESENT);
+            context.registerReceiver(power,filter,null,handler);receiverRegistered=true;
+            changed();return true;
+        }catch(RuntimeException e){stop();return false;}
+    }
+    // Can be called under AM lock or on a Binder thread. Coalesce on handler.
+    void changed(){handler.post(change);}
+    private final Runnable change,confirm;
+    private void onChange(){
+        if(!live)return;
+        handler.removeCallbacks(confirm);
+        observe(false);
+        if(live)handler.postDelayed(confirm,300); // exactly one dwell, never self-rearms
+    }
+    private void observe(boolean confirmed){
+        if(!live)return;
+        if(!authority.stillAuthorized(epoch,nonce)){stop();return;}
+        try{
+            PowerManager pm=(PowerManager)context.getSystemService(Context.POWER_SERVICE);
+            KeyguardManager km=(KeyguardManager)context.getSystemService(Context.KEYGUARD_SERVICE);
+            if(pm==null||km==null){stop();return;}
+            // Power/owner lock are independent from package. Check around AM
+            // snapshot; an inconsistent observation is LOST, not a positive.
+            boolean interactive=pm.isInteractive(), locked=km.isKeyguardLocked();
+            String pkg;boolean amAwake;long time;
+            synchronized(am){
+                amAwake=!am.isSleepingLocked()&&!stacks.mKeyguardController.isKeyguardLocked();
+                pkg=stacks.pw3SingleResumedPackageLocked();
+                time=SystemClock.elapsedRealtime();
+            }
+            if(interactive!=pm.isInteractive()||locked!=km.isKeyguardLocked()||
+                    !authority.stillAuthorized(epoch,nonce)){stop();return;}
+            boolean awake=interactive&&!locked&&amAwake;
+            // A real transition with an awake/unlocked screen sends null,true.
+            // A positive identity requires the one-shot post-change dwell.
+            sink.focus(time,awake&&confirmed?pkg:null,awake);
+            if(!awake)stop();
+        }catch(RuntimeException e){stop();}
+    }
     void stop(){
-        if(!live)return;live=false;handler.removeCallbacks(sample);
-        send(3,0,null);
-        try{callback.unlinkToDeath(death,0);}catch(java.util.NoSuchElementException ignored){}
+        if(!live)return;
+        live=false;handler.removeCallbacks(change);handler.removeCallbacks(confirm);
+        if(registered){registered=false;am.mTaskChangeNotificationController.unregisterTaskStackListener(tasks);}
+        if(receiverRegistered){receiverRegistered=false;context.unregisterReceiver(power);}
+        sink.lost();
     }
 }

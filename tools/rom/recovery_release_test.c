@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
 #include "../../device/amazon/pw3/preinit/RecoveryRelease.h"
 #include "../../device/amazon/pw3/preinit/ManagedDiagnostics.h"
+#include "../../device/amazon/pw3/preinit/BootLifecycle.h"
 #include <assert.h>
 #include <stdio.h>
 int main(void){
@@ -36,5 +37,22 @@ int main(void){
     assert(strstr(pw3_managed_hash_failure(false,true),"checkpoint SHA256 mismatch"));
     assert(strstr(pw3_managed_format_failure(false),"could not be read"));
     assert(strstr(pw3_managed_format_failure(true),"format rejected"));
+    struct pw3_boot_requirements boot_plan={0};
+    assert(pw3_boot_plan(boot_plan)==PW3_BOOT_DENY);
+    boot_plan.authority=boot_plan.legacy_excluded=boot_plan.generation_bound=boot_plan.entry_bound=
+        boot_plan.geometry_bound=boot_plan.fresh_boot_authorized=boot_plan.system_verified=
+        boot_plan.data_format_uuid_verified=true;
+    boot_plan.restore_pending=boot_plan.one_use_release=true;
+    assert(pw3_boot_plan(boot_plan)==PW3_BOOT_DENY);
+    boot_plan.checkpoint_verified=true;
+    assert(pw3_boot_plan(boot_plan)==PW3_BOOT_RESTORE_TRIAL);
+    boot_plan.accepted_generation=true;
+    assert(pw3_boot_plan(boot_plan)==PW3_BOOT_DENY);
+    boot_plan.restore_pending=boot_plan.one_use_release=boot_plan.checkpoint_verified=false;
+    assert(pw3_boot_plan(boot_plan)==PW3_BOOT_ACCEPTED);
+    boot_plan.legacy_excluded=false;
+    assert(pw3_boot_plan(boot_plan)==PW3_BOOT_DENY);
+    boot_plan.legacy_excluded=true;boot_plan.authority=false;
+    assert(pw3_boot_plan(boot_plan)==PW3_BOOT_DENY);
     puts("RECOVERY RELEASE NATIVE FIXTURES PASS");
 }

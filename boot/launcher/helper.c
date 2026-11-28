@@ -38,6 +38,7 @@
 #include "release.h"
 #include "screen.h"
 #include "ReportArea.h"
+#include "RecoveryInhibit.h"
 #endif
 #if CHECK_PROFILE != 1 && CHECK_PROFILE != 2
 #error "Explicit stock or virtual profile required"
@@ -682,6 +683,7 @@ int main(int argc, char **argv) {
      * instance; it does not cover a starting one, and the lock covers both. */
 #ifdef PW3_INSTALLER
     install_prepare();
+    require(!pw3_recovery_inhibited("/mnt/us"), "managed_recovery_inhibited");
 #endif
     /* Now that no other tap can rotate, the one place where this folder's
      * being ours can be settled rather than hoped for. Before the lock it
@@ -735,6 +737,7 @@ int main(int argc, char **argv) {
     no_computer_on_usb();
 #ifdef PW3_INSTALLER
     alarm(0); install(); alarm(90);
+    require(!pw3_recovery_inhibited("/mnt/us"), "managed_recovery_inhibited_before_handoff");
 #endif
     preflight_pm();
     unsigned char actual[32]; digest(module_payload, MODULE_BYTES, actual);

@@ -34,7 +34,18 @@ def check():
         part=composer[composer.index('extern "C" '+("void " if name.endswith("cancel") else "int ")+name+"("):]
         rom.need(part.index("hold(d->render)")<part.index(call),"render lock before private transport")
     producer=(ROOT/"docs/ooonana/rom/platform-candidate/Pw3ForegroundProducer.java").read_text()
-    rom.need("authority!=UNAVAILABLE||!authority.stillAuthorized" in producer and "synchronized(am)" in producer and "IBinder.FLAG_ONEWAY" in producer,"candidate producer remains inhibited")
+    rom.need("authority!=UNAVAILABLE||!authority.stillAuthorized" in producer and "synchronized(am)" in producer and
+             "awake&&confirmed?pkg:null,awake" in producer and "handler.postDelayed(confirm,300)" in producer and
+             "postDelayed(this" not in producer,"candidate producer remains inhibited and event driven")
+    broker=(ROOT/"docs/ooonana/rom/platform-candidate/Pw3PlatformBroker.java").read_text()
+    rom.need('private final Port port=null' in broker and 'BACKEND_SIGNER=""' in broker and
+             "Binder.getCallingUid()" in broker and "pkgs.length!=1" in broker and "marker[0]!=acceptedMarker" in broker,
+             "broker unavailable and exact peer/marker gates")
+    helper=(ROOT/"boot/launcher/helper.c").read_text()
+    rom.need(helper.index("install_prepare();")<helper.index('"managed_recovery_inhibited"')<
+             helper.index("pw3_logs_rotate(") and helper.index("install(); alarm(90);")<
+             helper.index('"managed_recovery_inhibited_before_handoff"')<helper.index("preflight_pm();"),
+             "stock entry inhibition before mutation and handoff")
     with tempfile.TemporaryDirectory(prefix="recovery-native-") as d:
         exe=Path(d)/"native"
         subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror",str(ROOT/"tools/rom/recovery_release_test.c"),"-o",str(exe)],check=True)

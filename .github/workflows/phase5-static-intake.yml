@@ -36,18 +36,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           retired=Path('.github/workflows/team-cloud-build.yml').read_text()
-          assert ('if:  and 'permissions: {}' in retired and 'uses:' not in retired
-          w=Path('tools/cloud/phase5-manual-workflow.yml').read_text()
-          assert 'Failure context' not in w
-          assert 'vars.PHASE5_KERNEL_TRIAL_AUTHORIZED' in w
-          assert "github.ref == 'refs/heads/team/phase5-build'" in w
-          assert '[[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]' in w
-          assert w.index('Check exact Phase 5 checkout') < w.index('uses: actions/checkout')
-          assert 'actions/upload-artifact' not in w and 'actions/download-artifact' not in w
-          print('PHASE5_STATIC_AUTHORIZATION_PASS')
-          PY
-      # No download of kernel/compiler/images, no actual compilation or uploads.
- + '{{ false }}') in retired and 'permissions: {}' in retired and 'uses:' not in retired
+          assert ('if: ' + chr(36) + '{{ false }}') in retired and 'permissions: {}' in retired and 'uses:' not in retired
           w=Path('tools/cloud/phase5-manual-workflow.yml').read_text()
           assert 'Failure context' not in w
           assert 'vars.PHASE5_KERNEL_TRIAL_AUTHORIZED' in w

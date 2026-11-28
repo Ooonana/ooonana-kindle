@@ -27,11 +27,12 @@ final class PlatformBinderPort implements PlatformPort {
     private volatile IBinder peer;private volatile long epoch;private volatile String nonce;
     private volatile PlatformEvidence proof;private volatile Events listener;private PlatformBinderReceiver receiver;
     private boolean bound;private long generation;
-    private final IBinder.DeathRecipient death=()->handler.post(()->lost());
+    private final IBinder.DeathRecipient death;
     PlatformBinderPort(Context context,Handler handler,ComponentName component,String signer,String permission,
                        String policy,String contexts,String system,String entry,Assignments assignments){
         this.context=context;this.handler=handler;this.component=component;this.signer=signer;this.permission=permission;
         this.policy=policy;this.contexts=contexts;this.system=system;this.entry=entry;this.assignments=assignments;
+        this.death=()->this.handler.post(this::lost);
     }
     private boolean sha(String s){return s!=null&&s.matches("[0-9a-f]{64}");}
     private int approvedUid()throws Exception{
@@ -57,7 +58,7 @@ final class PlatformBinderPort implements PlatformPort {
     }
     private final ServiceConnection connection=new ServiceConnection(){
         public void onServiceConnected(ComponentName name,IBinder binder){
-            if(!bound||!component.equals(name)){lost();return;}
+            if(!bound||peer!=null||!component.equals(name)){lost();return;}
             try{
                 int uid=approvedUid();if(generation==Long.MAX_VALUE)throw new SecurityException("Epoch exhausted");
                 epoch=++generation;nonce=java.util.UUID.randomUUID().toString();peer=binder;proof=null;

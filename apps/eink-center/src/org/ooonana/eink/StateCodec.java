@@ -3,7 +3,7 @@
 package org.ooonana.eink;
 
 /** Pure codec shared by persistent desired profile and per-app assignments. */
-final class StateCodec {
+public final class StateCodec {
     static final class State {
         final Policy.Profile profile; final Policy policy;
         State(Policy.Profile profile,Policy policy) { this.profile=profile; this.policy=policy; }
@@ -19,7 +19,7 @@ final class StateCodec {
         Policy.Profile p=Policy.Profile.valueOf(parts[0]); Policy v=Policy.parse(parts[1]);
         encode(p,v); return new State(p,v);
     }
-    static String packageKey(String name) {
+    public static String packageKey(String name) {
         if(name==null||name.length()>200||!name.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")) throw new IllegalArgumentException("invalid package name");
         return name;
     }

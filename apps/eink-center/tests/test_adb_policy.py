@@ -143,3 +143,15 @@ class ManifestContract(unittest.TestCase):
         self.assertIn("PROCESS_TRANSACTION.tryLock()",svc)
         self.assertIn("Binder.getCallingUid()!=uid",(helper/"PlatformBinderReceiver.java").read_text())
         self.assertIn("FLAG_ONEWAY",(helper/"PlatformBinderPort.java").read_text())
+
+    def test_api27_compile_preparation(self):
+        base=Path(__file__).resolve().parents[1]
+        script=(base/"service-candidate/check-api27.sh").read_text()
+        self.assertIn("APPROVED_ANDROID_JAR_SHA256",script)
+        self.assertIn("-bootclasspath",script)
+        self.assertIn("API27_COMPILE_ONLY_PASS",script)
+        self.assertNotIn("sdkmanager",script)
+        svc=(base/"service-candidate/src/org/ooonana/eink/backend/EpdcService.java").read_text()
+        self.assertIn("PlatformPort.UNAVAILABLE",svc)
+        self.assertIn("RuntimeEvidence.UNAVAILABLE",svc)
+        self.assertIn("r.fullRefresh()",svc)

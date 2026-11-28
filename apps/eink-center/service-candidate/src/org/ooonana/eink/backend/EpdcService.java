@@ -52,6 +52,8 @@ public final class EpdcService extends Service {
     private final Runnable leaseExpired=()->revokeAndRecover();
     private volatile boolean recoveryRequested;
     private final PlatformPort platform=PlatformPort.UNAVAILABLE;
+    private volatile PlatformRuntime runtime;
+    private boolean automaticOperation;
     static boolean ownerInterfaceAvailable(){EpdcService s=live;return s!=null&&!s.closed&&s.deploymentVerified();}
     static final class OwnerChallenge {
         final EpdcService service;final long epoch;
@@ -62,14 +64,49 @@ public final class EpdcService extends Service {
         EpdcService s=live;
         if(s==null)return "Authorization unavailable";
         synchronized(s){
-            if(challenge==null||challenge.service!=s||!s.session.accepts(challenge.epoch)||s.closed||s.ownerToken==null||!s.deploymentVerified()||s.mailbox.running()||s.recoveryRequested)return "Authorization unavailable";
+            if(challenge==null||challenge.service!=s||!s.session.accepts(challenge.epoch)||s.closed||s.ownerToken==null||!s.deploymentVerified()||s.mailbox.running()||s.recoveryRequested||s.runtime!=null)return "Authorization unavailable";
             try{
                 if(automatic&&!s.platform.authorized(s.observedIdentity()))return "Automatic foreground source unavailable";
                 s.ownerSession.grant(s.observedIdentity(),SystemClock.elapsedRealtime(),true,automatic,s.recovery()==RecoveryEpoch.State.EMPTY);
+                if(s.platform.authorized(s.observedIdentity())){
+                    if(!s.startPlatform(automatic)&&automatic){s.ownerSession.revoke();return "Automatic event registration failed";}
+                }
                 s.main.removeCallbacks(s.leaseExpired);s.main.postDelayed(s.leaseExpired,OwnerSession.LEASE_MS);
                 return "Owner authorization granted for 15 minutes";
             }catch(Exception e){return "Authorization refused; inspect recovery state";}
         }
+    }
+    private boolean startPlatform(boolean automatic){
+        if(runtime!=null)return false;
+        try{
+            PlatformRuntime r=new PlatformRuntime(this,main,platform,new PlatformRuntime.Host(){
+                public CandidateIdentity identity(){return observedIdentity();}
+                public boolean permits(CandidateIdentity id,boolean auto){return !closed&&session.challenge()>0&&ownerSession.permits(id,SystemClock.elapsedRealtime(),auto);}
+                public void automatic(long id,org.ooonana.eink.ForegroundPlanner.Kind kind,Policy policy,PlatformRuntime source)throws Exception{
+                    submitAutomatic(id,kind,policy,source);
+                }
+                public void revoke(){revokeAndRecover();}
+            });
+            runtime=r;if(r.start(automatic))return true;runtime=null;return false;
+        }catch(Exception e){runtime=null;return false;}
+    }
+    private void stopPlatform(){
+        PlatformRuntime old=runtime;runtime=null;
+        if(old!=null)main.post(old::stop);
+    }
+    private synchronized void submitAutomatic(long id,org.ooonana.eink.ForegroundPlanner.Kind kind,Policy policy,PlatformRuntime source){
+        if(closed||source!=runtime||!ownerSession.permits(observedIdentity(),SystemClock.elapsedRealtime(),true)||mailbox.running()||recoveryRequested)
+            throw new IllegalStateException("Automation not admitted");
+        String ticket=mailbox.accept();if(ticket==null)throw new IllegalStateException("Operation busy");
+        try{operations.execute(()->{
+            automaticOperation=true;
+            try{
+                int op=kind==org.ooonana.eink.ForegroundPlanner.Kind.APPLY?EpdcProtocol.APPLY:EpdcProtocol.RESTORE;
+                finishOperation(ticket,op,policy==null?null:policy.serialize());
+            }finally{automaticOperation=false;}
+            boolean ok="DONE:OK".equals(mailbox.query(ticket));
+            main.post(()->{if(source==runtime)source.acknowledge(id,ok,kind==org.ooonana.eink.ForegroundPlanner.Kind.APPLY&&ok?policy:null);});
+        });}catch(java.util.concurrent.RejectedExecutionException e){mailbox.finish(ticket,"Automation unavailable");throw e;}
     }
     static void revokeLocal(){EpdcService s=live;if(s!=null)s.revokeAndRecover();}
     static String restoreLocal(){
@@ -83,7 +120,7 @@ public final class EpdcService extends Service {
     @Override public void onCreate(){super.onCreate();live=this;registerReceiver(screenOff,new android.content.IntentFilter(Intent.ACTION_SCREEN_OFF));}
     @Override public boolean onUnbind(Intent intent){session.disconnect();revokeAndRecover();unlinkOwner();return false;}
     @Override public void onDestroy(){
-        closed=true;session.close();ownerSession.revoke();main.removeCallbacks(leaseExpired);unlinkOwner();unregisterReceiver(screenOff);
+        closed=true;session.close();ownerSession.revoke();stopPlatform();main.removeCallbacks(leaseExpired);unlinkOwner();unregisterReceiver(screenOff);
         if(live==this)live=null;
         operations.shutdown();super.onDestroy();
     }
@@ -101,7 +138,7 @@ public final class EpdcService extends Service {
         catch(android.os.RemoteException e){return false;}
     }
     private void revokeAndRecover(){
-        synchronized(this){session.revoke();ownerSession.revoke();main.removeCallbacks(leaseExpired);if(closed)return;recoveryRequested=true;}
+        synchronized(this){session.revoke();ownerSession.revoke();stopPlatform();main.removeCallbacks(leaseExpired);if(closed)return;recoveryRequested=true;}
         // If a request owns the single slot, its worker drains recovery before publishing completion.
         if(!mailbox.running())submitRecovery();
     }
@@ -130,6 +167,7 @@ public final class EpdcService extends Service {
         if(closed||!DEPLOYMENT_APPROVED||!OWNER_AUTHORIZATION_IMPLEMENTED)return "LOCKED";
         if(!linkOwner(token))return "Caller session unavailable";
         if(mailbox.running()||recoveryRequested)return "BUSY";
+        if(runtime!=null&&op==EpdcProtocol.APPLY)return "Stop automation before manual property apply";
         String ticket=mailbox.accept();if(ticket==null)return "BUSY";
         try{operations.execute(()->finishOperation(ticket,op,arg));return "ACCEPTED:"+ticket;}
         catch(java.util.concurrent.RejectedExecutionException e){mailbox.finish(ticket,"Operation unavailable");return "LOCKED";}
@@ -149,7 +187,7 @@ public final class EpdcService extends Service {
             if(budget.recovering()){
                 if(!OwnerSession.permitsRecovery(actual,journal().getString("build",null),true))
                     throw new SecurityException("Recovery identity changed");
-            }else if(closed||session.challenge()<0||!ownerSession.permits(actual,SystemClock.elapsedRealtime(),false))
+            }else if(closed||session.challenge()<0||!ownerSession.permits(actual,SystemClock.elapsedRealtime(),automaticOperation))
                 throw new SecurityException("Owner grant revoked or expired");
             command("/system/bin/setprop",Policy.PREFIX+f.key,value);
         }
@@ -224,7 +262,7 @@ public final class EpdcService extends Service {
         // Recovery must not be delayed by forward-write rate limits or expired consent.
         if(op==EpdcProtocol.APPLY||op==EpdcProtocol.FULL_REFRESH){
             if(closed||session.challenge()<0)return "Session closed";
-            if(!ownerSession.permits(observedIdentity(),now,false))return "Owner authorization unavailable";
+            if(!ownerSession.permits(observedIdentity(),now,automaticOperation))return "Owner authorization unavailable";
             if(lastRequest!=0&&now-lastRequest<1000)return "Rate limited";
             lastRequest=now;budget.beginForward();
         }else if(op==EpdcProtocol.RESTORE)budget.beginRecovery();
@@ -232,7 +270,7 @@ public final class EpdcService extends Service {
             if(recovery()!=RecoveryEpoch.State.STALE_BOOT&&recovery()!=RecoveryEpoch.State.DIFFERENT_BUILD)return "Uncertain/current recovery cannot be discarded";
             return journal().edit().clear().commit()?"OK":"Journal clear failed";
         }
-        if(op==EpdcProtocol.FULL_REFRESH) return "Manual refresh unsupported: no compositor contract";
+        if(op==EpdcProtocol.FULL_REFRESH){PlatformRuntime r=runtime;return r==null?"Manual refresh unsupported: no approved compositor transport":r.fullRefresh();}
         if(op==EpdcProtocol.APPLY) {
             Policy desired=Policy.parse(arg);
             if(recovery()!=RecoveryEpoch.State.EMPTY) return "Restore existing recovery record before applying another profile";

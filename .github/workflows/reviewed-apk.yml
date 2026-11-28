@@ -54,7 +54,10 @@ jobs:
         with:
           ref: 4385997291d79468986a396321b8f6a0c9c6cd0f
           path: .reviewed-app
-          sparse-checkout: apps/reader-hub
+          sparse-checkout: |
+            /apps/reader-hub/
+            /docs/ooonana/apps/inspect_apk.py
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Reviewed performance endpoint and host tests
         if: inputs.app == 'performance-endpoint'

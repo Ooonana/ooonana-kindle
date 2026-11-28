@@ -91,6 +91,7 @@ final class ProtectedActuatorJournal implements SerializedActuator.Journal {
         verify();Os.rename(tmp.getPath(),file.getPath());Os.fsync(dirFd);verify();
     }
     public synchronized SerializedActuator.Record read(String binding)throws Exception{return state.read(binding);}
+    public synchronized SerializedActuator.Clean clean(String binding)throws Exception{return state.clean(binding);}
     public synchronized void persist(SerializedActuator.Record r)throws Exception{state.persist(r);}
     public synchronized void clear(SerializedActuator.Record r)throws Exception{state.clear(r);}
 }

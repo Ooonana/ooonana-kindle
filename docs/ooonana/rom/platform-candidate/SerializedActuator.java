@@ -53,7 +53,31 @@ public final class SerializedActuator {
         }
         public String binding(){return binding;}
     }
+    public static String[] baselineValues(String value){
+        if(value==null||value.length()>256)throw new IllegalArgumentException("baseline");
+        String[] fields=value.split(",",-1);
+        if(fields.length!=Policy.Field.values().length)throw new IllegalArgumentException("baseline");
+        for(Policy.Field f:Policy.Field.values())PropertyTransaction.validateRaw(f,fields[f.ordinal()]);
+        return fields;
+    }
+    public static final class Clean {
+        public final String binding,baseline,commission,stateDigest;
+        public final Record restored;
+        public final long sequence;
+        public Clean(String b,String v,String c,String digest,long seq,Record r){
+            baselineValues(v);
+            if(!Record.binding(b)||!Record.binding(c)||!Record.binding(digest)||seq<0||seq%2!=0||(seq==0)!=(r==null)||
+               (r!=null&&(!b.equals(r.binding)||!v.equals(r.before))))throw new IllegalArgumentException("clean evidence");
+            binding=b;baseline=v;commission=c;stateDigest=digest;sequence=seq;restored=r;
+        }
+        public boolean same(Clean other){
+            return other!=null&&binding.equals(other.binding)&&baseline.equals(other.baseline)&&
+                commission.equals(other.commission)&&stateDigest.equals(other.stateDigest)&&sequence==other.sequence&&
+                (restored==null?other.restored==null:restored.same(other.restored));
+        }
+    }
     public interface Journal {
+        Clean clean(String binding)throws Exception; // null only for authenticated PENDING
         Record read(String binding) throws Exception; // null only for authenticated durable clean/terminal state
         void persist(Record r) throws Exception; // durable before first mutation
         void clear(Record r) throws Exception; // exact durable RESTORED record, never deletion
@@ -75,6 +99,7 @@ public final class SerializedActuator {
     private final Reader raw;
     private long lastTransaction;
     private String admittedBinding;
+    private Clean admittedClean;
     private Record expectedPending; // in-process disappearance/mismatch must never prove clean state
     private volatile SessionDeadline session;
     private boolean uncertain;
@@ -83,13 +108,27 @@ public final class SerializedActuator {
         Identity identity=authority.currentIdentity();
         return identity!=null&&Record.binding(binding)&&binding.equals(identity.binding());
     }
+    private String[] snapshot()throws Exception{
+        return new PropertyTransaction(new PropertyTransaction.Transport(){
+            public String read(Policy.Field f)throws Exception{return raw.read(f);}
+            public void write(Policy.Field f,String v)throws Exception{throw new SecurityException("read only");}
+        }).snapshot();
+    }
+    private Clean verifiedClean(String binding)throws Exception{
+        Clean clean=journal.clean(binding);
+        if(clean==null||!binding.equals(clean.binding)||!Arrays.equals(baselineValues(clean.baseline),snapshot())||
+           !clean.same(journal.clean(binding))||!current(binding))throw new SecurityException("baseline or authority changed");
+        return clean;
+    }
     // Called from authenticated protected registration only after verified clean state.
     public synchronized boolean admit(SessionDeadline s){
         try{
             if(s==null||session!=null||uncertain||expectedPending!=null||!s.allows(authority.elapsed()))return false;
-            Identity identity=authority.currentIdentity(); // one immutable admission observation
-            if(identity==null||journal.read(identity.binding())!=null||!s.allows(authority.elapsed()))return false;
-            admittedBinding=identity.binding();
+            Identity identity=authority.currentIdentity(); // initial immutable observation, rechecked after readback
+            if(identity==null)return false;
+            Clean clean=verifiedClean(identity.binding());
+            if(!s.allows(authority.elapsed())||!authority.forward(s.epoch(),s.nonce()))return false;
+            admittedBinding=identity.binding();admittedClean=clean;
             session=s;lastTransaction=0;return true;
         }catch(Exception e){uncertain=true;return false;}
     }
@@ -121,10 +160,9 @@ public final class SerializedActuator {
         try{
             String binding=admittedBinding;
             if(!current(binding)||!s.allows(authority.elapsed())||!authority.forward(epoch,nonce)||journal.read(binding)!=null)return false;
-            String[] before=new PropertyTransaction(new PropertyTransaction.Transport(){
-                public String read(Policy.Field f)throws Exception{return raw.read(f);}
-                public void write(Policy.Field f,String value)throws Exception{throw new SecurityException("read only");}
-            }).snapshot();
+            Clean clean=verifiedClean(binding);
+            if(!admittedClean.same(clean))throw new SecurityException("admitted baseline changed");
+            String[] before=baselineValues(clean.baseline);
             Record record=new Record(binding,epoch,nonce,id,String.join(",",before),String.join(",",PropertyTransaction.desired(policy)));
             if(!current(binding)||!s.allows(authority.elapsed())||!authority.forward(epoch,nonce))return false;
             expectedPending=record; // persist can fail after a partial durable change
@@ -144,23 +182,32 @@ public final class SerializedActuator {
         if(expected==null||session!=expected)return false;
         return recover();
     }
+    private boolean expectedTerminal(Clean clean){
+        return admittedClean!=null&&admittedClean.sequence<=Long.MAX_VALUE-2&&clean.sequence==admittedClean.sequence+2&&
+            admittedClean.commission.equals(clean.commission)&&expectedPending.same(clean.restored);
+    }
     public synchronized boolean recover(){
         SessionDeadline s=session;if(s!=null)s.invalidate();
         try{
             Identity identity=authority.currentIdentity();
             if(identity==null)throw new SecurityException("identity unavailable");
             Record record=journal.read(identity.binding());
-            if(expectedPending!=null&&!expectedPending.same(record))throw new SecurityException("pending journal changed");
             if(record!=null){
+                if(expectedPending!=null&&!expectedPending.same(record))throw new SecurityException("pending journal changed");
                 if(!current(record.binding))throw new SecurityException("boot mismatch");
                 PropertyTransaction tx=transaction(record,null,true);
                 RecoveryRecord.parse(record.before,record.target).restore(tx);
                 if(!Arrays.equals(record.before.split(",",-1),tx.snapshot())||!current(record.binding)||!record.same(journal.read(record.binding)))
                     throw new SecurityException("restore readback");
                 journal.clear(record);
-                if(journal.read(record.binding)!=null||!current(record.binding))throw new SecurityException("terminal readback");
-            }else if(uncertain){return false;} // absence cannot prove a failed persist/write was safe
-            expectedPending=null;uncertain=false;session=null;admittedBinding=null;return true;
+                Clean terminal=verifiedClean(record.binding);
+                if(!record.same(terminal.restored)||(expectedPending!=null&&!expectedTerminal(terminal)))throw new SecurityException("terminal readback");
+            }else{
+                Clean clean=verifiedClean(identity.binding());
+                // A lost commit reply is recoverable only with exact authenticated terminal evidence.
+                if(expectedPending!=null&&!expectedTerminal(clean))throw new SecurityException("pending journal disappeared");
+            }
+            expectedPending=null;uncertain=false;session=null;admittedBinding=null;admittedClean=null;return true;
         }catch(Exception e){uncertain=true;return false;}
     }
 }

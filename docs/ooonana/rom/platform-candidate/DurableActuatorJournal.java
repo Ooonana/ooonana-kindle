@@ -17,23 +17,26 @@ public final class DurableActuatorJournal implements SerializedActuator.Journal 
         String current(String binding)throws Exception; // independent durable state digest
         boolean advance(String binding,String expected,String next)throws Exception; // durable CAS, no rollback
     }
-    private static final int MAGIC=0x5057334c, CLEAN=0, PENDING=1, RESTORED=2, MAX=2048;
+    private static final int MAGIC=0x5057334d, CLEAN=0, PENDING=1, RESTORED=2, MAX=2048;
     private final Storage storage;
     private final Anchor anchor;
     public DurableActuatorJournal(Storage s,Anchor a){storage=s;anchor=a;}
     private static final class State {
-        final String binding;final long sequence;final int phase;final SerializedActuator.Record record;
-        State(String b,long n,int p,SerializedActuator.Record r){
+        final String binding,baseline,commission;final long sequence;final int phase;final SerializedActuator.Record record;
+        State(String b,String baseline,String commission,long n,int p,SerializedActuator.Record r){
+            SerializedActuator.baselineValues(baseline);
             if(b==null||!b.matches("[0-9a-f]{64}")||b.matches("0+")||n<0||
                 (p==CLEAN?(n!=0||r!=null):(n==0||(p!=PENDING&&p!=RESTORED)||r==null||!b.equals(r.binding)))||
                 (p==PENDING&&n%2!=1)||(p==RESTORED&&n%2!=0))throw new IllegalArgumentException("state");
-            binding=b;sequence=n;phase=p;record=r;
+            if(commission==null||!commission.matches("[0-9a-f]{64}")||commission.matches("0+")||
+               (r!=null&&!baseline.equals(r.before)))throw new IllegalArgumentException("commissioned baseline");
+            binding=b;this.baseline=baseline;this.commission=commission;sequence=n;phase=p;record=r;
         }
     }
     private static byte[] encode(State s)throws IOException{
         ByteArrayOutputStream buf=new ByteArrayOutputStream();
         try(DataOutputStream out=new DataOutputStream(buf)){
-            out.writeInt(MAGIC);out.writeUTF(s.binding);out.writeLong(s.sequence);out.writeByte(s.phase);
+            out.writeInt(MAGIC);out.writeUTF(s.binding);out.writeUTF(s.baseline);out.writeUTF(s.commission);out.writeLong(s.sequence);out.writeByte(s.phase);
             if(s.record!=null){SerializedActuator.Record r=s.record;
                 out.writeLong(r.epoch);out.writeUTF(r.nonce);out.writeLong(r.transaction);out.writeUTF(r.before);out.writeUTF(r.target);}
         }
@@ -43,9 +46,9 @@ public final class DurableActuatorJournal implements SerializedActuator.Journal 
         if(b==null||b.length==0||b.length>MAX)throw new IOException("missing or invalid state");
         try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(b))){
             if(in.readInt()!=MAGIC)throw new IOException("state schema");
-            String binding=in.readUTF();long seq=in.readLong();int phase=in.readUnsignedByte();
+            String binding=in.readUTF(),baseline=in.readUTF(),commission=in.readUTF();long seq=in.readLong();int phase=in.readUnsignedByte();
             SerializedActuator.Record r=phase==CLEAN?null:new SerializedActuator.Record(binding,in.readLong(),in.readUTF(),in.readLong(),in.readUTF(),in.readUTF());
-            State s=new State(binding,seq,phase,r);
+            State s=new State(binding,baseline,commission,seq,phase,r);
             if(in.read()!=-1||!java.util.Arrays.equals(b,encode(s)))throw new IOException("noncanonical state");
             return s;
         }
@@ -53,7 +56,7 @@ public final class DurableActuatorJournal implements SerializedActuator.Journal 
     // Format only: a separate independently approved commissioning procedure
     // must establish no legacy journal, ownership, baseline and the initial anchor.
     // No caller here may provision on missing state.
-    public static byte[] initialState(String binding)throws IOException{return encode(new State(binding,0,CLEAN,null));}
+    public static byte[] initialState(String binding,String baseline,String commission)throws IOException{return encode(new State(binding,baseline,commission,0,CLEAN,null));}
     public static String digest(byte[] bytes)throws Exception{
         byte[] hash=MessageDigest.getInstance("SHA-256").digest(bytes);
         StringBuilder out=new StringBuilder(64);
@@ -82,14 +85,18 @@ public final class DurableActuatorJournal implements SerializedActuator.Journal 
         State s=load(binding);
         return s.phase==PENDING?s.record:null;
     }
+    public synchronized SerializedActuator.Clean clean(String binding)throws Exception{
+        State s=load(binding);
+        return s.phase==PENDING?null:new SerializedActuator.Clean(s.binding,s.baseline,s.commission,digest(encode(s)),s.sequence,s.record);
+    }
     public synchronized void persist(SerializedActuator.Record r)throws Exception{
         State s=load(r.binding);
         if(s.phase==PENDING||s.sequence>=Long.MAX_VALUE-1)throw new IOException("pending or exhausted state");
-        transition(s,new State(r.binding,s.sequence+1,PENDING,r));
+        transition(s,new State(r.binding,s.baseline,s.commission,s.sequence+1,PENDING,r));
     }
     public synchronized void clear(SerializedActuator.Record r)throws Exception{
         State s=load(r.binding);
         if(s.phase!=PENDING||!r.same(s.record)||s.sequence==Long.MAX_VALUE)throw new IOException("pending mismatch");
-        transition(s,new State(r.binding,s.sequence+1,RESTORED,r));
+        transition(s,new State(r.binding,s.baseline,s.commission,s.sequence+1,RESTORED,r));
     }
 }

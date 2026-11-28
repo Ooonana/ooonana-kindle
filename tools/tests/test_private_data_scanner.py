@@ -35,6 +35,8 @@ import base64
 import hashlib
 import importlib.util
 import sys
+import subprocess
+import shutil
 import tempfile
 import traceback
 from pathlib import Path
@@ -154,6 +156,51 @@ def main():
     before = KEY + marker + base64.b64encode(b'harmless')
     check(False in encoded_flags(before),
           '标记之前的明文私钥被标成「在编码区里」，等于把它算进可以放过的那一堆')
+
+    # Exercise the actual CLI, including filenames, historical blobs, staged
+    # objects and error paths. The synthetic value is never printed.
+    with tempfile.TemporaryDirectory() as box:
+        root = Path(box)
+        tools = root / 'tools'
+        tools.mkdir()
+        script = tools / SCANNER.name
+        shutil.copyfile(SCANNER, script)
+        carrier = root / SERIAL.decode()
+        carrier.write_bytes(SERIAL + b'\n' + KEY)
+        def invoke(*args):
+            result = subprocess.run([sys.executable, str(script), *map(str, args)],
+                                    cwd=root, capture_output=True)
+            log = result.stdout + result.stderr
+            check(SERIAL not in log and KEY.strip() not in log,
+                  'CLI disclosed a synthetic match or filename')
+            return result, log
+        result, log = invoke(carrier)
+        check(result.returncode == 1 and b'Kindle serial number: 1' in log
+              and b'private key: 1' in log, 'working file finding was lost')
+        result, log = invoke(root / ('missing-' + SERIAL.decode()))
+        check(result.returncode == 2 and b'Privacy scan stopped' in log,
+              'missing input did not fail closed')
+        result, log = invoke('--' + SERIAL.decode())
+        check(result.returncode == 2, 'invalid argument did not fail closed')
+        def git(*args):
+            subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)
+        git('init', '-q')
+        git('add', carrier.name)
+        result, log = invoke('--staged')
+        check(result.returncode == 1 and b'Kindle serial number: 1' in log,
+              'staged finding was lost')
+        git('-c', 'user.name=Fixture', '-c', 'user.email=fixture' + '@' + 'example.invalid',
+            'commit', '-qm', 'synthetic scanner fixture')
+        carrier.unlink()
+        result, log = invoke('--history')
+        check(result.returncode == 1 and b'Kindle serial number: 1' in log,
+              'historical finding was lost')
+        private = root / 'private'
+        private.mkdir()
+        (private / 'denylist.json').write_text('{"entries":[{"kind":"' + SERIAL.decode() + '"}]}')
+        result, log = invoke('--history')
+        check(result.returncode == 2 and b'Privacy scan stopped' in log,
+              'malformed private rule did not fail closed')
 
     print('%d checks, %d failed' % (checks, len(failures)))
     for failure in failures:

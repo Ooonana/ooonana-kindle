@@ -13,13 +13,15 @@ concurrency:
   cancel-in-progress: true
 jobs:
   policy:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'team/eink-policy-design'
+    if: github.event_name == 'pull_request' && github.repository_id == '1473245948' && github.event.pull_request.head.repo.id == github.event.repository.id && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'team/eink-policy-design'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Verify security adoption and dedicated workflow inventory
+        run: python3 docs/ooonana/research/phase5/workflow-adoption.py
       - name: Exact AOSP policy source only
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

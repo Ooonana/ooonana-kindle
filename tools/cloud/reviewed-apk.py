@@ -29,6 +29,11 @@ TARGETS={
     "eink-backend-compile-only":("337511b88007a8a8639318af2843a91f04cfebb2","apps/eink-center",
                                  None,None,"apps/eink-center/tests/run-host.sh"),
 }
+# The mandatory Reader Hub host suite executes this repository-relative file.
+# It must come from the same immutable source checkout, never the driver.
+READER_INSPECTOR="docs/ooonana/apps/inspect_apk.py"
+READER_INSPECTOR_BLOB="858d96d630a7ed50a7110ac1a17ab1227b7a89fa"
+
 # Exact canonical shared v2 Git blob identities, independently matched against
 # Team3 0e717d67 and Team5 337511b. Include executable test closure.
 BACKEND_BLOBS={
@@ -104,12 +109,41 @@ def exact_checkout(root,app):
     need(source.is_dir() and source.resolve()==source,"missing review source")
     for p in source.rglob("*"):
         need(not p.is_symlink(),"review source symlink")
+    if app=="reader-hub":
+        verify_reader_closure(root,source)
     return source
 
 def git_blob(path):
     need(path.is_file() and path.resolve()==path,"missing or symlinked canonical input")
     data=path.read_bytes()
     return hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()
+
+def verify_reader_closure(root,source):
+    # Check materialized bytes, not just status: sparse/index flags can hide
+    # missing files, and ignored files are not reported by ordinary status.
+    inspector=root/READER_INSPECTOR
+    for path in (inspector,*inspector.parents):
+        if path==root:
+            break
+        need(not path.is_symlink(),"Reader Hub inspector symlink")
+    need(git_blob(inspector)==READER_INSPECTOR_BLOB,"Reader Hub inspector blob mismatch")
+    # The script directory participates in Python import resolution. Reject
+    # every adjacent input, even ignored files, directories or dangling links.
+    need(set(inspector.parent.iterdir())=={inspector},"Reader Hub inspector directory mismatch")
+    relative=source.relative_to(root).as_posix()
+    expected={}
+    for row in git(root,"ls-tree","-r","HEAD","--",relative).splitlines():
+        metadata,path=row.split("\t",1)
+        mode,kind,digest=metadata.split()
+        need(kind=="blob" and mode in ("100644","100755") and
+             path.startswith(relative+"/"),"unexpected Reader Hub tree entry")
+        expected[path]=digest
+    actual={}
+    for path in source.rglob("*"):
+        need(not path.is_symlink(),"Reader Hub source symlink")
+        if not path.is_dir():
+            actual[path.relative_to(root).as_posix()]=git_blob(path)
+    need(bool(expected) and actual==expected,"Reader Hub source closure mismatch")
 
 def verify_backend_closure(source):
     for relative,digest in BACKEND_BLOBS.items():
@@ -125,6 +159,20 @@ def host_command(root,app):
     # Launcher uses its existing unittest, including its Java model test.
     # Endpoint uses Team8's existing evidence/diagnostics host suite.
     return (["bash",path] if path.suffix==".sh" else [sys.executable,path])
+
+def checked_reader_host(root):
+    exact_checkout(root,"reader-hub")
+    apk.run(*host_command(root,"reader-hub"))
+    exact_checkout(root,"reader-hub")
+
+def compiler_host_command(a,host):
+    # Keep the shared compiler's existing argv interface and host gate. Only
+    # Reader Hub re-enters this reviewed driver to check the pinned closure.
+    if a.app!="reader-hub":
+        return host
+    return [sys.executable,Path(__file__).resolve(),"--reader-host-only",
+            "--app",a.app,"--review-root",a.review_root,"--sdk",a.sdk,
+            "--jdk",a.jdk,"--lock",a.lock,"--output",a.output]
 
 def ordinary_manifest(path,app):
     _,relative,package,activity,_=TARGETS[app]
@@ -193,13 +241,20 @@ def main():
     p.add_argument("--jdk",type=Path,required=True)
     p.add_argument("--lock",required=True)
     p.add_argument("--output",type=Path,required=True)
+    p.add_argument("--reader-host-only",action="store_true",help=argparse.SUPPRESS)
     a=p.parse_args()
+    need(not a.reader_host_only or a.app=="reader-hub","Reader Hub host wrapper only")
     need(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted",
          "GitHub hosted runner only")
     source=exact_checkout(a.review_root,a.app)
     host=host_command(a.review_root,a.app)
     actual=apk.inventory(a.sdk,a.jdk)
     need(re.fullmatch("[0-9a-f]{64}",a.lock) and apk.digest(actual)==a.lock,"SDK/JDK lock mismatch")
+    if a.reader_host_only:
+        # Also validate the SDK lock on re-entry before the mandatory runner.
+        # This path never compiles, packages, signs or emits a receipt.
+        checked_reader_host(a.review_root)
+        return
     sha=TARGETS[a.app][0]
     if a.app=="eink-backend-compile-only":
         # No packaging, signing, privileged installation or activation.
@@ -219,7 +274,7 @@ def main():
               "production_authorized":False},sort_keys=True))
         return
     ordinary_manifest(source/"AndroidManifest.xml",a.app)
-    apk.compile_apk(a.app,a.sdk,a.jdk,a.lock,a.output,source,host,sha,
+    apk.compile_apk(a.app,a.sdk,a.jdk,a.lock,a.output,source,compiler_host_command(a,host),sha,
                     allow_no_resources=a.app=="performance-endpoint")
 
 if __name__=="__main__": main()

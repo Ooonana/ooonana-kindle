@@ -73,7 +73,10 @@ jobs:
         with:
           ref: 337511b88007a8a8639318af2843a91f04cfebb2
           path: .reviewed-app
-          sparse-checkout: apps/eink-center
+          sparse-checkout: |
+            /apps/eink-center/
+            /docs/ooonana/eink/integration.json
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Compile exact reviewed source with mandatory host tests
         env:

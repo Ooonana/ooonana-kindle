@@ -34,6 +34,11 @@ TARGETS={
 READER_INSPECTOR="docs/ooonana/apps/inspect_apk.py"
 READER_INSPECTOR_BLOB="858d96d630a7ed50a7110ac1a17ab1227b7a89fa"
 
+# The mandatory backend Python suite reads this external integration contract.
+BACKEND_INTEGRATION="docs/ooonana/eink/integration.json"
+BACKEND_INTEGRATION_BLOB="23123e9095d930a1175651044027b8c636d90683"
+BACKEND_APP_FILE_COUNT=60
+
 # Exact canonical shared v2 Git blob identities, independently matched against
 # Team3 0e717d67 and Team5 337511b. Include executable test closure.
 BACKEND_BLOBS={
@@ -111,6 +116,8 @@ def exact_checkout(root,app):
         need(not p.is_symlink(),"review source symlink")
     if app=="reader-hub":
         verify_reader_closure(root,source)
+    elif app=="eink-backend-compile-only":
+        verify_backend_checkout(root,source)
     return source
 
 def git_blob(path):
@@ -144,6 +151,44 @@ def verify_reader_closure(root,source):
         if not path.is_dir():
             actual[path.relative_to(root).as_posix()]=git_blob(path)
     need(bool(expected) and actual==expected,"Reader Hub source closure mismatch")
+
+def verify_backend_checkout(root,source):
+    # Only the pinned app and integration JSON may be materialized. Git status
+    # alone misses ignored inputs and paths hidden by sparse/index flags.
+    relative=source.relative_to(root).as_posix()
+    expected={}
+    for row in git(root,"ls-tree","-r","HEAD","--",relative,BACKEND_INTEGRATION).splitlines():
+        metadata,path=row.split("\t",1)
+        mode,kind,digest=metadata.split()
+        need(kind=="blob" and mode in ("100644","100755") and
+             (path.startswith(relative+"/") or path==BACKEND_INTEGRATION),
+             "unexpected backend tree entry")
+        expected[path]=(mode,digest)
+    need(len(expected)==BACKEND_APP_FILE_COUNT+1 and
+         expected.get(BACKEND_INTEGRATION)==("100644",BACKEND_INTEGRATION_BLOB),
+         "backend pinned input inventory mismatch")
+    files={root/path:(mode,digest) for path,(mode,digest) in expected.items()}
+    directories={parent for path in files for parent in path.parents
+                 if parent!=root and root in parent.parents}
+    seen=set()
+    pending=[root]
+    while pending:
+        directory=pending.pop()
+        for path in directory.iterdir():
+            if path==root/".git":
+                continue
+            need(not path.is_symlink(),"backend checkout symlink")
+            if path in directories:
+                need(path.is_dir(),"backend checkout directory mismatch")
+                pending.append(path)
+            else:
+                need(path in files and path.is_file(),"unexpected backend checkout input")
+                mode,digest=files[path]
+                need(git_blob(path)==digest and
+                     bool(path.stat().st_mode & 0o111)==(mode=="100755"),
+                     "backend checkout blob or executable mode mismatch")
+                seen.add(path)
+    need(seen==set(files),"backend checkout input missing")
 
 def verify_backend_closure(source):
     for relative,digest in BACKEND_BLOBS.items():
@@ -265,8 +310,11 @@ def main():
         env=dict(os.environ,JAVA_HOME=str(a.jdk),PATH=str(a.jdk/"bin")+":"+os.environ["PATH"],
                  ANDROID_SDK_ROOT=str(a.sdk),APPROVED_ANDROID_JAR_SHA256=actual["android_jar_sha256"])
         apk.run(*host,env=env)
+        need(exact_checkout(a.review_root,a.app)==source,"backend source root changed")
         compiler=compile_pinned_backend(source,a.sdk,a.jdk,actual)
-        need(verify_backend_closure(source)==closure and not a.output.exists(),"compile-only source/output changed")
+        need(exact_checkout(a.review_root,a.app)==source and
+             verify_backend_closure(source)==closure and not a.output.exists(),
+             "compile-only source/output changed")
         print("REVIEWED_BACKEND_COMPILE_ONLY_PASS "+json.dumps({
               "source_commit":sha,"build_driver_commit":os.environ["GITHUB_SHA"],
               "sdk_lock_sha256":a.lock,"android_jar_sha256":actual["android_jar_sha256"],

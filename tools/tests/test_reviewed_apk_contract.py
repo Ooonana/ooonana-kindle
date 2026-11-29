@@ -168,8 +168,8 @@ class ReviewedAPKTests(unittest.TestCase):
             runner_bytes=b'set -eu\ncd "$(dirname "$0")"\npython3 ../../../docs/ooonana/apps/inspect_apk.py --self-test\n'
             write(seed,runner,runner_bytes)
             write(seed,"apps/reader-hub/src/Fixture.java",b"synthetic source\n")
-            write(seed,"docs/ooonana/apps/catalog.md",b"excluded sibling\n")
-            write(seed,"apps/launcher/README.md",b"excluded app\n")
+            write(seed,"docs/ooonana/apps/synthetic-excluded-sibling.txt",b"excluded sibling\n")
+            write(seed,"apps/launcher/synthetic-excluded-app.txt",b"excluded app\n")
             r.git(seed,"add",".")
             r.git(seed,"commit","-qm","Synthetic fresh checkout")
             sha=r.git(seed,"rev-parse","HEAD")

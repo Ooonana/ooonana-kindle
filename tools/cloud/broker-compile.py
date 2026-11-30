@@ -18,7 +18,7 @@ import tempfile
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
-TEAM3 = "226de0b04ad4244b305327d5d8f1e21a8abd7717"
+TEAM3 = "60fc8c1b069bc1f8ae2489bef68d49a0316ff9cb"
 TEAM5 = "337511b88007a8a8639318af2843a91f04cfebb2"
 LOCK = "c3abf1965a8f164428b97d0e14699bc2aeff6d60ee5c91becb80d1a13b55dc1b"
 COMPILER = "c99f23bacf0955e7e9ae4abd66dc1533aca695ba"
@@ -27,13 +27,15 @@ POLICY_DIR = "apps/eink-center/src/org/ooonana/eink/"
 WIRE_DIR = "apps/eink-center/platform-contract/src/org/ooonana/platform/epdc/wire/"
 HOST = "tools/rom/test_managed_runtime.py"
 HOST_BLOB = "c47340af82a894a51ec033ceee9c7d990fad2cf3"
+NESTED_REGRESSION = "tools/rom/test_actuator_runtime.py"
+NESTED_REGRESSION_BLOB = "3fffd2737d210eb946d895ef821fce3fc46b6e96"
 BROKER = {
     "Pw3PlatformBroker": "68b5dee2869a1a6800dcc55b6c592ddf10d5408a",
     "FocusOrder": "44f9f61b09c5fa7942f60d492b4592b01b19ca12",
     "RefreshDelivery": "74d8fe6f7bb01bfc5dabedd11e162f62409bc553",
     "SessionDeadline": "5b888b4d3124f457414b726109fd3b87a3fdfc81",
     "SerializedActuator": "3627f41dd919490964b2f5b90e7b0709cfeeeacb",
-    "ProtectedActuatorJournal": "3f8e094fc039d42a5f8e41d3640a6b5f5ad0229f",
+    "ProtectedActuatorJournal": "532a547d299aa61639ca37e2060505fe3db5c3b2",
     "DurableActuatorJournal": "0c8fd855c7f8159c19f852e5b3ceb801b4d17aa1",
     "AuthenticatedActuatorAnchor": "03218ea42f52d953cfeea74ebfa9f59899aeb06f",
     "RecoverySupervisor": "0ebf1fea5389b6d851b7822f8074fb8bde550ee5",
@@ -189,9 +191,16 @@ def load_compiler():
     return apk
 
 
+def verify_nested_regression(rom):
+    # Bind the mandatory actuator regression reached by the original runner.
+    read_blob(rom, NESTED_REGRESSION, NESTED_REGRESSION_BLOB)
+
+
 def host_gate(rom, jdk, apk):
     read_blob(rom, HOST, HOST_BLOB)
     env = offline_git_env(apk.compiler_env())
+    # Assertions in the managed runner's Python children must remain enabled.
+    env.pop("PYTHONOPTIMIZE", None)
     env.update(JAVA_HOME=str(jdk), PATH=str(jdk / "bin") + os.pathsep + env["PATH"],
                PYTHONDONTWRITEBYTECODE="1")
     # Accepted managed source gate itself runs the native recovery, canonical
@@ -207,11 +216,13 @@ def compile_broker(rom, eink, sdk, jdk, apk):
     actual = apk.inventory(sdk, jdk)
     need(apk.digest(actual) == LOCK, "approved SDK/JDK lock mismatch")
     host_objects = verify_host_objects(rom, eink)
+    verify_nested_regression(rom)
     host_gate(rom, jdk, apk)
     checkout(rom, TEAM3)
     checkout(eink, TEAM5)
     need(inventory_sources(rom, eink) == initial, "source changed during host gate")
     need(verify_host_objects(rom, eink) == host_objects, "host object closure changed")
+    verify_nested_regression(rom)
     with tempfile.TemporaryDirectory(prefix="broker-sdk-compile-") as tmp:
         work = Path(tmp).resolve()
         source = work / "sources"
@@ -233,6 +244,7 @@ def compile_broker(rom, eink, sdk, jdk, apk):
         checkout(eink, TEAM5)
         need(inventory_sources(rom, eink) == initial, "source changed during compilation")
         need(verify_host_objects(rom, eink) == host_objects, "host object closure changed")
+        verify_nested_regression(rom)
         receipt = {
             "schema": 1, "kind": "broker-api27-sdk-compile-only",
             "team3": TEAM3, "team5": TEAM5, "sdk_lock_sha256": LOCK,

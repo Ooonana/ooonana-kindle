@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      TEAM3: '226de0b04ad4244b305327d5d8f1e21a8abd7717'
+      TEAM3: '60fc8c1b069bc1f8ae2489bef68d49a0316ff9cb'
       TEAM5: '337511b88007a8a8639318af2843a91f04cfebb2'
       APPROVED_LOCK: 'c3abf1965a8f164428b97d0e14699bc2aeff6d60ee5c91becb80d1a13b55dc1b'
       CLOUD_BUILD_FREE_QUOTA_CONFIRMED: ${{ vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED }}
@@ -60,7 +60,7 @@ jobs:
         timeout-minutes: 1
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 226de0b04ad4244b305327d5d8f1e21a8abd7717
+          ref: 60fc8c1b069bc1f8ae2489bef68d49a0316ff9cb
           path: rom
           fetch-depth: 1
           persist-credentials: false

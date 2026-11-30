@@ -1,0 +1,52 @@
+From: Ooonana Kindle Team 3
+Subject: [CANDIDATE ONLY] Strict resumed activity under AM lock
+
+Pinned frameworks/base 7e7ea0991020d15cdb69c5da933c282c92f884ef. No registration or positive authorization.
+
+--- a/services/core/java/com/android/server/am/ActivityStackSupervisor.java
++++ b/services/core/java/com/android/server/am/ActivityStackSupervisor.java
+@@ -938,7 +938,43 @@
+         return candidateTaskId;
+     }
+ 
+-    ActivityRecord getResumedActivityLocked() {
++    /**
++     * Candidate-only platform observation. Called under the ActivityManager lock
++     * by a future authenticated, session-scoped producer. No fallback to pausing
++     * or top-running activity (getResumedActivityLocked does both).
++     * No Binder registration or positive authorization is provided here.
++     */
++    boolean pw3KeyguardLocked() {
++        return !Thread.holdsLock(mService) || mKeyguardController.isKeyguardLocked();
++    }
++
++    String pw3SingleResumedPackageLocked() {
++        if (!Thread.holdsLock(mService) || mService.isSleepingLocked()
++                || mKeyguardController.isKeyguardLocked()
++                || mActivityDisplays.size() != 1 || mFocusedStack == null) {
++            return null;
++        }
++        ActivityRecord found = null;
++        for (int d = 0; d < mActivityDisplays.size(); d++) {
++            final ArrayList<ActivityStack> stacks = mActivityDisplays.valueAt(d).mStacks;
++            for (int s = 0; s < stacks.size(); s++) {
++                final ActivityStack stack = stacks.get(s);
++                final ActivityRecord r = stack.mResumedActivity;
++                if (r == null) continue;
++                if (found != null || stack != mFocusedStack
++                        || r.state != ActivityStack.ActivityState.RESUMED
++                        || r.app == null || r.app.thread == null || r.finishing
++                        || r.userId != 0 || !r.visible || !r.nowVisible
++                        || r.packageName == null) {
++                    return null;
++                }
++                found = r;
++            }
++        }
++        return found == null ? null : found.packageName;
++    }
++
++    ActivityRecord getResumedActivityLocked() {
+         ActivityStack stack = mFocusedStack;
+         if (stack == null) {
+             return null;

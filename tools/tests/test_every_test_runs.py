@@ -37,6 +37,16 @@ SKIP_DIRS = {'.git', 'out', 'work', 'private', '__pycache__'}
 # compiled *into* another test's run belongs here, not in the suite: running it
 # on the host would prove nothing about the machine it is written for.
 ELSEWHERE = {
+    'tools/rom/test_oreo_compile_preflight.py':
+        'test_managed_runtime.py executes candidate compile-closure and host clock checks.',
+    'tools/rom/test_actuator_runtime.py':
+        'test_managed_runtime.py executes independent actuator and HWC transport host fixtures.',
+    'tools/rom/test_platform_v2_interop.py':
+        'test_managed_runtime.py executes actual cross-team v2 codec/receiver fixtures in ROM CI.',
+    'tools/rom/test_managed_runtime.py':
+        'dedicated ROM workflow executes managed native/source gates.',
+    'tools/rom/recovery_release_test.c':
+        'test_managed_runtime.py compiles and executes the native release parser.',
     'tools/rom/test_posttrial_preflight.py':
         'the dedicated ROM workflow runs post-trial preflight and C++ lifecycle fixtures.',
     'tools/rom/refresh_ticket_test.cpp':

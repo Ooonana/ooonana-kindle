@@ -12,7 +12,7 @@
 
 struct Pw3PanelOps {
     uint32_t magic;    // Pw3PanelOpsMagic
-    uint32_t version;  // 3
+    uint32_t version;  // 4
     // width*height luma bytes, row after row. Valid for the device's lifetime.
     uint8_t* (*canvas)(framebuffer_device_t* device, int* width, int* height);
     // The next present() must follow a composition of the whole screen.
@@ -31,9 +31,13 @@ struct Pw3PanelOps {
     // clears them with the update that brings the new content, because GL16
     // would leave the old window showing under the new one (Panel::replaced).
     void (*replaced)(framebuffer_device_t* device, const pw3::Rect* areas, size_t count);
+    // Private candidate transport; caller must serialize with compositor render.
+    int (*refresh)(framebuffer_device_t*, uint64_t epoch, uint64_t request);
+    int (*refreshStatus)(framebuffer_device_t*, uint64_t epoch, uint64_t request, uint32_t* marker);
+    void (*refreshCancel)(framebuffer_device_t*, uint64_t epoch, uint64_t request);
 };
 constexpr uint32_t Pw3PanelOpsMagic = 0x50573350;  // "PW3P"
 inline const Pw3PanelOps* pw3PanelOps(const framebuffer_device_t* device) {
     const auto* ops = static_cast<const Pw3PanelOps*>(device->reserved_proc[0]);
-    return ops && ops->magic == Pw3PanelOpsMagic && ops->version == 3 ? ops : nullptr;
+    return ops && ops->magic == Pw3PanelOpsMagic && ops->version == 4 ? ops : nullptr;
 }

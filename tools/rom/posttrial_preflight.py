@@ -13,7 +13,7 @@ import candidate_intake as intake
 import edit_image as rom
 
 ROOT=rom.ROOT
-FROZEN="0f38b4678ad21669dafe2efdd16a80b1dcb8a8ba"
+FROZEN="4211e7c52e123ffba41c5343bf24b18d0b8996ff"
 REVIEW=ROOT/"tools/rom/manifests/posttrial-review.json"
 MAX=16<<20
 

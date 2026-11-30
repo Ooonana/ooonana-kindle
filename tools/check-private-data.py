@@ -26,10 +26,13 @@ public. The working tree is what the other modes see, and a value removed from a
 is gone from the working tree and still in the history: `git log -p` hands it to
 anybody, and so does a clone. There is no fixing that afterwards -- a published commit
 has been fetched -- so this walks every (path, blob) pair in every commit reachable
-from any ref and applies the same two checks to each.
+from local refs and HEAD and applies the same two checks to each. Remote refs,
+unfetched pull-request refs, unreachable objects and commit metadata are outside
+this scan; local completeness does not establish publication-wide clearance.
 """
 import argparse, base64, binascii, fnmatch, hashlib, json, re, subprocess, sys
 from pathlib import Path
+from collections import Counter
 
 ROOT = Path(__file__).resolve().parent.parent
 DENYLIST = ROOT / 'private/denylist.json'
@@ -40,6 +43,15 @@ MAC = re.compile(rb'(?<![0-9A-Fa-f:-])((?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2})(
 PATTERNS = [
     ('MAC address', MAC),
     ('private key', re.compile(rb'-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----')),
+    ('PGP private key', re.compile(rb'-----BEGIN PGP ' rb'PRIVATE KEY BLOCK-----')),
+    ('GitHub credential', re.compile(rb'(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{50,255})(?![A-Za-z0-9_])')),
+    ('GitLab credential', re.compile(rb'(?<![A-Za-z0-9_-])glpat-[A-Za-z0-9_-]{20,255}(?![A-Za-z0-9_-])')),
+    ('AWS access key identifier', re.compile(rb'(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])')),
+    ('Google API key', re.compile(rb'(?<![A-Za-z0-9_-])AIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])')),
+    ('Slack credential', re.compile(rb'(?<![A-Za-z0-9_-])xox[baprs]-[A-Za-z0-9-]{15,255}(?![A-Za-z0-9-])')),
+    ('npm credential', re.compile(rb'(?<![A-Za-z0-9_])npm_[A-Za-z0-9]{36}(?![A-Za-z0-9_])')),
+    ('Stripe secret credential', re.compile(rb'(?<![A-Za-z0-9_])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,255}(?![A-Za-z0-9_])')),
+    ('authorization credential', re.compile(rb'(?i)\bauthorization[ \t]*:[ \t]*(?:bearer|basic)[ \t]+[A-Za-z0-9._~+/\-=]{20,}')),
     ('adb public key', re.compile(rb'QAAAA[A-Za-z0-9+/]{200,}')),
     ('Kindle serial number', re.compile(rb'(?<![0-9A-Za-z])(?:G0|90)[0-9A-Z]{14}(?![0-9A-Za-z])')),
     ('home folder', re.compile(rb'/Users/[^/\s"\'`)]+|/home/(?!builder\b)[a-z_][a-z0-9_-]*|[Cc]:\\\\Users\\\\[^\\\s]+')),
@@ -140,7 +152,7 @@ def checked_entries(deny):
                                           and e.get('words', 1) >= 1):
             why = 'words is not a count of one or more'
         if why:
-            sys.exit('%s has an entry this cannot use (%s): %r' % (DENYLIST, why, e))
+            sys.exit('invalid private denylist entry: ' + why)
     return entries
 
 
@@ -162,54 +174,125 @@ def staged_bytes(rel):
     return subprocess.run(['git', '-C', str(ROOT), 'show', ':' + rel], capture_output=True, check=True).stdout
 
 
-def history_pairs():
-    """Every (path, blob) the history holds, once each, and the number of commits.
+OID = re.compile(rb'(?:[0-9a-f]{40}|[0-9a-f]{64})')
+BATCH_HEADER = re.compile(rb'([0-9a-f]{40}|[0-9a-f]{64}) blob (0|[1-9][0-9]{0,19})\n')
 
-    Per commit and not `rev-list --objects`: that lists each object once, under
-    whichever path it was first reached by, and the path decides which allow-list
-    rules apply. A blob that lives at two paths has to be checked under both, or
-    a rule written for one of them forgives it under the other.
+
+def history_git(*args, input=None):
+    result = subprocess.run(['git', '--no-replace-objects', '-C', str(ROOT), *args],
+                            input=input, capture_output=True, check=True)
+    if result.stderr:
+        raise ValueError('Git history inventory warning')
+    return result.stdout
+
+
+def history_snapshot():
+    if history_git('rev-parse', '--is-shallow-repository') != b'false\n':
+        raise ValueError('shallow or unknown history')
+    head = history_git('rev-parse', '--verify', 'HEAD').removesuffix(b'\n')
+    if not OID.fullmatch(head):
+        raise ValueError('invalid HEAD')
+    refs = {}
+    raw = history_git('for-each-ref', '--format=%(objectname) %(refname)')
+    if raw and not raw.endswith(b'\n'):
+        raise ValueError('incomplete ref inventory')
+    for line in raw.splitlines():
+        oid, sep, name = line.partition(b' ')
+        if not sep or not OID.fullmatch(oid) or len(oid) != len(head) or not name.startswith(b'refs/') or name in refs:
+            raise ValueError('invalid ref inventory')
+        refs[name] = oid
+    return head, refs
+
+
+def history_pairs(snapshot):
+    """Scan every path/blob in commits reachable from captured local roots.
+
+    Reject non-commit refs rather than silently omit them. Allowlist rules
+    depend on the path, so the same blob at different paths is scanned twice.
     """
-    commits = subprocess.run(['git', '-C', str(ROOT), 'rev-list', '--all'],
-                             capture_output=True, check=True, text=True).stdout.split()
-    pairs = {}
+    head, refs = snapshot
+    commits_at_roots = set()
+    for oid in sorted({head, *refs.values()}):
+        commit = history_git('rev-parse', '--verify', oid.decode('ascii') + '^{commit}').removesuffix(b'\n')
+        if not OID.fullmatch(commit) or len(commit) != len(head):
+            raise ValueError('invalid ref target')
+        commits_at_roots.add(commit)
+    out = history_git('rev-list', '--stdin', input=b'\n'.join(sorted(commits_at_roots)) + b'\n')
+    commits = out.splitlines()
+    if (not out.endswith(b'\n') or not commits or len(set(commits)) != len(commits)
+            or not commits_at_roots.issubset(commits)
+            or any(not OID.fullmatch(c) or len(c) != len(head) for c in commits)):
+        raise ValueError('incomplete commit inventory')
+    pairs = set()
+    gitlinks = 0
     for commit in commits:
-        out = subprocess.run(['git', '-C', str(ROOT), 'ls-tree', '-r', '-z', '--full-tree', commit],
-                             capture_output=True, check=True).stdout
-        for record in out.split(b'\0'):
-            if not record:
-                continue
-            # "<mode> <type> <sha>\t<path>"
-            meta, _, path = record.partition(b'\t')
+        out = history_git('ls-tree', '-r', '-z', '--full-tree', commit.decode('ascii'))
+        if out and not out.endswith(b'\0'):
+            raise ValueError('incomplete tree stream')
+        seen = set()
+        for record in out.split(b'\0')[:-1]:
+            meta, sep, path = record.partition(b'\t')
             fields = meta.split(b' ')
-            if len(fields) != 3 or fields[1] != b'blob':
-                continue        # a submodule's commit, a subtree
-            pairs[(path.decode('utf-8', 'surrogateescape'), fields[2].decode())] = None
-    return sorted(pairs), len(commits)
+            if not sep or not path or path in seen or len(fields) != 3:
+                raise ValueError('invalid tree record')
+            seen.add(path)
+            mode, kind, oid = fields
+            if not OID.fullmatch(oid) or len(oid) != len(head):
+                raise ValueError('invalid tree object')
+            if mode == b'160000' and kind == b'commit':
+                gitlinks += 1
+                continue
+            if mode not in (b'100644', b'100755', b'120000') or kind != b'blob':
+                raise ValueError('unexpected tree object')
+            pairs.add((path.decode('utf-8', 'surrogateescape'), oid.decode('ascii')))
+    return sorted(pairs), len(commits), gitlinks
+
+
+def read_history_blob(stream, blob, limit=MAX_BYTES):
+    """Validate a complete batch record, including the Git content digest."""
+    expected = blob.encode('ascii')
+    if not OID.fullmatch(expected):
+        raise ValueError('invalid requested object')
+    match = BATCH_HEADER.fullmatch(stream.readline(256))
+    if not match or match[1] != expected:
+        raise ValueError('invalid batch object header')
+    size = int(match[2])
+    if size > limit:
+        raise ValueError('object exceeds scan limit')
+    data = stream.read(size)
+    if len(data) != size or stream.read(1) != b'\n':
+        raise ValueError('incomplete batch object')
+    digest = hashlib.new('sha1' if len(expected) == 40 else 'sha256')
+    digest.update(b'blob ' + str(size).encode('ascii') + b'\0')
+    digest.update(data)
+    if digest.hexdigest().encode('ascii') != expected:
+        raise ValueError('batch object digest mismatch')
+    return data
+
+
+def finish_history_batch(proc):
+    proc.stdin.close()
+    if proc.stdout.read(1) != b'' or proc.wait() != 0:
+        raise ValueError('invalid batch stream completion')
 
 
 def history_items(pairs):
-    """(path, rel, data, blob) for each pair, read through one cat-file process.
-
-    One process for every blob in a 169-commit history is 2,000 processes and
-    most of a minute; `--batch` is one.
-    """
+    """Read each pair through one cat-file process, failing on incomplete exit."""
     if not pairs:
         return
-    proc = subprocess.Popen(['git', '-C', str(ROOT), 'cat-file', '--batch'],
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    proc = subprocess.Popen(['git', '--no-replace-objects', '-C', str(ROOT), 'cat-file', '--batch'],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     try:
         for rel, blob in pairs:
-            proc.stdin.write((blob + '\n').encode())
+            if not OID.fullmatch(blob.encode('ascii')):
+                raise ValueError('invalid object request')
+            proc.stdin.write((blob + '\n').encode('ascii'))
             proc.stdin.flush()
-            header = proc.stdout.readline().split()
-            if len(header) != 3 or header[1] != b'blob':
-                raise SystemExit('git cat-file %s: %s' % (blob, b' '.join(header).decode()))
-            size = int(header[2])
-            data = proc.stdout.read(size)
-            proc.stdout.read(1)                 # the newline after the object
-            yield ROOT / rel, rel, data, blob
+            yield ROOT / rel, rel, read_history_blob(proc.stdout, blob), blob
+        finish_history_batch(proc)
     finally:
+        if proc.poll() is None:
+            proc.kill()
         proc.stdin.close()
         proc.stdout.close()
         proc.wait()
@@ -380,6 +463,43 @@ def check_file(path, rel, allow, deny_text, deny_mac, word_counts, data=None):
     return sorted(set(findings))
 
 
+# Reviewed synthetic historical Git identity, exactly two immutable blobs.
+# Never applies to current or staged content; no domain or path wildcard.
+# Independent Team1 classification: issue #6 comment 7240714143.
+REVIEWED_HISTORY_FIXTURE_PATH = 'tools/tests/test_broker_compile_contract.py'
+REVIEWED_HISTORY_FIXTURES = {
+    'dbd06d02984df99d299e85f9fb020506d36586d3': (
+        'b9fa276804a980a1494daf08acb44c4f791957490c153fb6a788270f6e05a869',
+        'cc6d96611cffa9f02c3626f0b9ee897dc171e2d540a5cae349d4ec316104997b', 6259, 23),
+    '7b49083590caa273b038c424b215297648b9f7d6': (
+        'b9900e0d930cfd65784a93a2a5619dc403b2d811dcfb8ebb47fa4c3bfab567e9',
+        'cc6d96611cffa9f02c3626f0b9ee897dc171e2d540a5cae349d4ec316104997b', 6259, 23),
+}
+
+
+def reviewed_history_fixture(rel, blob, data, finding):
+    if blob is None or rel != REVIEWED_HISTORY_FIXTURE_PATH:
+        return False
+    record = REVIEWED_HISTORY_FIXTURES.get(blob)
+    if record is None or data is None:
+        return False
+    line, category, hit, machine = finding
+    if category != 'e-mail address' or machine or not is_text(data):
+        return False
+    whole, match_digest, offset, size = record
+    if sha(data) != whole:
+        return False
+    email = next(pattern for name, pattern in PATTERNS if name == 'e-mail address')
+    matches = list(email.finditer(data))
+    if len(matches) != 1:
+        return False
+    m = matches[0]
+    return (m.start() == offset and len(m.group()) == size
+            and sha(m.group()) == match_digest
+            and hit.encode('utf-8') == m.group()
+            and line == data.count(b'\n', 0, offset) + 1)
+
+
 def add(kind, words=None):
     """Put one value's hash in the denylist, creating or repairing the file.
 
@@ -420,8 +540,15 @@ def add(kind, words=None):
     print('added a %s entry (%d in all)' % (kind, len(entries)))
 
 
+class RedactedParser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse normally echoes arbitrary argument values to stderr.
+        raise SystemExit('invalid scanner arguments')
+
+
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = RedactedParser(prog='check-private-data.py', description=__doc__,
+                        formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('files', nargs='*')
     ap.add_argument('--staged', action='store_true')
     ap.add_argument('--history', action='store_true')
@@ -439,7 +566,8 @@ def main():
     # ignore, and asking git about it in a repository that may not exist yet
     # answered with a fatal error and failed this check for the wrong reason.
     if not denylist.get('absent') and \
-            subprocess.run(['git', '-C', str(ROOT), 'check-ignore', '-q', str(DENYLIST)]).returncode != 0:
+            subprocess.run(['git', '-C', str(ROOT), 'check-ignore', '-q', str(DENYLIST)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
         sys.exit('private/denylist.json is not ignored by git')
     deny_text = {e['sha256'] for e in deny if e['kind'] == 'text'}
     deny_mac = {e['sha256'] for e in deny if e['kind'] == 'mac'}
@@ -449,7 +577,8 @@ def main():
         items = [(ROOT / rel, rel, staged_bytes(rel), None) for rel in staged_files()]
         counted, what = len(items), 'files'
     elif a.history:
-        pairs, commits = history_pairs()
+        snapshot = history_snapshot()
+        pairs, commits, gitlinks = history_pairs(snapshot)
         items = history_items(pairs)
         counted, what = len(pairs), 'versions of files in %d commits' % commits
     else:
@@ -469,17 +598,31 @@ def main():
             sys.exit('not a file: %s' % ', '.join(missing))
         counted, what = len(items), 'files'
     machine_hits = 0
+    categories = Counter()
+    reviewed_synthetic = 0
     for path, rel, data, blob in items:
-        for line, name, hit, machine in check_file(path, rel, allow, deny_text, deny_mac,
-                                                   word_counts, data):
-            # In history mode the blob as well as the path: one path has as many
-            # versions as it has commits, and `git log --find-object=<blob>` is
-            # how the commits holding this one are found.
-            where = '%s@%s:%d' % (rel, blob[:12], line) if blob else '%s:%d' % (rel, line)
-            print('%s: %s: %s%s' % (where, name, hit,
-                                    ' [in machine-generated bytes]' if machine else ''))
+        for finding in check_file(path, rel, allow, deny_text, deny_mac,
+                                  word_counts, data):
+            if reviewed_history_fixture(rel, blob, data, finding):
+                reviewed_synthetic += 1
+                continue
+            _, name, _, machine = finding
+            # Never emit matched text, paths, blob IDs or line locations to a
+            # public log. A filename can itself contain private information.
+            categories[(name, bool(machine))] += 1
             total += 1
             machine_hits += bool(machine)
+    if a.history and not a.staged:
+        if history_snapshot() != snapshot:
+            raise ValueError('local refs changed during scan')
+        print('History scope: %d local refs, HEAD, %d gitlink occurrences excluded; '
+              'remote/unfetched refs, unreachable objects and commit metadata not verified.'
+              % (len(snapshot[1]), gitlinks))
+    if reviewed_synthetic:
+        print('Reviewed synthetic historical pattern findings: %d' % reviewed_synthetic)
+    for (name, machine), count in sorted(categories.items()):
+        print('%s: %d finding(s)%s' % (name, count,
+              ' [in machine-generated bytes]' if machine else ''))
     how = ('patterns only, no denylist in this tree' if denylist.get('absent')
            else '%d denylist entries' % len(deny))
     # Both numbers on the summary line, rather than leaving the split to whoever
@@ -493,12 +636,22 @@ def main():
              ' (%d of them in machine-generated bytes, where a chance match is expected)'
              % machine_hits if machine_hits else ''), file=sys.stderr)
     if total and a.history:
-        print('A finding here is published by making the repository public, and stays published: '
-              'find the commits with `git log --all --find-object=<blob>`, and decide between '
-              'rewriting the history before the first publish and leaving the value out there.',
+        print('History findings require private owner review. Do not post raw values or '
+              'locations; public exposure is not reversed by a later commit.',
               file=sys.stderr)
     sys.exit(1 if total else 0)
 
 
 if __name__ == '__main__':
-    main()
+    # Errors can contain filenames, malformed denylist contents or git stderr.
+    # Fail closed with a fixed diagnostic rather than a traceback or raw value.
+    try:
+        main()
+    except SystemExit as exc:
+        if exc.code is None or type(exc.code) is int:
+            raise
+        print('Privacy scan stopped: invalid input or incomplete scan.', file=sys.stderr)
+        sys.exit(2)
+    except Exception:
+        print('Privacy scan stopped: invalid input or incomplete scan.', file=sys.stderr)
+        sys.exit(2)

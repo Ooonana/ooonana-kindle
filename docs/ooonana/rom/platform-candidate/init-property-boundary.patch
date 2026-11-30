@@ -1,0 +1,34 @@
+diff --git a/init/property_service.cpp b/init/property_service.cpp
+--- a/init/property_service.cpp
++++ b/init/property_service.cpp
+@@ -55,6 +55,7 @@
+ 
+ #include "init.h"
+ #include "util.h"
++#include "Pw3BootLocalAuthority.h"
+ 
+ using android::base::Timer;
+ 
+@@ -167,6 +168,22 @@
+ }
+ 
++// Read-only candidate observation, not a public property service operation.
++// Missing property is not an authenticated empty value.
++bool Pw3ReadRawPolicySnapshot(std::string* out) {
++    return pw3boot::read_snapshot(
++        [](const char* name, void (*callback)(void*, const char*, const char*, uint32_t), void* cookie) {
++            const prop_info* pi = __system_property_find(name);
++            if (!pi) return false;
++            __system_property_read_callback(pi, callback, cookie);
++            return true;
++        }, out);
++}
++
+ static uint32_t PropertySetImpl(const std::string& name, const std::string& value) {
++    // Candidate only: reserve the complete EPDC policy namespace at the final
++    // common write path. No positive trusted mutation entry is selected.
++    if (pw3boot::reserved_property(name)) return PROP_ERROR_PERMISSION_DENIED;
++
+     size_t valuelen = value.size();
+ 
+     if (!is_legal_property_name(name)) {

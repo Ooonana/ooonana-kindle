@@ -7,6 +7,7 @@
 #include "TestFileMapper.h"
 #include "FatCrossLink.h"
 #include "SystemStamp.h"
+#include "RecoveryInhibit.h"
 #include "../report/ReportArea.h"
 #include <time.h>
 
@@ -277,6 +278,7 @@ int main(void) {
     const char *fat_options = "uid=0,gid=0,fmask=0177,dmask=0077,codepage=437,iocharset=iso8859-1";
     if (!mkdir_ram(FAT_MOUNT, 0700) || mount(fat, FAT_MOUNT, "vfat", MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, fat_options) ||
         !testfile_mounted(FAT_MOUNT, 0x4d44, true, true)) stop("read-only test FAT mount failed");
+    if (pw3_recovery_inhibited(FAT_MOUNT)) stop("managed recovery inhibition present; review required");
     snprintf(system_path, sizeof(system_path), "%s/%s", FAT_MOUNT, cfg.system_path);
     snprintf(data_path, sizeof(data_path), "%s/%s", FAT_MOUNT, data.path);
     systemfd = open(system_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);

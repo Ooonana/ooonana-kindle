@@ -33,8 +33,12 @@ everything, which is how a scan that had stopped looking would read.
 """
 import base64
 import hashlib
+import io
+from types import SimpleNamespace
 import importlib.util
 import sys
+import subprocess
+import shutil
 import tempfile
 import traceback
 from pathlib import Path
@@ -154,6 +158,182 @@ def main():
     before = KEY + marker + base64.b64encode(b'harmless')
     check(False in encoded_flags(before),
           '标记之前的明文私钥被标成「在编码区里」，等于把它算进可以放过的那一堆')
+
+    samples = [
+        ('PGP private key', b'-----BEGIN ' + b'PGP PRIVATE KEY BLOCK-----'),
+        ('GitHub credential', b'gh' + b'p_' + b'A'*36),
+        ('GitHub credential', b'github' + b'_pat_' + b'A'*60),
+        ('GitLab credential', b'gl' + b'pat-' + b'A'*20),
+        ('AWS access key identifier', b'AK' + b'IA' + b'1'*16),
+        ('AWS access key identifier', b'AS' + b'IA' + b'1'*16),
+        ('Google API key', b'AI' + b'za' + b'A'*35),
+        ('Slack credential', b'xo' + b'xb-' + b'A'*24),
+        ('npm credential', b'np' + b'm_' + b'A'*36),
+        ('Stripe secret credential', b'sk' + b'_live_' + b'A'*24),
+        ('authorization credential', b'Authorization:' + b' Bearer ' + b'A'*24),
+        ('authorization credential', b'authorization:' + b' Basic ' + b'A'*24),
+    ]
+    for category, value in samples:
+        check(category in kinds(value), 'modern credential category missing: ' + category)
+        check(category in kinds(b'\x00' + value), 'binary credential category missing: ' + category)
+    check(not findings(b'gh' + b'p_short'), 'short GitHub placeholder matched')
+    check(not findings(b'Authorization:' + b' Bearer placeholder'), 'short header placeholder matched')
+
+    def blob_record(payload, algorithm='sha1'):
+        digest = hashlib.new(algorithm, b'blob ' + str(len(payload)).encode() + b'\0' + payload).hexdigest()
+        return digest, (digest + ' blob ' + str(len(payload)) + '\n').encode() + payload + b'\n'
+
+
+    # Only the exact classified historical record may be counted separately.
+    # Synthetic test rule uses a separate generated value and exact bytes.
+    fixture_email = b'fixture' + b'@' + b'example.invalid'
+    fixture_data = b'identity ' + fixture_email + b'\n'
+    fixture_oid, _ = blob_record(fixture_data)
+    saved_rules = scanner.REVIEWED_HISTORY_FIXTURES
+    fixture_path = scanner.REVIEWED_HISTORY_FIXTURE_PATH
+    check(len(saved_rules) == 2, 'reviewed history scope must contain exactly two blobs')
+    scanner.REVIEWED_HISTORY_FIXTURES = {
+        fixture_oid: (scanner.sha(fixture_data), scanner.sha(fixture_email),
+                      len(b'identity '), len(fixture_email))
+    }
+    try:
+        def scan_fixture(data, deny=None):
+            return scanner.check_file(Path('x'), fixture_path, allow, deny or {},
+                                      {}, [1], data=data)
+        hits = scan_fixture(fixture_data)
+        check(len(hits) == 1 and hits[0][1] == 'e-mail address',
+              'raw current fixture must still be reported')
+        hit = hits[0]
+        reviewed = scanner.reviewed_history_fixture
+        check(reviewed(fixture_path, fixture_oid, fixture_data, hit),
+              'exact synthetic historical hit not classified')
+        for path, blob, data, finding in [
+            ('other', fixture_oid, fixture_data, hit),
+            (fixture_path, None, fixture_data, hit),
+            (fixture_path, '0' * 40, fixture_data, hit),
+            (fixture_path, fixture_oid, fixture_data + b'changed', hit),
+            (fixture_path, fixture_oid, fixture_data + fixture_email, hit),
+            (fixture_path, fixture_oid, fixture_data.replace(b'example.invalid', b'example.test'), hit),
+            (fixture_path, fixture_oid, fixture_data, (2, hit[1], hit[2], hit[3])),
+            (fixture_path, fixture_oid, fixture_data, (hit[0], hit[1], 'different', hit[3])),
+            (fixture_path, fixture_oid, fixture_data, (hit[0], hit[1], hit[2], True)),
+            (fixture_path, fixture_oid, fixture_data, (hit[0], 'GitHub credential', hit[2], False)),
+        ]:
+            check(not reviewed(path, blob, data, finding),
+                  'reviewed historical classification exceeded exact scope')
+        deny_hits = scan_fixture(fixture_data, {scanner.sha(fixture_email)})
+        check(any(h[1] == 'denylisted value' and
+                  not reviewed(fixture_path, fixture_oid, fixture_data, h)
+                  for h in deny_hits), 'historical fixture exception covered private denylist')
+        # Even with a synthetically recomputed whole digest, duplicate matches
+        # or the wrong reviewed byte offset cannot be classified.
+        duplicate = fixture_data + fixture_email
+        scanner.REVIEWED_HISTORY_FIXTURES[fixture_oid] = (
+            scanner.sha(duplicate), scanner.sha(fixture_email), len(b'identity '), len(fixture_email))
+        check(not reviewed(fixture_path, fixture_oid, duplicate, hit),
+              'duplicate email was classified')
+        scanner.REVIEWED_HISTORY_FIXTURES[fixture_oid] = (
+            scanner.sha(fixture_data), scanner.sha(fixture_email), 0, len(fixture_email))
+        check(not reviewed(fixture_path, fixture_oid, fixture_data, hit),
+              'wrong match offset was classified')
+    finally:
+        scanner.REVIEWED_HISTORY_FIXTURES = saved_rules
+
+    oid, record = blob_record(b'fixture')
+    for algorithm, payload in [('sha1', b'fixture'), ('sha1', b''), ('sha256', b'fixture')]:
+        digest, raw = blob_record(payload, algorithm)
+        check(scanner.read_history_blob(io.BytesIO(raw), digest) == payload, 'valid batch record rejected')
+
+    def rejected(call, label):
+        try:
+            call()
+        except (ValueError, OSError):
+            check(True, label)
+        else:
+            check(False, label)
+
+    for raw, label in [
+        (record[:-1], 'missing terminator'),
+        (record[:-3], 'short body'),
+        (record[:-1] + b'X', 'wrong terminator'),
+        (record.replace(b' blob ', b' tree ', 1), 'wrong object type'),
+        (b'0'*40 + record[40:], 'wrong object identity'),
+        (record.replace(b'blob 7\n', b'blob -7\n', 1), 'negative size'),
+        (record.replace(b'blob 7\n', b'blob 07\n', 1), 'noncanonical size'),
+        (record.replace(b'fixture', b'changed'), 'content digest mismatch'),
+        (b'X'*300 + b'\n', 'oversized header'),
+        (b'', 'missing header'),
+    ]:
+        rejected(lambda: scanner.read_history_blob(io.BytesIO(raw), oid), label)
+
+    class NoBodyRead(io.BytesIO):
+        def read(self, *args):
+            raise AssertionError('oversized body was read')
+    rejected(lambda: scanner.read_history_blob(NoBodyRead(record), oid, limit=6),
+             'size cap applied before body')
+    for tail, status, label in [(b'extra', 0, 'trailing bytes'), (b'', 1, 'child failure')]:
+        proc = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(tail), wait=lambda: status)
+        rejected(lambda: scanner.finish_history_batch(proc), label)
+    proc = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(), wait=lambda: 0)
+    scanner.finish_history_batch(proc)
+    check(proc.stdin.closed, 'successful batch did not close input')
+
+    # Exercise the actual CLI, including filenames, historical blobs, staged
+    # objects and error paths. The synthetic value is never printed.
+    with tempfile.TemporaryDirectory() as box:
+        root = Path(box)
+        tools = root / 'tools'
+        tools.mkdir()
+        script = tools / SCANNER.name
+        shutil.copyfile(SCANNER, script)
+        carrier = root / SERIAL.decode()
+        carrier.write_bytes(SERIAL + b'\n' + KEY)
+        def invoke(*args):
+            result = subprocess.run([sys.executable, str(script), *map(str, args)],
+                                    cwd=root, capture_output=True)
+            log = result.stdout + result.stderr
+            check(SERIAL not in log and KEY.strip() not in log,
+                  'CLI disclosed a synthetic match or filename')
+            return result, log
+        result, log = invoke(carrier)
+        check(result.returncode == 1 and b'Kindle serial number: 1' in log
+              and b'private key: 1' in log, 'working file finding was lost')
+        result, log = invoke(root / ('missing-' + SERIAL.decode()))
+        check(result.returncode == 2 and b'Privacy scan stopped' in log,
+              'missing input did not fail closed')
+        result, log = invoke('--' + SERIAL.decode())
+        check(result.returncode == 2, 'invalid argument did not fail closed')
+        def git(*args):
+            subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)
+        git('init', '-q')
+        git('add', carrier.name)
+        result, log = invoke('--staged')
+        check(result.returncode == 1 and b'Kindle serial number: 1' in log,
+              'staged finding was lost')
+        git('-c', 'user.name=Fixture', '-c', 'user.email=fixture' + '@' + 'example.invalid',
+            'commit', '-qm', 'synthetic scanner fixture')
+        git('branch', 'fixture-other')
+        git('tag', 'fixture-tag')
+        carrier.unlink()
+        result, log = invoke('--history')
+        check(result.returncode == 1 and b'Kindle serial number: 1' in log,
+              'historical finding was lost')
+        check(b'History scope: 3 local refs, HEAD' in log
+              and b'remote/unfetched refs' in log, 'history scope receipt missing')
+        head = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=root, check=True,
+                              capture_output=True).stdout
+        shallow = root / '.git/shallow'
+        shallow.write_bytes(head)
+        result, log = invoke('--history')
+        check(result.returncode == 2 and b'Privacy scan stopped' in log,
+              'shallow history accepted')
+        shallow.unlink()
+        private = root / 'private'
+        private.mkdir()
+        (private / 'denylist.json').write_text('{"entries":[{"kind":"' + SERIAL.decode() + '"}]}')
+        result, log = invoke('--history')
+        check(result.returncode == 2 and b'Privacy scan stopped' in log,
+              'malformed private rule did not fail closed')
 
     print('%d checks, %d failed' % (checks, len(failures)))
     for failure in failures:

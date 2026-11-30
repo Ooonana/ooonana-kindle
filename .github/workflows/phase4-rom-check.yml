@@ -14,6 +14,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   rom:
+    if: github.event_name == 'pull_request' && github.repository_id == '1473245948' && github.event.pull_request.head.repo.id == github.event.repository.id && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'team/phase5-rom-runtime'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -43,3 +44,6 @@ jobs:
       - name: Post-trial binary handoff and compositor ticket fixtures
         timeout-minutes: 1
         run: python3 tools/rom/test_posttrial_preflight.py
+      - name: Managed recovery native and compositor source gates
+        timeout-minutes: 1
+        run: python3 tools/rom/test_managed_runtime.py

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "../epdc/EpdcAbi.h"
 #include "../report/ReportArea.h"
+#include "../preinit/RecoveryRelease.h"
 #include <android-base/properties.h>
 #include <log/log.h>
 #include <log/log_read.h>
@@ -116,6 +117,31 @@ std::string Read(const std::string& path) {
     do { n = read(fd, buffer, sizeof(buffer)-1); } while (n < 0 && errno == EINTR);
     close(fd);
     return n > 0 ? std::string(buffer, size_t(n)) : std::string();
+}
+// Only an exact preinit RAM receipt and the current kernel boot UUID can
+// appear here. It is diagnostic, not an authorization or loaded policy proof.
+void RecoveryEvidence() {
+    const int fd=open(PW3_RECOVERY_EVIDENCE_PATH,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    if(fd<0){if(errno!=ENOENT)Report("managed_recovery_evidence=unavailable");return;}
+    struct stat st{};
+    char line[PW3_RECOVERY_EVIDENCE_MAX];
+    bool ok=fstat(fd,&st)==0&&S_ISREG(st.st_mode)&&st.st_uid==0&&st.st_gid==0&&
+            (st.st_mode&07777)==0400&&st.st_nlink==1&&st.st_size>0&&st.st_size<off_t(sizeof(line));
+    size_t n=0;
+    while(ok&&n<size_t(st.st_size)){
+        ssize_t got=read(fd,line+n,size_t(st.st_size)-n);
+        if(got<0&&errno==EINTR)continue;
+        if(got<=0){ok=false;break;}
+        n+=size_t(got);
+    }
+    char extra;
+    if(ok)ok=read(fd,&extra,1)==0;
+    close(fd);
+    auto boot=Read("/proc/sys/kernel/random/boot_id");
+    if(boot.size()==37&&boot.back()=='\n')boot.pop_back();
+    if(ok&&pw3_recovery_evidence_valid(line,n,boot.data(),boot.size()))
+        Report(std::string(line,n-1));
+    else Report("managed_recovery_evidence=unavailable");
 }
 void Properties(unsigned round) {
     constexpr const char* names[] = {
@@ -365,6 +391,7 @@ int main(int argc,char** argv) {
         sleep(delays[round]);
         if (sigsetjmp(deadline,1)) break;
         alarm(5);
+        if(round==0)RecoveryEvidence();
         Properties(round);Memory();Inputs();Framebuffer();Errors();
         alarm(0);
     }

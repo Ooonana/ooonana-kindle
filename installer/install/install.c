@@ -3,6 +3,7 @@
 #include "install.h"
 #include "fatcheck.h"
 #include "ReportArea.h"
+#include "RecoveryInhibit.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -830,6 +831,8 @@ static enum inst_code prepare_paths(struct run *r)
 	    path(r->ca_path, r->paths->work, "ca-bundle.pem") || path(r->template_path, r->paths->work, "data-template.zst") ||
 	    path(r->report_path, r->dir, PW3_REPORT_NAME))
 		return stop(r, INST_E_IO, ENAMETOOLONG, "path too long");
+	if (pw3_recovery_inhibited(u))
+		return stop(r, INST_E_IO, 0, "managed recovery inhibition present; review required");
 	if ((mkdir(r->dir, 0755) && errno != EEXIST) || (mkdir(r->download_dir, 0755) && errno != EEXIST))
 		return stop(r, INST_E_IO, errno, "cannot make the android folder");
 	return INST_READY;
@@ -869,6 +872,7 @@ struct report {
 	char stopped[192];	/* empty unless PID 1 refused to start */
 	int completed;		/* the start reached sys.boot_completed=1 */
 	int made;		/* the area this installer wrote, with no start in it yet */
+	int managed;		/* managed diagnostic evidence, never ordinary repair */
 	/* Which build wrote it: ro.build.version.incremental, as the sampler read
 	 * it from the running system (PW3_REPORT_BUILD). This is the whole answer
 	 * to the only question the compiling notice asks -- did *the system this
@@ -943,6 +947,9 @@ static void read_report(struct run *r, struct report *out)
 	out->found = 1;
 	out->boot = parsed.boot;
 	pw3_report_field(parsed.text, parsed.bytes, PW3_REPORT_STOP, out->stopped, sizeof(out->stopped));
+	char managed[384];
+	out->managed = !strncmp(out->stopped,PW3_MANAGED_STOP_PREFIX,strlen(PW3_MANAGED_STOP_PREFIX)) ||
+	    pw3_report_field(parsed.text,parsed.bytes,PW3_MANAGED_EVIDENCE_PREFIX,managed,sizeof(managed));
 	/* A report is not by itself a completed start: the sampler is started on
 	 * the earliest property that means the storage is up, on purpose, because
 	 * a start that never completes is the start whose report is worth having
@@ -1473,6 +1480,8 @@ static enum inst_code ensure(struct run *r)
 	 * which is what the count is for. */
 	struct report rep;
 	read_report(r, &rep);
+	if (rep.managed || pw3_recovery_inhibited(r->paths->user))
+		return stop(r, INST_E_IO, 0, "managed recovery evidence present; review required");
 	int accounted = 0, notice_cleared = 0;
 	if (!rep.readable) {
 		/* No baseline this tap, so none is claimed: the android= line is left

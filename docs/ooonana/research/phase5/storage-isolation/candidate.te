@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
+# SPDX-License-Identifier: Apache-2.0
+# Detached research assertions, NOT included in BOARD_SEPOLICY_DIRS.
+# Deliberately no new allow rules. Existing broad grants must be reviewed
+# and narrowed before these assertions can compile. No production approval.
+type pw3_raw_backing_block, dev_type;
+type pw3_fat_view_block, dev_type;
+type pw3_measured_system_block, dev_type;
+type pw3_dm_control_device, dev_type;
+
+neverallow * { pw3_raw_backing_block pw3_fat_view_block pw3_measured_system_block }:blk_file { write append };
+neverallow * { pw3_raw_backing_block pw3_fat_view_block }:blk_file ioctl;
+neverallow { domain -pw3_system_verify } pw3_measured_system_block:blk_file ioctl;
+neverallowxperm pw3_system_verify pw3_measured_system_block:blk_file ioctl ~{ 0x125e 0x1272 };
+# Read-only BLKROGET and BLKGETSIZE64 only; no new grants here.
+# Actual kernel blk_file xperm enforcement remains unverified.
+neverallow { domain -ueventd } { pw3_raw_backing_block pw3_fat_view_block pw3_measured_system_block userdata_block_device pw3_report_block_device }:blk_file { create relabelfrom relabelto };
+neverallow { domain -pw3_boot_report } pw3_report_block_device:blk_file { write append };
+neverallow { domain -pw3_init_check } pw3_dm_control_device:chr_file { open read write append ioctl };
+neverallow pw3_init_check pw3_dm_control_device:chr_file { write append };
+neverallowxperm pw3_init_check pw3_dm_control_device:chr_file ioctl ~{ 0xfd07 0xfd0c };
+# Query-only access requires an explicitly reviewed narrow replacement for
+# existing dm_device rules. Do not grant it here. Full-read provider not chosen.

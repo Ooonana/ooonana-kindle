@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
+# SPDX-License-Identifier: Apache-2.0
+# Proposed canonical labels only. NOT sufficient to authorize actual dev_t.
+# No install or restorecon instruction. A trusted identity admission boundary
+# must cover alternate nodes and aliases before these labels can be used.
+/dev/block/mmcblk0 u:object_r:pw3_raw_backing_block:s0
+/dev/block/mmcblk0p4 u:object_r:pw3_raw_backing_block:s0
+/dev/block/dm-0 u:object_r:pw3_fat_view_block:s0
+/dev/block/dm-1 u:object_r:pw3_measured_system_block:s0
+/dev/block/dm-2 u:object_r:userdata_block_device:s0
+/dev/block/dm-3 u:object_r:pw3_report_block_device:s0
+/dev/device-mapper u:object_r:pw3_dm_control_device:s0

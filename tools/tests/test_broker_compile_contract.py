@@ -377,5 +377,134 @@ class BrokerTests(unittest.TestCase):
             b.checkout(eink, eink_pin)
 
 
+    def check_broker_workflow(self, source):
+        self.assertEqual(source.split("on:\n", 1)[1].split("permissions:", 1)[0]
+                         .splitlines()[0], "  workflow_dispatch:")
+        self.assertEqual([line for line in source.split("on:\n", 1)[1].split("permissions:", 1)[0]
+                          .splitlines() if line.startswith("  ") and not line.startswith("    ")],
+                         ["  workflow_dispatch:"])
+        expected = (
+            "github.event_name == 'workflow_dispatch'",
+            "github.run_attempt == '1'",
+            "github.repository_id == '1473245948'",
+            "github.actor_id == '155229451'",
+            "github.triggering_actor == github.repository_owner",
+            "github.ref == 'refs/heads/main'",
+            "inputs.confirm_free_quota",
+            "vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true'",
+            "vars.BROKER_COMPILE_TRIAL_AUTHORIZED == 'true'",
+            "vars.BROKER_COMPILE_APPROVED_SHA == inputs.expected_sha",
+        )
+        gate = next(line.strip()[4:] for line in source.splitlines() if line.startswith("    if: "))
+        self.assertEqual(gate, " && ".join(expected))
+        self.assertIn("runs-on: ubuntu-24.04", source)
+        self.assertIn("    timeout-minutes: 10", source)
+        self.assertIn("permissions:\n  contents: read", source)
+        self.assertIn("default: false", source)
+        self.assertIn("APPROVED_LOCK: '" + b.LOCK + "'", source)
+        self.assertIn("ref: " + b.TEAM3 + "\n          path: rom", source)
+        self.assertIn("ref: " + b.TEAM5 + "\n          path: eink", source)
+        self.assertEqual(source.count("fetch-depth: 1"), 3)
+        self.assertEqual(source.count("persist-credentials: false"), 3)
+        self.assertEqual(source.count("uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"), 3)
+        self.assertNotIn("sparse-checkout", source)
+        self.assertNotIn("pull_request:", source)
+        self.assertNotIn("upload-artifact", source)
+        self.assertEqual(source.count("sdkmanager"), 1)
+        # Exact bounded provisioning block; no extra packages, license acceptance,
+        # fallback, retry, or bypass of the fixed adapter lock.
+        provision = source[source.index("      - name: Provision only missing locked SDK packages"):
+                           source.index("      - name: Compile exact closure after mandatory host suite")]
+        self.assertEqual(provision, """      - name: Provision only missing locked SDK packages
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?}"
+          jdk="${JAVA_HOME_17_X64:?}"
+          export JAVA_HOME="$jdk"
+          export PATH="$jdk/bin:$PATH"
+          check_free() {
+            for directory in "$GITHUB_WORKSPACE" "$sdk" "$RUNNER_TEMP"; do
+              available=$(df -Pk "$directory" | awk 'NR==2 {print $4}')
+              [[ "$available" =~ ^[0-9]+$ && "$available" -ge 2097152 ]]
+            done
+          }
+          check_free
+          if [[ ! -f "$sdk/platforms/android-27/android.jar" || ! -x "$sdk/build-tools/34.0.0/aapt2" ]]; then
+            timeout 180s "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" --install 'platforms;android-27' 'build-tools;34.0.0' </dev/null
+          fi
+          test -f "$sdk/platforms/android-27/android.jar"
+          test -f "$sdk/build-tools/34.0.0/core-lambda-stubs.jar"
+          test -x "$sdk/build-tools/34.0.0/aapt2"
+          test -x "$sdk/build-tools/34.0.0/d8"
+          check_free
+""")
+        self.assertNotIn("actions/cache", source)
+        self.assertIn('[[ "$SDK_LOCK" == "$APPROVED_LOCK" ]]', source)
+        self.assertLess(source.index('[[ "$SDK_LOCK" == "$APPROVED_LOCK" ]]'),
+                        source.index("uses: actions/checkout"))
+        self.assertIn('git -C rom fetch --no-tags --depth=1 --update-shallow "$PWD/eink" "$TEAM5"', source)
+        self.assertLess(source.index('git -C rom fetch --no-tags --depth=1 --update-shallow "$PWD/eink" "$TEAM5"'),
+                        source.index("python3 driver/tools/cloud/broker-compile.py"))
+        self.assertIn('--expected-sha "$EXPECTED_SHA" --lock "$SDK_LOCK"', source)
+        self.assertIn('test "$(git -C rom rev-parse HEAD)" = "$TEAM3"', source)
+        self.assertIn('"$size" -le 524288', source)
+        self.assertEqual(source.count('"$available" -ge 2097152'), 2)
+        self.assertIn("--untracked-files=all --ignored=matching", source)
+        self.assertIn("GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=", source)
+        self.assertIn('GIT_ALLOW_PROTOCOL=file GIT_NO_LAZY_FETCH=1 git -C rom fetch', source)
+        self.assertIn('ref: '+ "$" + "{{ github.sha }}\n          path: driver", source)
+        self.assertIn('[[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" && "$EXPECTED_SHA" == "$HQ_SHA" ]]', source)
+        self.assertEqual([line.strip() for line in source.splitlines()
+                          if line.strip().startswith("timeout-minutes:")],
+                         ["timeout-minutes: 10"] + ["timeout-minutes: 1"] * 5
+                         + ["timeout-minutes: 4", "timeout-minutes: 6"])
+        self.assertLess(source.index('printf \'BROKER_CHECKOUT_KIB'), source.index("sdkmanager"))
+        self.assertLess(source.index("sdkmanager"), source.index("python3 driver/tools/cloud/broker-compile.py"))
+        self.assertNotIn("download-artifact", source)
+        self.assertNotIn("apksigner", source)
+        self.assertEqual(b.GUARDS["GITHUB_RUN_ATTEMPT"], "1")
+
+
+    def test_broker_manual_workflow(self):
+        path = ROOT / ".github/workflows/broker-manual-workflow.yml"
+        self.assertTrue(path.is_file())
+        self.assertFalse((ROOT / "tools/cloud/broker-manual-workflow.yml").exists())
+        source = path.read_text()
+        self.check_broker_workflow(source)
+        # Keep the previous structural contract, and make rejection of widened
+        # provisioning, transfer, capacity and authority boundaries observable.
+        for old, new in (
+            ("github.run_attempt == '1'", "github.run_attempt == '2'"),
+            ("github.actor_id == '155229451'", "github.actor_id != '155229451'"),
+            (" && vars.BROKER_COMPILE_TRIAL_AUTHORIZED == 'true'", ""),
+            (" && vars.BROKER_COMPILE_APPROVED_SHA == inputs.expected_sha", ""),
+            (' && "$EXPECTED_SHA" == "$HQ_SHA"', ""),
+            ('[[ "$SDK_LOCK" == "$APPROVED_LOCK" ]]', "true"),
+            ("on:\n  workflow_dispatch:", "on:\n  push:\n  workflow_dispatch:"),
+            ("timeout 180s", "timeout 181s"),
+            ("'platforms;android-27'", "'platforms;android-28'"),
+            ("'build-tools;34.0.0'", "'build-tools;35.0.0'"),
+            ("</dev/null", "</dev/zero"),
+            ("          check_free\n", "          true\n"),
+            ('"$available" -ge 2097152', '"$available" -ge 1'),
+            ('"$size" -le 524288', '"$size" -le 1048576'),
+            ("ref: " + b.TEAM3, "ref: main"),
+            ("ref: " + b.TEAM5, "ref: main"),
+            ("fetch-depth: 1", "fetch-depth: 0"),
+            ("persist-credentials: false", "persist-credentials: true"),
+            ('GIT_ALLOW_PROTOCOL=file GIT_NO_LAZY_FETCH=1 git -C rom fetch',
+             'git -C rom fetch'),
+            ('--update-shallow "$PWD/eink" "$TEAM5"', '--update-shallow origin "$TEAM5"'),
+            ('--ignored=matching', ''),
+            ("          path: rom", "          path: rom\n          sparse-checkout: docs"),
+            ('--expected-sha "$EXPECTED_SHA" --lock "$SDK_LOCK"', ''),
+        ):
+            changed = source.replace(old, new, 1)
+            self.assertNotEqual(changed, source)
+            with self.subTest(mutation=old), self.assertRaises(AssertionError):
+                self.check_broker_workflow(changed)
+
+
 if __name__ == "__main__":
     unittest.main()

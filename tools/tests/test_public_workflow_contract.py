@@ -43,6 +43,9 @@ MANUAL_GATES = {
         + " && (inputs.stage == 'control' || inputs.stage == 'alpha-001')",
     'reviewed-apk.yml': MANUAL + " && " + MAIN + " && " + QUOTA
         + " && vars.REVIEWED_APK_TRIAL_AUTHORIZED == 'true'",
+    'broker-manual-workflow.yml': MANUAL + " && " + MAIN + " && " + QUOTA
+        + " && vars.BROKER_COMPILE_TRIAL_AUTHORIZED == 'true'"
+        + " && vars.BROKER_COMPILE_APPROVED_SHA == inputs.expected_sha",
 }
 DIAGNOSTIC_GATE = ("github.repository_id == '1473245948' && " + MAIN
     + " && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && "
@@ -85,9 +88,15 @@ def main():
     for name, clause in (
         ('phase4-reference-build.yml', " && (inputs.stage == 'control' || inputs.stage == 'alpha-001')"),
         ('reviewed-apk.yml', " && vars.REVIEWED_APK_TRIAL_AUTHORIZED == 'true'"),
+        ('broker-manual-workflow.yml', " && vars.BROKER_COMPILE_TRIAL_AUTHORIZED == 'true'"),
+        ('broker-manual-workflow.yml', " && vars.BROKER_COMPILE_APPROVED_SHA == inputs.expected_sha"),
     ):
         source = (ROOT / name).read_text()
         reject(check_manual, source.replace(clause, "", 1), MANUAL_GATES[name])
+    broker = (ROOT / 'broker-manual-workflow.yml').read_text()
+    # The new lane is manual-only, unlike the existing automatic diagnostics.
+    assert re.findall(r'^  ([a-z_]+):', broker.split('permissions:', 1)[0], re.M) == ['workflow_dispatch']
+    assert broker.index('[[ "$SDK_LOCK" == "$APPROVED_LOCK" ]]') < broker.index('uses: actions/checkout')
     retired = (ROOT / 'team-cloud-build.yml').read_text()
     assert job_gate(retired) == '${{ false }}'
     assert 'permissions: {}' in retired
@@ -114,7 +123,7 @@ def main():
         for runner in re.findall(r'^\s*runs-on: (.+)$', source, re.M):
             assert runner == 'ubuntu-24.04', path.name
         assert source.count('uses: actions/checkout@') == source.count('persist-credentials: false'), path.name
-    print('PUBLIC_WORKFLOW_CONTRACT_PASS four trusted PR jobs, three first-attempt manual build lanes, retired legacy lane and first-attempt manual diagnostics')
+    print('PUBLIC_WORKFLOW_CONTRACT_PASS four trusted PR jobs, four first-attempt manual build lanes, retired legacy lane and first-attempt manual diagnostics')
 
 if __name__ == '__main__':
     main()

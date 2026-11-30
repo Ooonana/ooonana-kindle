@@ -39,6 +39,10 @@ def checkout_contract(source,targets):
             assert scope=="|" and noncone
             assert patterns.splitlines()==["            /apps/reader-hub/",
                                           "            /docs/ooonana/apps/inspect_apk.py"]
+        elif app=="eink-backend-compile-only":
+            assert scope=="|" and noncone
+            assert patterns.splitlines()==["            /apps/eink-center/",
+                                          "            /docs/ooonana/eink/integration.json"]
         else:
             assert scope==sparse and not patterns and not noncone
         assert targets[app][1]==sparse or targets[app][1].startswith(sparse+"/")
@@ -65,7 +69,7 @@ class ReviewedAPKTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             checkout_contract(source.replace(EXPECTED_BACKEND,"SWAP").replace(EXPECTED_CHECKOUTS["launcher"][0],EXPECTED_BACKEND).replace("SWAP",EXPECTED_CHECKOUTS["launcher"][0]),r.TARGETS)
         with self.assertRaises(AssertionError):
-            checkout_contract(source.replace("sparse-checkout: apps/eink-center","sparse-checkout: apps/eink-center/src"),r.TARGETS)
+            checkout_contract(source.replace("/apps/eink-center/","/apps/eink-center/src/"),r.TARGETS)
         self.assertEqual(r.TARGETS["eink-backend-compile-only"][2:4],(None,None))
         for changed_scope in (
             source.replace("            /docs/ooonana/apps/inspect_apk.py\n",""),
@@ -73,6 +77,10 @@ class ReviewedAPKTests(unittest.TestCase):
             source.replace("/apps/reader-hub/","/apps/"),
             source.replace("          sparse-checkout-cone-mode: false\n",""),
             source.replace("            /apps/reader-hub/","            /apps/launcher/"),
+            source.replace("            /docs/ooonana/eink/integration.json\n",""),
+            source.replace("/docs/ooonana/eink/integration.json","/docs/ooonana/eink/"),
+            source.replace("/apps/eink-center/","/apps/"),
+            source.replace("            /apps/eink-center/","            /apps/reader-hub/"),
         ):
             with self.assertRaises(AssertionError):
                 checkout_contract(changed_scope,r.TARGETS)
@@ -330,6 +338,194 @@ class ReviewedAPKTests(unittest.TestCase):
             backend=SimpleNamespace(app="eink-backend-compile-only")
             raw=["bash",root/"backend-fixture.sh"]
             self.assertIs(r.compiler_host_command(backend,raw),raw)
+
+    def test_fresh_backend_checkout_and_compile_gate(self):
+        self.assertEqual(r.BACKEND_INTEGRATION,"docs/ooonana/eink/integration.json")
+        self.assertEqual(r.BACKEND_INTEGRATION_BLOB,"23123e9095d930a1175651044027b8c636d90683")
+        self.assertEqual(r.BACKEND_APP_FILE_COUNT,60)
+        self.assertEqual(r.git_blob(ROOT/"tools/cloud/standalone-apk.py"),
+                         "c99f23bacf0955e7e9ae4abd66dc1533aca695ba")
+        app="eink-backend-compile-only"
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp).resolve()
+            seed=base/"seed"
+            root=base/"fresh"
+            seed.mkdir()
+            root.mkdir()
+            def write(relative,data):
+                path=seed/relative
+                path.parent.mkdir(parents=True,exist_ok=True)
+                path.write_bytes(data)
+                return path
+            r.git(seed,"init","-q")
+            r.git(seed,"config","user.name","Synthetic Fixture")
+            r.git(seed,"config","user.email","fixture"+chr(64)+"example.invalid")
+            relative=r.TARGETS[app][1]
+            runner=r.TARGETS[app][4]
+            json_bytes=b'{"synthetic": true}\n'
+            runner_bytes=b"""set -eu
+cd "$(dirname "$0")/.."
+test "$(cat ../../docs/ooonana/eink/integration.json)" = '{"synthetic": true}'
+"""
+            fixture={}
+            for name in r.BACKEND_BLOBS:
+                path=write(relative+"/"+name,runner_bytes if relative+"/"+name==runner
+                           else b"synthetic canonical input\n")
+                fixture[name]=r.git_blob(path)
+            app_extra=relative+"/synthetic-host-input.txt"
+            app_bytes=b"synthetic ordinary input\n"
+            write(app_extra,app_bytes)
+            integration=write(r.BACKEND_INTEGRATION,json_bytes)
+            integration_digest=r.git_blob(integration)
+            write("docs/ooonana/eink/synthetic-excluded-sibling.txt",b"excluded\n")
+            write("apps/launcher/synthetic-excluded-app.txt",b"excluded\n")
+            write("synthetic-excluded-root.txt",b"excluded\n")
+            r.git(seed,"add",".")
+            r.git(seed,"commit","-qm","Synthetic backend checkout")
+            sha=r.git(seed,"rev-parse","HEAD")
+            # Action-equivalent initial fetch and non-cone setup before checkout.
+            r.git(root,"init","-q")
+            r.git(root,"fetch","--no-tags",str(seed),sha)
+            r.git(root,"config","core.sparseCheckout","true")
+            sparse=root/r.git(root,"rev-parse","--git-path","info/sparse-checkout")
+            sparse.parent.mkdir(parents=True,exist_ok=True)
+            with sparse.open("a") as f:
+                f.write("\n/apps/eink-center/\n/docs/ooonana/eink/integration.json\n")
+            r.git(root,"checkout","--force",sha)
+            expected={relative+"/"+name for name in fixture}|{app_extra,r.BACKEND_INTEGRATION}
+            self.assertEqual({p.relative_to(root).as_posix() for p in root.rglob("*")
+                              if p.is_file() and ".git" not in p.relative_to(root).parts},expected)
+            targets=dict(r.TARGETS)
+            targets[app]=(sha,*targets[app][1:])
+            source=root/relative
+            integration=root/r.BACKEND_INTEGRATION
+            extra=root/app_extra
+            sibling=integration.parent/"synthetic-ignored.txt"
+            ignored_app=source/"synthetic-ignored.txt"
+            ignored_dir=root/"synthetic-ignored-dir"
+            with (root/".git/info/exclude").open("a") as f:
+                f.write("\nsynthetic-ignored.txt\n/synthetic-ignored-dir/\n")
+            sdk=base/"sdk"
+            jdk=base/"jdk"
+            out=base/"output"
+            inventory={"android_jar_sha256":"a"*64}
+            lock=r.apk.digest(inventory)
+            raw=r.host_command(root,app)
+            actual_run=r.apk.run
+            with patch.object(r,"TARGETS",targets), \
+                 patch.object(r,"BACKEND_INTEGRATION_BLOB",integration_digest), \
+                 patch.object(r,"BACKEND_APP_FILE_COUNT",len(fixture)+1), \
+                 patch.object(r,"BACKEND_BLOBS",fixture):
+                self.assertEqual(r.exact_checkout(root,app),source)
+                r.git(root,"sparse-checkout","set","--cone",relative)
+                self.assertFalse(integration.exists())
+                with self.assertRaises(ValueError):
+                    r.exact_checkout(root,app)
+                r.git(root,"sparse-checkout","set","--no-cone","/apps/eink-center/",
+                      "/docs/ooonana/eink/integration.json")
+                self.assertEqual(r.exact_checkout(root,app),source)
+                r.git(root,"update-index","--assume-unchanged",r.BACKEND_INTEGRATION,app_extra)
+                def mutate(kind):
+                    if kind=="missing":
+                        integration.unlink()
+                    elif kind=="modified":
+                        integration.write_bytes(json_bytes+b" ")
+                    elif kind=="hidden-app":
+                        extra.write_bytes(app_bytes+b"changed")
+                    elif kind=="symlink":
+                        integration.unlink()
+                        integration.symlink_to("synthetic-absent.txt")
+                    elif kind=="ancestor-symlink":
+                        integration.parent.rename(base/"saved-eink")
+                        integration.parent.symlink_to(base/"saved-eink",target_is_directory=True)
+                    elif kind=="ignored-sibling":
+                        sibling.write_text("synthetic ignored sibling")
+                    elif kind=="ignored-app":
+                        ignored_app.write_text("synthetic ignored app file")
+                    else:
+                        ignored_dir.mkdir()
+                    if kind.startswith("ignored-"):
+                        self.assertEqual(r.git(root,"status","--porcelain","--untracked-files=all"),"")
+                def restore():
+                    if integration.parent.is_symlink():
+                        integration.parent.unlink()
+                        (base/"saved-eink").rename(integration.parent)
+                    if integration.is_symlink() or integration.exists():
+                        integration.unlink()
+                    integration.write_bytes(json_bytes)
+                    extra.write_bytes(app_bytes)
+                    for p in (sibling,ignored_app):
+                        if p.exists():
+                            p.unlink()
+                    if ignored_dir.exists():
+                        ignored_dir.rmdir()
+                def scenario(phase,kind=None):
+                    events=[]
+                    argv=["reviewed-apk.py","--app",app,"--review-root",str(root),
+                          "--sdk",str(sdk),"--jdk",str(jdk),"--lock",
+                          "0"*64 if phase=="bad-lock" else lock,"--output",str(out)]
+                    def run(*args,**kwargs):
+                        self.assertEqual(list(args),raw)
+                        self.assertEqual(kwargs["env"]["JAVA_HOME"],str(jdk))
+                        self.assertEqual(kwargs["env"]["APPROVED_ANDROID_JAR_SHA256"],inventory["android_jar_sha256"])
+                        events.append("host")
+                        if phase=="host-failure":
+                            raise subprocess.CalledProcessError(1,raw)
+                        actual_run(*args,**kwargs)
+                        if phase=="post":
+                            mutate(kind)
+                    def compile_backend(*args):
+                        self.assertEqual(args,(source,sdk,jdk,inventory))
+                        events.append("compile")
+                        if phase=="postcompile":
+                            mutate(kind)
+                        return {"synthetic":True}
+                    try:
+                        if phase=="pre":
+                            mutate(kind)
+                        with patch.dict(r.os.environ,{"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted",
+                                                     "GITHUB_SHA":sha}), \
+                             patch.object(r.sys,"argv",argv), \
+                             patch.object(r.apk,"inventory",return_value=inventory), \
+                             patch.object(r.apk,"run",side_effect=run) as host, \
+                             patch.object(r,"compile_pinned_backend",side_effect=compile_backend) as compiler, \
+                             patch.object(r.apk,"compile_apk") as packaging, \
+                             patch("builtins.print") as printed:
+                            if phase=="success":
+                                r.main()
+                                self.assertEqual(events,["host","compile"])
+                                host.assert_called_once()
+                                compiler.assert_called_once()
+                                receipts=[call.args[0] for call in printed.call_args_list if call.args and
+                                          str(call.args[0]).startswith("REVIEWED_BACKEND_COMPILE_ONLY_PASS ")]
+                                self.assertEqual(len(receipts),1)
+                                for marker in ('"apk_created": false','"hardware_verified": false',
+                                               '"production_authorized": false'):
+                                    self.assertIn(marker,receipts[0])
+                            else:
+                                with self.assertRaises(subprocess.CalledProcessError if phase=="host-failure" else ValueError):
+                                    r.main()
+                                self.assertEqual(events,[] if phase in ("pre","bad-lock") else
+                                                 ["host","compile"] if phase=="postcompile" else ["host"])
+                                if phase!="postcompile":
+                                    compiler.assert_not_called()
+                                self.assertFalse(any(call.args and str(call.args[0]).startswith(
+                                    "REVIEWED_BACKEND_COMPILE_ONLY_PASS ") for call in printed.call_args_list))
+                            packaging.assert_not_called()
+                            self.assertFalse(out.exists())
+                    finally:
+                        restore()
+                for kind in ("missing","modified","hidden-app","symlink","ancestor-symlink",
+                             "ignored-sibling","ignored-app","ignored-directory"):
+                    for phase in ("pre","post"):
+                        with self.subTest(kind=kind,phase=phase):
+                            scenario(phase,kind)
+                scenario("bad-lock")
+                scenario("host-failure")
+                scenario("postcompile","modified")
+                scenario("success")
+                r.git(root,"update-index","--no-assume-unchanged",r.BACKEND_INTEGRATION,app_extra)
+                self.assertEqual(r.exact_checkout(root,app),source)
 
     def test_canonical_backend_closure(self):
         expected={

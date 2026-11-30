@@ -2,6 +2,8 @@
      SPDX-License-Identifier: Apache-2.0 -->
 # Phase 3 — PW3 baseline (experimental, NOT INSTALLATION APPROVAL)
 
+> **HQ checkpoint, 2026-11-30:** This is preserved reference-derived baseline evidence. Later reference control and Alpha 001 packaging passed in [46116902963](https://github.com/Ooonana/ooonana-kindle/actions/runs/46116902963) and [46117325045](https://github.com/Ooonana/ooonana-kindle/actions/runs/46117325045). Neither establishes a full Ooonana source build, installable release or hardware acceptance. Native kernel/platform evidence remains pending. See [current HQ status](../STATUS.md).
+
 2026-11-26. Team 3 owns verification, not build orchestration. No functional OS code changed.
 
 ## Provenance and results

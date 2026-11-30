@@ -1,5 +1,7 @@
 # Phase 1 — source audit index
 
+> **HQ checkpoint, 2026-11-30:** This index is a dated initial audit, not the current engineering inventory. The baseline tree/counts and line anchors below are deliberately retained. Integrated CI and all seven SDK compile targets are accepted; authenticated native inputs, kernel/platform enforcement, historic privacy attribution, private denylist and redistribution clearance remain outstanding. Current repository visibility is public. See [current HQ status](../STATUS.md).
+
 Audit date: 2026-11-26. Source baseline: `557de93f404bec6b788cf4a4a58238478c3d0399`. Line references refer to this revision. Source paths are relative to repository root; use the [pinned tree](https://github.com/Ooonana/ooonana-kindle/tree/557de93f404bec6b788cf4a4a58238478c3d0399) to inspect them. Static review only; no build or device test performed by Team 1. Upstream reports are not independent verification.
 
 ## Scope and status

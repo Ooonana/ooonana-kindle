@@ -1,5 +1,7 @@
 # Known issues
 
+> **Upstream reference (Readom):** The observations, bug dispositions and device measurements below are inherited historical evidence, not independent Ooonana reproductions or approvals to weaken checks. Ooonana runtime and hardware validation remain pending. See [HQ engineering status and evidence](ooonana/STATUS.md) for current Ooonana blockers.
+
 What is written down here is known, has been looked into, and has been decided
 against changing; log noise that was looked into and found harmless is here too,
 so that the same line is not looked into twice. Sections 6 to 9 are defects that

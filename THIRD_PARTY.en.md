@@ -1,5 +1,7 @@
 # Third-party components
 
+> **Ooonana scope (2026-11-30):** This is the inherited Readom reference inventory, not a complete inventory of a released Ooonana image. Current REUSE compliance is source-tree metadata evidence only. Before any Ooonana redistribution, verify exact installed-file and notice inventories, corresponding source/build inputs, applicable GPL/LGPL and source-offer requirements, signer provenance and private-data exclusion. No redistribution clearance is claimed. See [HQ engineering status and evidence](docs/ooonana/STATUS.md).
+
 The version, licence and source location of every third-party component in the release. The versions of record are in `source-lock.json` and `device/amazon/pw3/apps/prebuilts.json`; the licences of the files in this repository are in `REUSE.toml`, and CI runs `reuse lint` on every change. Chinese: `THIRD_PARTY.md`.
 
 ## The system image (`readom-system-<version>.img.zst`)

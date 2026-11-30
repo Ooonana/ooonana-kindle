@@ -1,5 +1,7 @@
 # 设备端安装器
 
+> **Ooonana HQ（2026-11-30）：** 下文为 Readom 上游安装器及其历史证据，不是 Ooonana 安装说明或真机验收。尚无获准 Ooonana 发行包、升级或恢复操作。参见 [当前工程状态](../docs/ooonana/STATUS.md)。
+
 使用者只往 Kindle 的 `documents` 里拷一个文件 `Readom.sh`。之后在 Kindle 书库点 "Readom"，安装、升级、修复、启动都在设备上完成。下载源是入口里烧进去的一张**有序地址表**（上限四条），按顺序试；哪个源取不到或者慢到下不完，就换下一个（`docs/design/release-build.md`「下载线路」）。
 
 本文写给要改安装器和启动入口的人：现在的设计是什么、为什么这样设计、依据是什么。使用者看的安装步骤在 `docs/install.md`。

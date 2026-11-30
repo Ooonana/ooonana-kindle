@@ -1,5 +1,7 @@
 # 墨水屏界面规范
 
+> **Readom 上游参考（Ooonana HQ，2026-11-30）：** 本文中的历史设计、构建与真机实测均指导入的 Readom 项目，不代表 Ooonana 独立验收。 这些界面规则是设计输入，并不证明 Ooonana 的桌面、SystemUI 或显示模式已能运行。 参见 [Ooonana 工程状态](../ooonana/STATUS.md)。
+
 适用于本项目能控制外观的所有界面：framework 的默认主题（对话框、弹出菜单、提示条；没有自定主题的第三方应用也用它）、系统界面（SystemUI）、设置、桌面（Launcher3）。
 
 PW3 的条件：6 英寸 Carta 墨水屏，1072×1448，300 ppi，16 级灰；没有 GPU，系统界面软件绘制；density 1.875（1 dp = 1.875 px = 0.159 mm）。

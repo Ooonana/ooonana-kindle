@@ -1,5 +1,7 @@
 # Installation
 
+> **Upstream reference only — do not install as Ooonana.** This guide describes Readom v0.1.0 and its upstream device tests. Ooonana Kindle has no approved installation package or physical acceptance as of 2026-11-30; do not substitute its source candidates or independently compiled APKs for a matching verified release. Any Ooonana installation, recovery or migration requires separate owner/HQ authorization. See [HQ engineering status and evidence](ooonana/STATUS.md).
+
 > Revised 2026-11-08. **A clean installation of v0.1.0 was run on a Paperwhite 3, really downloading the package; earlier, on 2026-10-19, a whole installation from an offline package and an upgrade that replaced only the system**, and the times below are what those runs took (read off the times of the log folders on the Kindle drive). What has not been verified yet is listed in `open-items.en.md`. The library entry is called "Readom". Chinese: `install.md`.
 
 ## Supported devices

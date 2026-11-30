@@ -1,5 +1,7 @@
 # Zero-budget lightweight development strategy
 
+> **HQ checkpoint, 2026-11-30:** The isolated unpacker/reference and seven SDK compilation lanes have actual accepted results. Historical suggested kernel trial caps and the private-repository assumption below are not current authorization or visibility. Repository is public as observed; owner controls visibility. 42 internal planning minutes remain, zero reserved, actual billing unverified. Current scope is read-only R0/R1–R4 planning with explicit provenance blockers, no acquisition, extraction, compilation, CI or dispatch. See [current HQ status](../STATUS.md).
+
 HQ milestone: https://github.com/Ooonana/ooonana-kindle/issues/3
 
 Source baseline: 557de93f404bec6b788cf4a4a58238478c3d0399; reviewed via team/source-audit at 164b10613d8eb85d671af85621c1145e158e1596. Date: 2026-11-26. Static research, no new compilation or physical testing. Paths below refer to baseline unless specified.

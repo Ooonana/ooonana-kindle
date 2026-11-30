@@ -1,5 +1,7 @@
 # Phase 2: cloud build infrastructure
 
+> **HQ checkpoint, 2026-11-30:** The seven selected API27 SDK targets are accepted, including [trial011](https://github.com/Ooonana/ooonana-kindle/actions/runs/46425267187). Integrated CI at `72ed339826ffd9804d0af70475451fba2cf8421b` passed 57/0/21. The earlier external-worker proposal, 45-minute native job and old manual-trial instructions below are historical, not current execution authorization. R0/R1 is read-only planning; authenticated stock archive availability and complete compiler host dependency closure remain blockers. 42 planning minutes remain, zero reserved, not an actual billing balance. No native acquisition, archive extraction, full AOSP sync, compilation, dispatch, retries or upload authorized. The repository is currently public; never expose private inputs or device records. See [current HQ status](../STATUS.md).
+
 Baseline: 557de93f404bec6b788cf4a4a58238478c3d0399, 2026-11-26. Private repository; Team 2 branch only. No device, local computer or paid resources.
 
 ## Actual evidence

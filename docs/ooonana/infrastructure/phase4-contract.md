@@ -2,6 +2,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Phase 4 build contract — HQ #6
 
+> **HQ checkpoint, 2026-11-30:** Reference control and Alpha 001 packaging, SDK lock and seven selected compile targets are accepted. The original 70-minute trial plan and dispatch instructions below are historical and consumed or superseded. Trial011 is complete; no repeat or reuse of old authorization. Current engineering base `72ed339826ffd9804d0af70475451fba2cf8421b`; 42 planning minutes remain, zero reserved. Only separately reviewed owner-dispatched native stages may be considered after R0/R1 planning. See [current HQ status](../STATUS.md).
+
 Branch team/phase4-build begins at PR #4 integration candidate a1a4689c0721037b1c32d2df9dbb6cbe48caa7a7 (corrected main 7a0c7a33f70d6a3e961f60b259d7650e9b29c164 plus tested infrastructure 48675b2). PR #4 must land first; stacked PR targets team/cloud-build, retarget main after HQ integrates. No HQ README or Team 3/4 files changed. No local/external worker, paid resources, keys or hardware.
 
 ## Real binding reconstruction

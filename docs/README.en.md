@@ -1,7 +1,8 @@
 # Documents
 
-Ordered by "who you are and what you want to know". Every document this index
-lists exists in both languages (`*.en.md`), with the two halves pinned together
+> **Ooonana current status:** [HQ engineering status and evidence](ooonana/STATUS.md). The Readom installation, measurement and release documents below are preserved upstream references, not Ooonana installation approval or device evidence. No Ooonana installer has been released.
+
+Ordered by "who you are and what you want to know". The upstream documents in the tables below exist in both languages (`*.en.md`), with the two halves pinned together
 by `tools/tests/test_doc_pairs.py`.
 
 ## I want to put it on a Kindle

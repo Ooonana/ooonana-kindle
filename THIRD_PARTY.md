@@ -1,5 +1,7 @@
 # 第三方组件
 
+> **Ooonana 范围说明（2026-11-30）：** 此为保留的 Readom 参考清单，并非已发行 Ooonana 镜像的完整清单。当前 REUSE 合规仅为源码树元数据证据。再分发前须核对实际安装文件与许可声明、对应源码及构建输入、适用的 GPL/LGPL 与源码提供要求、签名来源和私有数据排除。尚未完成再分发许可核查。参见 [HQ 工程状态与证据](docs/ooonana/STATUS.md)。
+
 发行物里每个第三方组件的版本、许可和源码位置。版本以 `source-lock.json` 和 `device/amazon/pw3/apps/prebuilts.json` 为准；仓库内文件的许可见 `REUSE.toml`，CI 每次提交都跑 `reuse lint` 核对。英文版：`THIRD_PARTY.en.md`。
 
 ## 系统镜像（`readom-system-<版本>.img.zst`）

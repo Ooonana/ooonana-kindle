@@ -1,5 +1,7 @@
 # Phase 4 — English-first branding
 
+> **HQ checkpoint, 2026-11-30:** Alpha 001 reference-derived packaging and English keyboard SDK compilation are accepted. Visual previews and geometry research are not integrated device artwork or localization acceptance. PRs #15 and #29 remain frozen. Do not regenerate package bindings, install the IME or modify the default input method without separate approval. See [current HQ status](../STATUS.md).
+
 Status: source-level candidate; NOT an integrated ROM or device-tested release. HQ issue #6 governs this work. Base: 7a0c7a33f70d6a3e961f60b259d7650e9b29c164. Upstream main inspected: hbyxabc/readom at 1ff87b990ee4fbd4f5606364b552996f0c27d910 (tree b62d0878d84a6824626f1acbb00ab315d176a5b3, 1151 entries, not truncated). Exact contents below were inspected in the private baseline, not assumed to match any particular release APK.
 
 ## Implemented source changes

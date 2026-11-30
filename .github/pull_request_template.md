@@ -13,11 +13,14 @@
 
 ## 验证到哪一步 / How far it was verified
 
-- [ ] `python3 tools/run-tests.py` 在本机通过 / passes on my machine
-- [ ] 改到只有构建虚拟机里才跑得了的部分时，在那里跑过全套 / where it touches what only runs in the build VM, the full suite ran there
-- [ ] 在设备上验过（写下机型、版本号、看到了什么）/ checked on a device (model, build number, what you saw)
+- [ ] 已获准的标准 GitHub 托管 CI 通过（记录运行编号、准确提交、通过/失败/未运行项） / authorized standard GitHub-hosted CI passed (run ID, exact commit, pass/fail/not-run counts)
+- [ ] 需要原生构建或平台验证的部分已按 HQ 单独批准验证；未验证的明确标注 / native/platform validation separately approved by HQ and actually performed, or explicitly marked pending
+- [ ] 真机验收单独授权并完成（机型、版本、证据）；未运行则明确说明 / separately authorized device acceptance performed (model, build, evidence), otherwise explicitly not run
 
 ## 检查 / Checklist
+
+- [ ] 零支出约束、冻结分支、隐私和生产启用限制均保留 / strict $0 constraints, frozen refs, privacy and production activation barriers preserved
+- [ ] 区分源码检查、宿主测试、SDK 编译、平台编译和真机证据 / distinguish source review, host tests, SDK compile, platform compile and device evidence
 
 - [ ] 改了一种语言的文档，另一种也改了 / a document changed in one language is changed in the other
 - [ ] 补丁系列只追加，已有的补丁没有改 / the patch series was only appended to

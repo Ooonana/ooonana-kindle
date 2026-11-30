@@ -377,5 +377,52 @@ class BrokerTests(unittest.TestCase):
             b.checkout(eink, eink_pin)
 
 
+    def test_inactive_workflow_proposal(self):
+        path = ROOT / "tools/cloud/broker-manual-workflow.yml"
+        self.assertTrue(path.is_file())
+        self.assertFalse((ROOT / ".github/workflows/broker-manual-workflow.yml").exists())
+        source = path.read_text()
+        expected = (
+            "github.event_name == 'workflow_dispatch'",
+            "github.repository_id == '1473245948'",
+            "github.actor_id == '155229451'",
+            "github.triggering_actor == github.repository_owner",
+            "github.ref == 'refs/heads/main'",
+            "github.run_attempt == '1'",
+            "inputs.confirm_free_quota",
+            "vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true'",
+            "vars.BROKER_COMPILE_TRIAL_AUTHORIZED == 'true'",
+            "vars.BROKER_COMPILE_APPROVED_SHA == inputs.expected_sha",
+        )
+        gate = next(line.strip()[4:] for line in source.splitlines() if line.startswith("    if: "))
+        self.assertEqual(gate, " && ".join(expected))
+        self.assertIn("runs-on: ubuntu-24.04", source)
+        self.assertIn("    timeout-minutes: 10", source)
+        self.assertIn("permissions:\n  contents: read", source)
+        self.assertIn("default: false", source)
+        self.assertIn("APPROVED_LOCK: '" + b.LOCK + "'", source)
+        self.assertIn("ref: " + b.TEAM3 + "\n          path: rom", source)
+        self.assertIn("ref: " + b.TEAM5 + "\n          path: eink", source)
+        self.assertEqual(source.count("fetch-depth: 1"), 3)
+        self.assertEqual(source.count("persist-credentials: false"), 3)
+        self.assertEqual(source.count("uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"), 3)
+        self.assertNotIn("sparse-checkout", source)
+        self.assertNotIn("pull_request:", source)
+        self.assertNotIn("upload-artifact", source)
+        self.assertNotIn("sdkmanager", source)
+        self.assertNotIn("actions/cache", source)
+        self.assertLess(source.index('[[ "$SDK_LOCK" == "$APPROVED_LOCK" ]]'),
+                        source.index("uses: actions/checkout"))
+        self.assertLess(source.index('git -C rom fetch --no-tags --depth=1 --update-shallow "$PWD/eink" "$TEAM5"'),
+                        source.index("python3 driver/tools/cloud/broker-compile.py"))
+        self.assertIn('--expected-sha "$EXPECTED_SHA" --lock "$SDK_LOCK"', source)
+        self.assertIn('test "$(git -C rom rev-parse HEAD)" = "$TEAM3"', source)
+        self.assertIn('"$size" -le 524288', source)
+        self.assertIn('"$available" -ge 2097152', source)
+        self.assertIn("--untracked-files=all --ignored=matching", source)
+        self.assertIn("GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=", source)
+        self.assertEqual(b.GUARDS["GITHUB_RUN_ATTEMPT"], "1")
+
+
 if __name__ == "__main__":
     unittest.main()

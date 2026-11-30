@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
+# INACTIVE proposal: outside .github/workflows. Separate HQ review, activation
+# and exact one-attempt authorization required. Never dispatch this draft.
+name: Broker API27 compile-only (inactive proposal)
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        type: string
+        required: true
+        description: Exact HQ-approved integrated driver commit
+      sdk_lock_sha256:
+        type: string
+        required: true
+        description: Exact previously approved API27 SDK/JDK inventory lock
+      confirm_free_quota:
+        type: boolean
+        default: false
+        description: Owner independently confirms free usage and no paid overage
+permissions:
+  contents: read
+concurrency:
+  group: broker-api27-compile-only
+  cancel-in-progress: false
+jobs:
+  compile:
+    if: github.event_name == 'workflow_dispatch' && github.repository_id == '1473245948' && github.actor_id == '155229451' && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.confirm_free_quota && vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true' && vars.BROKER_COMPILE_TRIAL_AUTHORIZED == 'true' && vars.BROKER_COMPILE_APPROVED_SHA == inputs.expected_sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TEAM3: '226de0b04ad4244b305327d5d8f1e21a8abd7717'
+      TEAM5: '337511b88007a8a8639318af2843a91f04cfebb2'
+      APPROVED_LOCK: 'c3abf1965a8f164428b97d0e14699bc2aeff6d60ee5c91becb80d1a13b55dc1b'
+      CLOUD_BUILD_FREE_QUOTA_CONFIRMED: ${{ vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED }}
+      BROKER_COMPILE_TRIAL_AUTHORIZED: ${{ vars.BROKER_COMPILE_TRIAL_AUTHORIZED }}
+    steps:
+      - name: Verify authorization and runner capacity before checkout
+        timeout-minutes: 1
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          SDK_LOCK: ${{ inputs.sdk_lock_sha256 }}
+          HQ_SHA: ${{ vars.BROKER_COMPILE_APPROVED_SHA }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" && "$EXPECTED_SHA" == "$HQ_SHA" ]]
+          [[ "$SDK_LOCK" == "$APPROVED_LOCK" ]]
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          available=$(df -Pk "$GITHUB_WORKSPACE" | awk 'NR==2 {print $4}')
+          [[ "$available" =~ ^[0-9]+$ && "$available" -ge 2097152 ]]
+      - name: Exact integrated driver
+        timeout-minutes: 1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Full pinned Team3 source and mandatory host dependencies
+        timeout-minutes: 1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 226de0b04ad4244b305327d5d8f1e21a8abd7717
+          path: rom
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Full pinned Team5 policy and interoperability sources
+        timeout-minutes: 1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 337511b88007a8a8639318af2843a91f04cfebb2
+          path: eink
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Supply exact Team5 objects to Team3 without changing HEAD
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          test "$(git -C driver rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C rom rev-parse HEAD)" = "$TEAM3"
+          test "$(git -C eink rev-parse HEAD)" = "$TEAM5"
+          # A local shallow fetch, not a second network download or a merge.
+          git -C rom fetch --no-tags --depth=1 --update-shallow "$PWD/eink" "$TEAM5"
+          GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= git -C rom cat-file -e "$TEAM5^{commit}"
+          test "$(git -C rom rev-parse FETCH_HEAD)" = "$TEAM5"
+          test "$(git -C rom rev-parse HEAD)" = "$TEAM3"
+          for repo in driver rom eink; do
+            test -z "$(git -C "$repo" status --porcelain --untracked-files=all --ignored=matching)"
+          done
+          size=$(du -sk driver rom eink | awk '{s+=$1} END {print s}')
+          [[ "$size" =~ ^[0-9]+$ && "$size" -le 524288 ]]
+          printf 'BROKER_CHECKOUT_KIB %s\n' "$size"
+      - name: Compile exact closure after mandatory host suite
+        timeout-minutes: 6
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          SDK_LOCK: ${{ inputs.sdk_lock_sha256 }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?}"
+          jdk="${JAVA_HOME_17_X64:?}"
+          # Use the already-installed locked SDK only. Missing/drifted inputs
+          # fail closed; no inventory migration or automatic installation.
+          test -f "$sdk/platforms/android-27/android.jar"
+          test -f "$sdk/build-tools/34.0.0/core-lambda-stubs.jar"
+          test -x "$sdk/build-tools/34.0.0/d8"
+          test -x "$jdk/bin/javac"
+          export JAVA_HOME="$jdk"
+          export PATH="$jdk/bin:$PATH"
+          command -v cc >/dev/null
+          command -v c++ >/dev/null
+          command -v python3 >/dev/null
+          command -v bash >/dev/null
+          python3 driver/tools/cloud/broker-compile.py --rom "$PWD/rom" --eink "$PWD/eink" --sdk "$sdk" --jdk "$jdk" --expected-sha "$EXPECTED_SHA" --lock "$SDK_LOCK"
+      # No artifact upload, cache, APK, broker DEX, signing or device execution.

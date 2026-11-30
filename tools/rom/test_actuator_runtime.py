@@ -385,3 +385,321 @@ int main(int argc,char** argv){assert(argc==2);void* handle=dlopen(argv[1],RTLD_
         subprocess.run([str(exe),str(so)],check=True)
         print("HWC1_HOST_PASS disabled live-module adapter rejects unavailable authority")
 if __name__=="__main__":main()
+
+# Journal source/ownership contract. No Android stub or syscall execution.
+def protected_journal_contract(source):
+    def section(start,end):
+        a=source.index(start)
+        return source[a:source.index(end,a+len(start))]
+    def ordered(body,*parts):
+        pos=0
+        for part in parts:
+            pos=body.index(part,pos)+len(part)
+    def latch(indent):
+        return (" "*indent+"}catch(Exception|Error failure){\n"+
+                " "*(indent+4)+"inhibited=true;\n"+
+                " "*(indent+4)+"throw failure;\n"+" "*indent+"}")
+    assert "fcabaf45b7a17a2b67b3a7cc019da4b396966bce" in source
+    assert "f2f14c3cc2588a76e968c875267806c0c91a39da" in source
+    assert "PW3_ARM_O_DIRECTORY=040000;" in source
+    assert "OsConstants.O_DIRECTORY" not in source
+    admission=section("private static ProtectedActuatorJournal admitted;","private static void checkAbi()")
+    ordered(admission,"private static ProtectedActuatorJournal admitted;",
+            "private static synchronized void reserve(ProtectedActuatorJournal candidate)",
+            "if(admitted==null)admitted=candidate;",
+            "else if(admitted!=candidate)throw new IOException",
+            "private static synchronized void requireAdmission(ProtectedActuatorJournal candidate)",
+            "if(admitted!=candidate)throw new IOException",
+            "private void requireUsable()","if(inhibited)throw new IOException")
+    assert source.count("admitted=candidate;")==1 and "admitted=null" not in source
+    assert "WeakReference" not in source and "owner=null" not in source and "inhibited=false" not in source
+    abi=section("private static void checkAbi()", "private static final class RawFd")
+    ordered(abi,"Os.uname()", '!"armv7l".equals(uts.machine)',"android.os.Process.is64Bit()",
+            "OsConstants.O_RDONLY!=0","OsConstants.O_NOFOLLOW!=0100000",
+            'OsConstants.O_CLOEXEC!=02000000)throw new IOException')
+    raw=section("private static final class RawFd","private static final class PendingOwner")
+    ordered(raw,"RawFd(ProtectedActuatorJournal candidate,File path,int flags,int mode)",
+            "requireAdmission(candidate);","candidate.requireUsable();","checkAbi();",
+            "fd=Os.open(path.getPath(),flags|OsConstants.O_NOFOLLOW|OsConstants.O_CLOEXEC,mode);",
+            "if(closeAttempted)return;","closeAttempted=true;","Os.close(fd);")
+    assert source.count("Os.open(")==1 and source.count("Os.close(")==1
+    assert source.count("new RawFd(this,")==4 and source.count("new RawFd(")==4
+    assert "catch" not in raw and "while(" not in raw and "for(" not in raw
+    cleanup=section("private static final class PendingOwner","private static final class Owner")
+    ordered(cleanup,"if(retained||cleanupAttempted)return;","cleanupAttempted=true;",
+            "try(RawFd d=directory;RawFd l=lock;FileOutputStream s=stream){}")
+    retained=section("private static final class Owner","ProtectedActuatorJournal(File dir)")
+    ordered(retained,"final RawFd directory,lock;","final FileOutputStream stream;",
+            "final FileLock held;","final long device,inode;",
+            "device=identity.st_dev;inode=identity.st_ino;",
+            "return device==st.st_dev&&inode==st.st_ino;")
+    assert source.count("device=identity.st_dev;")==1 and source.count("inode=identity.st_ino;")==1
+    directory=section("private void checkDirectory(","private StructStat checkLock(")
+    ordered(directory,"Os.fstat(fd)","Os.lstat(dir.getPath())","!OsConstants.S_ISDIR(opened.st_mode)",
+            "!OsConstants.S_ISDIR(named.st_mode)","!same(opened,named)",
+            "throw new IOException","!authority.directoryVerified(dir,fd)")
+    lock=section("private StructStat checkLock(","private void checkOwner(")
+    ordered(lock,"Os.fstat(fd)","Os.lstat(lockFile.getPath())","checkStat(locked);checkStat(named);",
+            "!same(locked,named)","return locked;")
+    owner=section("private void checkOwner(","private void verify(")
+    ordered(owner,"requireAdmission(this);","o.held==null||!o.held.isValid()||o.stream.getFD()!=o.lock.fd",
+            "checkDirectory(o.directory.fd);","!o.matches(checkLock(o.lock.fd))")
+    verify=section("private void verify(","private void checkNotOwner(")
+    ordered(verify,"requireUsable();","try{","if(owner==null)","reserve(this);","checkAbi();",
+            "try(PendingOwner pending=new PendingOwner()){\n                    try{",
+            "pending.directory=new RawFd(this,dir,OsConstants.O_RDONLY|PW3_ARM_O_DIRECTORY,0);",
+            "checkDirectory(pending.directory.fd);","pending.lock=new RawFd(this,lockFile,OsConstants.O_RDWR,0);",
+            "StructStat identity=checkLock(pending.lock.fd);","pending.stream=new FileOutputStream(pending.lock.fd);",
+            "pending.held=pending.stream.getChannel().tryLock();","Owner validated=new Owner(pending,identity);",
+            "checkOwner(validated);","pending.retained=true;","owner=validated;",latch(20),
+            "}else checkOwner(owner);","}catch(Exception|Error failure){",
+            "inhibited=true;","throw failure;")
+    assert verify.count("catch(Exception|Error failure)")==2
+    assert source.count("reserve(this);")==1 and source.count("owner=validated;")==1
+    assert ".release()" not in source and "Os.unlink(" not in source and ".delete(" not in source
+    alias=section("private void checkNotOwner(","private StructStat checkOpened(")
+    ordered(alias,"try{","requireAdmission(this);","owner==null||owner.matches(st)",
+            "throw new IOException","StructStat live=Os.fstat(owner.lock.fd);",
+            "checkStat(live);","!owner.matches(live)||!owner.held.isValid()||owner.stream.getFD()!=owner.lock.fd",
+            "throw new IOException",latch(8))
+    opened=section("private StructStat checkOpened(","private boolean exists(")
+    ordered(opened,"StructStat opened=Os.fstat(raw.fd);","checkNotOwner(opened);checkStat(opened);",
+            "StructStat named=Os.lstat(path.getPath());","checkNotOwner(named);checkStat(named);",
+            "!same(opened,named)","return opened;")
+    exists=section("private boolean exists(","private byte[] readState(")
+    ordered(exists,"try{named=Os.lstat(f.getPath());}",
+            "catch(android.system.ErrnoException e){if(e.errno==OsConstants.ENOENT)return false;throw e;}",
+            "checkNotOwner(named);checkStat(named);","return true;")
+    read=section("private byte[] readState(","private void replaceState(")
+    ordered(read,"try{","verify();","exists(tmp)",'new File(dir,"pending")','new File(dir,"pending.new")',
+            "Os.fsync(owner.directory.fd);","StructStat before=Os.lstat(file.getPath());",
+            "checkNotOwner(before);checkStat(before);",
+            "try(RawFd raw=new RawFd(this,file,OsConstants.O_RDONLY,0)){\n                try{",
+            "StructStat st=checkOpened(raw,file);","!same(st,before)",
+            "try(FileInputStream in=new FileInputStream(raw.fd)){","readFully(data)","if(in.read()!=-1)",
+            "verify();","StructStat after=checkOpened(raw,file);","!same(st,after)","return data;",
+            latch(16),"\n            }\n        }catch(Exception|Error failure){","inhibited=true;","throw failure;")
+    assert read.count("catch(Exception|Error failure)")==2
+    write=section("private void replaceState(","public synchronized SerializedActuator.Record read(")
+    ordered(write,"try{","readState();","data.length==0||data.length>2048",
+            "try(RawFd raw=new RawFd(this,tmp,OsConstants.O_WRONLY|OsConstants.O_CREAT|OsConstants.O_EXCL,0600)){\n                try{",
+            "StructStat created=checkOpened(raw,tmp);","try(FileOutputStream out=new FileOutputStream(raw.fd)){",
+            "out.write(data);out.getFD().sync();","prepared=checkOpened(raw,tmp);",
+            "!same(created,prepared)||prepared.st_size!=data.length",latch(16),
+            "} // close failure prevents rename, readback and anchor advance",
+            "verify();","StructStat named=Os.lstat(tmp.getPath());","checkNotOwner(named);checkStat(named);",
+            "!same(prepared,named)||named.st_size!=data.length",
+            "Os.rename(tmp.getPath(),file.getPath());Os.fsync(owner.directory.fd);verify();",latch(8))
+    assert write.count("catch(Exception|Error failure)")==2
+    assert source.count("Os.rename(")==1
+    assert """private static final Authority UNAVAILABLE=new Authority(){
+        public boolean directoryVerified(File d,FileDescriptor f){return false;}
+        public boolean exclusive(String b){return false;}
+        public String current(String b){return null;}
+        public boolean advance(String b,String old,String next){return false;}
+    };
+    private final Authority authority=UNAVAILABLE;""" in source
+    metadata=section("private void checkStat(","private void checkDirectory(")
+    for required in ("S_ISREG(st.st_mode)","st.st_nlink!=1","(st.st_mode&0777)!=0600",
+                     "st.st_uid!=android.os.Process.myUid()","st.st_size<0","st.st_size>2048"):
+        assert required in metadata
+    for call in ("return state.read(binding);","return state.clean(binding);","state.persist(r);","state.clear(r);"):
+        assert ("requireUsable();\n        try{"+call+"}\n        catch(Exception|Error failure){inhibited=true;throw failure;}") in source
+
+def protected_journal_model():
+    # Independent synthetic lifetime/fault model; no Android APIs, real FDs,
+    # or inference of kernel ownership from this model.
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, Lock
+    class Gate:
+        def __init__(self):
+            self.lock=Lock()
+            self.admitted=None
+        def reserve(self, instance):
+            with self.lock:
+                if self.admitted is None:
+                    self.admitted=instance
+                return self.admitted is instance
+    class Journal:
+        def __init__(self,gate,path):
+            self.gate=gate
+            self.path=path
+            self.inhibited=False
+            self.opens=0
+            self.closes=0
+            self.retained=False
+        def acquire(self,fail=False):
+            if self.inhibited or not self.gate.reserve(self):
+                self.inhibited=True
+                return False
+            if self.retained:
+                return True
+            self.opens+=1
+            if fail:
+                self.inhibited=True
+                self.closes+=1
+                return False
+            self.retained=True
+            return True
+    gate=Gate()
+    a,b=Journal(gate,"dir/owner.lock"),Journal(gate,"alias/owner.lock")
+    barrier=Barrier(2,timeout=5)
+    def contend(journal):
+        barrier.wait()
+        return journal.acquire()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        x,y=pool.submit(contend,a),pool.submit(contend,b)
+        results=(x.result(timeout=10),y.result(timeout=10))
+    assert sum(results)==1
+    winner,loser=(a,b) if results[0] else (b,a)
+    assert gate.admitted is winner and winner.retained and winner.opens==1 and winner.closes==0
+    assert loser.inhibited and loser.opens==0 and loser.closes==0
+    same_path=Journal(gate,winner.path)
+    assert not loser.acquire() and not same_path.acquire()
+    assert same_path.inhibited and same_path.opens==0 and same_path.closes==0
+    assert winner.acquire() and winner.opens==1 and winner.closes==0
+    failed_gate=Gate()
+    failed=Journal(failed_gate,"dir/owner.lock")
+    assert not failed.acquire(fail=True) and failed.inhibited and failed.closes==1
+    assert failed_gate.admitted is failed and not failed.acquire()
+    replacement=Journal(failed_gate,"other/owner.lock")
+    assert not replacement.acquire() and replacement.opens==0 and replacement.closes==0
+    assert failed.opens==1 and failed.closes==1
+
+    # Model a pre-open fault separately: no descriptor has been obtained.
+    for fault in ("pre-owner-fstat","pre-path-lstat","known-alias"):
+        events=[]
+        inhibited=False
+        try:
+            for stage in ("pre-owner-fstat","pre-path-lstat","known-alias"):
+                events.append(stage)
+                if stage==fault:
+                    raise OSError(stage)
+            events.append("raw-open")
+        except OSError:
+            inhibited=True
+        assert inhibited and "raw-open" not in events
+
+    # Model the ordering of uncertain validation, cleanup and authority.
+    # A raw close can remove the kernel lock; the model promises only denial.
+    stages=("owner-fstat","raw-fstat","alias","named-lstat","stream-constructor",
+            "stream-body","file-fsync","stream-close","raw-close","rename","dir-fsync",
+            "readback","post-cas-readback")
+    for fault in stages:
+        events=[]
+        inhibited=False
+        raw_close_attempts=0
+        def step(stage):
+            events.append(stage)
+            if stage==fault:
+                raise OSError(stage)
+        try:
+            try:
+                try:
+                    for stage in stages[:8]:
+                        step(stage)
+                except OSError:
+                    inhibited=True
+                    events.append("inhibit-before-close")
+                    raise
+            finally:
+                raw_close_attempts+=1
+                step("raw-close")
+            for stage in ("rename","dir-fsync","readback"):
+                step(stage)
+            events.append("cas")
+            step("post-cas-readback")
+        except OSError:
+            inhibited=True
+        assert inhibited and raw_close_attempts==1
+        if fault in stages[:8]:
+            assert events.index("inhibit-before-close")<events.index("raw-close")
+        assert ("cas" in events)==(fault=="post-cas-readback")
+        # Post-CAS failure is denial, not a rollback or another CAS.
+        assert inhibited
+
+def protected_journal_regression():
+    source=(C/"ProtectedActuatorJournal.java").read_text()
+    protected_journal_contract(source)
+    # First 27 cases retain the rejected candidate's original mutation
+    # intentions, reconciled to the new ownership and failure boundaries.
+    for old,new in (
+        ("PW3_ARM_O_DIRECTORY=040000;","PW3_ARM_O_DIRECTORY=00200000;"),
+        ('!"armv7l".equals(uts.machine)',"false"),
+        ("android.os.Process.is64Bit()","false"),
+        ("OsConstants.O_NOFOLLOW!=0100000","false"),
+        ("OsConstants.O_CLOEXEC!=02000000","false"),
+        ("flags|OsConstants.O_NOFOLLOW|OsConstants.O_CLOEXEC","flags|OsConstants.O_NOFOLLOW"),
+        ("flags|OsConstants.O_NOFOLLOW|OsConstants.O_CLOEXEC","flags|OsConstants.O_CLOEXEC"),
+        ("OsConstants.O_RDONLY|PW3_ARM_O_DIRECTORY","OsConstants.O_RDONLY"),
+        ("closeAttempted=true;","closeAttempted=false;"),
+        ("Os.close(fd);","Os.close(fd);Os.close(fd);"),
+        ("try(RawFd d=directory;RawFd l=lock;FileOutputStream s=stream){}",
+         "try(FileOutputStream s=stream;RawFd d=directory;RawFd l=lock){}"),
+        ("!OsConstants.S_ISDIR(named.st_mode)","false"),
+        ("!same(opened,named)","false"),
+        ("!authority.directoryVerified(dir,fd)","false"),
+        ("!o.held.isValid()","false"),
+        ("StructStat identity=checkLock(pending.lock.fd);","StructStat identity=Os.fstat(pending.lock.fd);"),
+        ("checkOwner(validated);",""),
+        ("}else checkOwner(owner);","}"),
+        ("inhibited=true;","inhibited=false;"),
+        ("throw failure;","return;"),
+        ("checkNotOwner(before);checkStat(before);","checkStat(before);"),
+        ("checkNotOwner(opened);checkStat(opened);","checkStat(opened);"),
+        ("try(RawFd raw=new RawFd(this,file,OsConstants.O_RDONLY,0)){","try(FileDescriptor raw=null){"),
+        ("try(RawFd raw=new RawFd(this,tmp,OsConstants.O_WRONLY|OsConstants.O_CREAT|OsConstants.O_EXCL,0600)){",
+         "try(RawFd raw=new RawFd(this,tmp,OsConstants.O_WRONLY|OsConstants.O_CREAT,0600)){"),
+        ("out.write(data);out.getFD().sync();","out.write(data);"),
+        ("Os.rename(tmp.getPath(),file.getPath());Os.fsync(owner.directory.fd);",
+         "Os.rename(tmp.getPath(),file.getPath());"),
+        ("public boolean exclusive(String b){return false;}","public boolean exclusive(String b){return true;}"),
+        # New admission, immutable identity and fail-stop ordering mutations.
+        ("private static ProtectedActuatorJournal admitted;","private ProtectedActuatorJournal admitted;"),
+        ("private static synchronized void reserve(","private static void reserve("),
+        ("if(admitted==null)admitted=candidate;","admitted=candidate;"),
+        ("else if(admitted!=candidate)throw new IOException","else if(false)throw new IOException"),
+        ("requireAdmission(candidate);",""),
+        ("candidate.requireUsable();",""),
+        ("reserve(this);",""),
+        ("owner=validated;","owner=validated;admitted=null;"),
+        ("final long device,inode;","long device,inode;"),
+        ("!o.matches(checkLock(o.lock.fd))","false"),
+        ("owner==null||owner.matches(st)","owner==null"),
+        ("!owner.matches(live)||!owner.held.isValid()","!owner.held.isValid()"),
+        ("StructStat live=Os.fstat(owner.lock.fd);","StructStat live=st;"),
+        ("StructStat opened=Os.fstat(raw.fd);\n        checkNotOwner(opened);checkStat(opened);\n        StructStat named=Os.lstat(path.getPath());",
+         "StructStat named=Os.lstat(path.getPath());\n        StructStat opened=Os.fstat(raw.fd);\n        checkNotOwner(opened);checkStat(opened);"),
+        ("StructStat st=checkOpened(raw,file);","StructStat st=Os.fstat(raw.fd);"),
+        ("StructStat created=checkOpened(raw,tmp);","StructStat created=Os.fstat(raw.fd);"),
+        ("StructStat after=checkOpened(raw,file);","StructStat after=Os.lstat(file.getPath());"),
+        ("prepared=checkOpened(raw,tmp);","prepared=Os.fstat(raw.fd);"),
+        ("!same(prepared,named)||named.st_size!=data.length","false"),
+        ("}catch(Exception|Error failure){\n                    inhibited=true;\n                    throw failure;\n                }\n            }\n        }catch",
+         "}catch(Exception|Error failure){\n                    throw failure;\n                }\n            }\n        }catch"),
+        ("}catch(Exception|Error failure){\n                    inhibited=true;\n                    throw failure;\n                }\n            } // close failure",
+         "}catch(Exception|Error failure){\n                    throw failure;\n                }\n            } // close failure"),
+        ("// Also covers pre-open, raw-open and raw-close errors.\n            inhibited=true;",
+         "// Also covers pre-open, raw-open and raw-close errors.\n            inhibited=false;"),
+        ("requireUsable();\n        try{state.persist(r);}","try{state.persist(r);}"),
+        ("catch(Exception|Error failure){inhibited=true;throw failure;}",
+         "catch(Exception|Error failure){throw failure;}"),
+    ):
+        changed=source.replace(old,new,1)
+        assert changed!=source,old
+        try:
+            protected_journal_contract(changed)
+        except (AssertionError,ValueError):
+            continue
+        raise AssertionError("journal mutation accepted: "+old)
+    # Anchor ordering remains in real DurableActuatorJournal and its original
+    # behavioral fault cases; no substitute Android stubs.
+    durable=(C/"DurableActuatorJournal.java").read_text()
+    start=durable.index("storage.replace(bytes);")
+    readback=durable.index("storage.read()",start)
+    advance=durable.index("anchor.advance(",readback)
+    assert start<readback<advance
+    protected_journal_model()
+    print("PROTECTED_JOURNAL_SOURCE_PASS ARM flags, admission, raw ownership, inhibition and durability ordering; Android runtime untested")
+
+if __name__=="__main__":protected_journal_regression()

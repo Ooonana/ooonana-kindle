@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Branding visual review
+on:
+  push:
+    branches: [team/branding-runtime]
+    paths:
+      - 'docs/ooonana/branding/art/**'
+      - 'docs/ooonana/branding/render_runtime.py'
+      - 'docs/ooonana/branding/render_review.py'
+      - '.github/workflows/branding-review.yml'
+permissions:
+  contents: read
+concurrency:
+  group: branding-visual-review
+  cancel-in-progress: true
+jobs:
+  preview:
+    name: Produce verified review PNGs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Provision renderer
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=1 update
+          sudo apt-get -o Acquire::Retries=1 install -y --no-install-recommends imagemagick fontconfig fonts-dejavu-core librsvg2-bin
+      - name: Render twice and publish bounded preview bytes in job log
+        run: python3 docs/ooonana/branding/render_review.py --output "$RUNNER_TEMP/branding-review" --log-previews
+      # No upload-artifact, workflow dispatch, system image or APK build.

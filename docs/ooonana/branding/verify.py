@@ -132,6 +132,13 @@ class Branding(unittest.TestCase):
                     f.write("\n## Branding raster conversion receipt (candidate only)\n\n```json\n"
                             + json.dumps(receipt, indent=2, sort_keys=True) + "\n```\n")
             self.assertEqual(set(receipt["files"]), {"icon.png","sleep-en.pgm","boot-preview.pgm"})
+            lock=json.loads((BRAND/"review/receipt.json").read_text())
+            self.assertEqual(receipt,lock["render"],"renderer/font/output receipt drift; review required")
+            from render_review import png_from_gray, validate_pgm, W, H
+            self.assertEqual((Path(tmp)/"icon.png").read_bytes(),(BRAND/"review/icon.png").read_bytes())
+            for runtime,preview in (("boot-preview.pgm","boot.png"),("sleep-en.pgm","sleep.png")):
+                pixels=validate_pgm((Path(tmp)/runtime).read_bytes())
+                self.assertEqual(png_from_gray(pixels,W,H),(BRAND/"review"/preview).read_bytes())
             with tempfile.TemporaryDirectory() as again:
                 repeated = render(Path(again))
                 self.assertEqual(receipt, repeated)
@@ -182,9 +189,85 @@ class Branding(unittest.TestCase):
         self.assertIsNone(ops["english-ime"]["signed_apk_sha256"])
         self.assertIsNone(ops["keyboard"]["after_sha256"])
         self.assertIsNone(ops["sleep"]["after_sha256"])
+        self.assertEqual(ops["sleep"]["before_sha256"], "d705a0bb0a95936f8177b55c9e11489550266cbbfbabd8252e9e9b0411ce8627")
+        self.assertEqual(ops["sleep"]["original_bytes"],1552273)
+        self.assertEqual(ops["keyboard"]["image_path"],"/app/PinyinIME/PinyinIME.apk")
+        self.assertEqual(ops["weread"]["apk_path"],"/priv-app/WeReadInstaller/WeReadInstaller.apk")
         self.assertEqual(ops["boot"]["status"], "preview-only")
         self.assertEqual(ops["weread"]["status"], "prepared-source-transform-only")
         self.assertTrue(all(op["gates"] for op in ops.values()))
+
+    def test_review_png_and_binary_closure(self):
+        import struct
+        from render_review import png_from_gray, decode_gray_png
+        pixels = bytes([0, 255, 17, 238, 128, 64])
+        png = png_from_gray(pixels,3,2)
+        self.assertEqual(decode_gray_png(png),(3,2,pixels))
+        with self.assertRaises((ValueError, struct.error)):
+            decode_gray_png(png[:-1])
+        closure = json.loads((BRAND/"weread-closure.json").read_text())
+        inv = json.loads((ROOT/"docs/ooonana/rom/alpha-001-binary-inventory.json").read_text())
+        self.assertEqual(closure["status"],"blocked-no-image-removal")
+        self.assertEqual(closure["alpha_raw_sha256"],inv["raw_sha256"])
+        records = {x["package"]:x for x in inv["apks"]}
+        for record in [closure["remove_candidate"],closure["launcher_dependency"],*closure["preserve"]]:
+            original=records[record["package"]]
+            for key in ("path","sha256","certificate_sha256","dex","associated_art","permissions"):
+                self.assertEqual(record[key],original[key])
+        self.assertIsNone(closure["remove_candidate"]["privapp_allowlist_sha256"])
+        self.assertTrue(closure["remove_candidate"]["preserve_target_user_package"])
+        self.assertEqual(closure["launcher_dependency"]["weread_workspace_refs"],["res/xml/default_workspace_pw3.xml"])
+
+    def test_review_receipt(self):
+        import hashlib
+        review=BRAND/"review"
+        receipt=json.loads((review/"receipt.json").read_text())
+        self.assertEqual(receipt["status"],"visual-review-only")
+        self.assertTrue(receipt["same_worker_repeat_verified"])
+        self.assertFalse(receipt["approved_for_image_edit"])
+        self.assertFalse(receipt["boot_runtime_bound"])
+        self.assertEqual(receipt["run_id"],"45918897324")
+        def sha(path):
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+        self.assertEqual(sha(BRAND/"render_runtime.py"),receipt["renderer_source_sha256"])
+        self.assertEqual(sha(BRAND/"render_review.py"),receipt["review_source_sha256"])
+        for name,entry in receipt["previews"].items():
+            self.assertEqual((review/name).stat().st_size,entry["bytes"])
+            self.assertEqual(sha(review/name),entry["sha256"])
+        for name,file in (("icon","icon.png"),("boot","boot-preview.pgm"),("sleep","sleep-en.pgm")):
+            self.assertEqual(sha(BRAND/"art"/(name+".svg")),receipt["render"]["files"][file]["source_sha256"])
+        manifest=json.loads((BRAND/"integration-manifest.json").read_text())
+        sleep=next(op for op in manifest["operations"] if op["id"]=="sleep")
+        self.assertIsNone(sleep["after_sha256"])
+        self.assertFalse(sleep["visual_approval"])
+        self.assertEqual(sleep["proposed_after_sha256"],receipt["render"]["files"]["sleep-en.pgm"]["sha256"])
+        self.assertEqual(sleep["proposed_bytes"],sleep["original_bytes"])
+
+    def test_staged_installer_english_first(self):
+        from prepare_installer_locale import prepare, other_nodes, OLD, NEW
+        source=(ROOT/"installer/screens/render_screens.py").read_text()
+        updated=prepare(source)
+        self.assertEqual(updated.replace(NEW,OLD,1),source)
+        self.assertEqual(other_nodes(source),other_nodes(updated))
+        self.assertLess(updated.index("rows.append((title_en"),updated.index("rows.append((title_zh"))
+        with self.assertRaises(ValueError):
+            prepare(source+"\n")
+
+    def test_retained_workspace_review(self):
+        from weread_workspace_plan import review_rows, PACKAGE, ACTIVITY
+        row=dict(id=1,profile=0,item_type=0,component_package=PACKAGE,
+                 component_class=ACTIVITY,restored=0)
+        rows=[row,dict(row,id=2,profile=10),dict(row,id=3,restored=1),
+              dict(row,id=4,item_type=1),dict(row,id=5,component_class=PACKAGE+".Other"),
+              dict(row,id=6,component_package="com.tencent.weread.eink"),
+              dict(row,id=7,component_package=PACKAGE+".fake"),
+              dict(row,id=8,component_package=None,component_class=None)]
+        self.assertEqual(review_rows(rows,0,"absent")["exact_stale_candidates"],[1])
+        self.assertEqual(review_rows(rows,10,"absent")["exact_stale_candidates"],[2])
+        for presence in ("present","disabled","unknown"):
+            self.assertEqual(review_rows(rows,0,presence)["exact_stale_candidates"],[])
+        with self.assertRaises(ValueError):
+            review_rows(rows+[row],0,"absent")
 
     def test_identity_and_art(self):
         identity = json.loads((BRAND / "identity.json").read_text())

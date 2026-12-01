@@ -34,15 +34,30 @@
         "com.android.inputmethod.pinyin.lib",
         "uncompressed .dat/.dict"
       ],
-      "image_path": null,
-      "before_sha256": null,
+      "image_path": "/app/PinyinIME/PinyinIME.apk",
+      "before_sha256": "ec929a6fa109fb6726a9370cb8dcd0bb6730f33adce70687f21f70decb5738aa",
       "after_sha256": null,
       "owner": "Team 2 + Team 3",
       "gates": [
-        "actual path/hash/signer/ABI/dex/odex/vdex inventory",
+        "actual signer/ART path inventory recorded; verify full compatibility before edit",
         "API27 compilation receipt",
         "compatible signer and ART closure",
         "fresh/retained data keyboard test"
+      ],
+      "certificate_sha256": [
+        "fa6ab57abbcf8ad36a28dfa663b3b0d4737591d7476a91a6b5671a772d8f8075"
+      ],
+      "associated_art": [
+        {
+          "bytes": 213472,
+          "path": "/app/PinyinIME/oat/arm/PinyinIME.odex",
+          "sha256": "93160a2a2d8d069b08756fdbd2bedf281d7049ed0ac3cbfbec3b8c6aecebef4c"
+        },
+        {
+          "bytes": 117138,
+          "path": "/app/PinyinIME/oat/arm/PinyinIME.vdex",
+          "sha256": "a30b951f48f3990e8bd7f97ca84b4bda899e7a38d5811f24075d450ab31972b9"
+        }
       ]
     },
     {
@@ -83,7 +98,7 @@
       "target": "/usr/share/pw3/sleep-en.pgm",
       "device_path": "/system/usr/share/pw3/sleep-en.pgm",
       "format": "P5 1072 1448 255",
-      "before_sha256": null,
+      "before_sha256": "d705a0bb0a95936f8177b55c9e11489550266cbbfbabd8252e9e9b0411ce8627",
       "after_sha256": null,
       "gates": [
         "final visual approval",
@@ -95,7 +110,21 @@
         "sleep-zh.pgm",
         "sleep-glyphs.pgm",
         "sleep-glyphs.txt"
-      ]
+      ],
+      "base_raw_sha256": "f84d8ad1a369e2e2478cefd4e84ad75db17cb88ccfc96fe87681c44dc8eab227",
+      "original_bytes": 1552273,
+      "original_metadata": {
+        "mode": "0644",
+        "uid": 0,
+        "gid": 0,
+        "flags": "0x80080",
+        "selinux": "u:object_r:system_file:s0",
+        "links": 1
+      },
+      "proposed_after_sha256": "484db1119f21e2a4448ada6592bd4f0e837d6d9e1b56150e4e8436376efe6607",
+      "proposed_bytes": 1552273,
+      "visual_review_receipt": "docs/ooonana/branding/review/receipt.json",
+      "visual_approval": false
     },
     {
       "id": "icon",
@@ -106,7 +135,9 @@
       "gates": [
         "HQ approval",
         "choose owning display resource and signing closure"
-      ]
+      ],
+      "proposed_sha256": "c957a38565cb97be9d88b67a79b8d665da7bd11592ac2e0278e23e5a112b3b5c",
+      "visual_review_receipt": "docs/ooonana/branding/review/receipt.json"
     },
     {
       "id": "boot",
@@ -118,7 +149,9 @@
         "coordinated installer BOOT text-block generator",
         "matching RLE geometry and installer screen",
         "regenerate and validate boot bindings"
-      ]
+      ],
+      "preview_sha256": "76bdca7540787e887fc3aa5b466f35e7e16cd02e5b33d852c90f2c4a6375ef70",
+      "visual_review_receipt": "docs/ooonana/branding/review/receipt.json"
     },
     {
       "id": "weread",
@@ -126,8 +159,11 @@
       "package": "org.readom.wereadinstaller",
       "module": "WeReadInstaller",
       "allowlist": "/etc/permissions/privapp-permissions-wereadinstaller.xml",
-      "apk_path": null,
-      "odex_vdex_paths": null,
+      "apk_path": "/priv-app/WeReadInstaller/WeReadInstaller.apk",
+      "odex_vdex_paths": [
+        "/priv-app/WeReadInstaller/oat/arm/WeReadInstaller.odex",
+        "/priv-app/WeReadInstaller/oat/arm/WeReadInstaller.vdex"
+      ],
       "launcher_source": "res/xml/default_workspace_pw3.xml",
       "launcher_config": "res/values/config.xml",
       "layout_sha256": "c7d6b08da4b41d4c7448d9b315fd791821199aca2869832ae351e35660c70343",
@@ -142,7 +178,9 @@
         "retained-data targeted stale component cleanup, never reset workspace",
         "preserve user-installed Tencent WeRead and books",
         "same-job integrity bindings"
-      ]
+      ],
+      "before_sha256": "72b170782845d12a7b92cf75f2ef6e392a6b0359c4a238194d455c8cd260cfe8",
+      "closure": "docs/ooonana/branding/weread-closure.json"
     }
   ],
   "prohibited": [

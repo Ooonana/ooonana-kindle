@@ -15,7 +15,7 @@
 
 > [!IMPORTANT]
 > **Pre-release development. No Ooonana Kindle installation package is approved or published.**
-> Phases 4 and 5 are authorized on separate branches while Phases 1–3 integration continues. Development progresses through software-ready milestones; physical Kindle testing is deferred until the integrated PW3 candidate is ready and separately authorized.
+> Independent software workstreams are prepared across Phases 4–8; current execution is limited to explicitly reviewed stages. Physical Kindle testing remains deferred until the integrated PW3 candidate is ready and separately authorized.
 
 ## Vision
 
@@ -39,11 +39,11 @@ The original Kindle operating system and recovery path must remain intact. This 
 | Root | Optional development access; production protections preserved |
 | Google services | Not included by default |
 | Future device | Paperwhite 4; Voyage and Oasis 1 also research candidates |
-| Development | GitHub only (private repository and Actions), strict $0 budget |
+| Development | GitHub only (public repository and standard hosted Actions), strict $0 budget |
 
 ## Current status
 
-**HQ evidence snapshot: 2026-11-30.** Engineering baseline: `72ed339826ffd9804d0af70475451fba2cf8421b`. All seven selected Android API 27 SDK compilation targets passed; no Ooonana release, complete source-built ROM, device installation or hardware acceptance is approved. Native-input verification is the next engineering gate. See [HQ engineering status and evidence](docs/ooonana/STATUS.md) for exact receipts, frozen draft branches, remaining work and current authorization.
+**HQ evidence snapshot: 2026-12-01.** Engineering baseline: `72ed339826ffd9804d0af70475451fba2cf8421b`. Seven selected API27 SDK targets have passed; reference-derived Alpha 001 packaging is verified. Alpha 002 artwork appearance is approved, its source contracts are in [draft PR #47](https://github.com/Ooonana/ooonana-kindle/pull/47), and corrected ordinary CI is pending acceptance. No production ROM, signing, device installation or hardware acceptance is approved. Product delivery and native reproduction are distinct tracks. See [HQ engineering status and evidence](docs/ooonana/STATUS.md) for exact evidence, current blockers and team assignments.
 
 | Workstream | Status and evidence |
 | --- | --- |
@@ -51,7 +51,7 @@ The original Kindle operating system and recovery path must remain intact. This 
 | Research | Source audits and targeted privacy, policy, storage and recovery research accepted within their stated scopes. Native enforcement and redistribution clearance remain open. |
 | Infrastructure | [Integrated CI](https://github.com/Ooonana/ooonana-kindle/actions/runs/46422076191): 57 passed, 0 failed, 21 not run; scanner 95/95. Standalone ARM unpacker [passed](https://github.com/Ooonana/ooonana-kindle/actions/runs/45842181247) independently. |
 | Baseline | [Reference image lab](https://github.com/Ooonana/ooonana-kindle/actions/runs/45840035255) and [reference control](https://github.com/Ooonana/ooonana-kindle/actions/runs/46116902963) verified; these reuse upstream Android/kernel bytes, not a complete independent source build. |
-| Offline package | [Byte-identical upstream package](https://github.com/Ooonana/ooonana-kindle/actions/runs/45842075128) and [Alpha 001 reference-derived packaging](https://github.com/Ooonana/ooonana-kindle/actions/runs/46117325045) passed; no production package retained or released. |
+| Offline package | [Byte-identical upstream package](https://github.com/Ooonana/ooonana-kindle/actions/runs/45842075128) and [Alpha 001 reference-derived packaging](https://github.com/Ooonana/ooonana-kindle/actions/runs/46117325045) passed; Alpha 002 remains source-only, with official rendering and packaging not authorized. No production package retained or released. |
 | SDK compilation | Seven accepted targets: E Ink Center, English keyboard, launcher, Reader Hub, performance endpoint, E Ink backend and platform broker. [Trial011](https://github.com/Ooonana/ooonana-kindle/actions/runs/46425267187) compiled 16 Java sources into 55 classes, with no retained artifacts. |
 | Kernel / Android platform | R0–R5 evidence gates remain open. Authentic stock inputs, port toolchain/configuration, native compilation, matching Oreo modules and target enforcement are not established. Full AOSP sync is deferred. |
 | Hardware and release | Physical PW3 acceptance, recovery, production signing, deployment, runtime tuning and release are not authorized. |
@@ -284,7 +284,7 @@ Version numbers are provisional. No Ooonana release is approved yet.
 | Version | Goal | Status |
 | --- | --- | --- |
 | v0.0.1 | Software-ready unchanged Readom-based baseline, allowing verified upstream binary reuse; hardware acceptance deferred | Reference packaging verified; hardware pending |
-| v0.1.0 Alpha | English, Ooonana branding, offline installation | Reference-derived Alpha 001 and keyboard compilation; integration pending |
+| v0.1.0 Alpha | English, Ooonana branding, offline installation | Alpha 001 reference-derived package verified; Alpha 002 design approved and source CI in progress; runtime integration pending |
 | v0.2.0 Alpha | Advanced E Ink controls | Client, backend and broker SDK compilation passed; platform/hardware pending |
 | v0.3.0 Alpha | Launcher, apps and customization | Launcher and Reader Hub compiled; integration pending |
 | v0.4.0 Beta | Performance, battery, stability and recovery | Diagnostic endpoint compiled; recovery and hardware pending |
@@ -365,10 +365,10 @@ No Ooonana physical hardware tests are confirmed as passed. The owner wants one 
 | Team | Responsibility | Current review / state |
 | --- | --- | --- |
 | HQ | Roadmap, acceptance, integration, cost and safety gates | [Issue #6](https://github.com/Ooonana/ooonana-kindle/issues/6) · [HQ engineering status and evidence](docs/ooonana/STATUS.md) |
-| Team 1 — Research & security | Provenance, permissions, kernel enforcement, privacy | [PR #16](https://github.com/Ooonana/ooonana-kindle/pull/16), [PR #41](https://github.com/Ooonana/ooonana-kindle/pull/41) · bounded native-input planning |
-| Team 2 — Build infrastructure | Hosted tooling, receipts, acquisition feasibility and packaging | [PR #46](https://github.com/Ooonana/ooonana-kindle/pull/46) merged; [PR #40](https://github.com/Ooonana/ooonana-kindle/pull/40) inactive · R0/R1 planning |
-| Team 3 — ROM engineering | Platform, boot, display transport and kernel integration | [PR #14](https://github.com/Ooonana/ooonana-kindle/pull/14), [PR #18](https://github.com/Ooonana/ooonana-kindle/pull/18), [PR #31](https://github.com/Ooonana/ooonana-kindle/pull/31) · R2/R3/R4 planning |
-| Team 4 — Branding | English localization, artwork and installer geometry | [PR #15](https://github.com/Ooonana/ooonana-kindle/pull/15), [PR #29](https://github.com/Ooonana/ooonana-kindle/pull/29) · standby |
+| Team 1 — Research & security | Provenance, permissions, kernel enforcement, privacy | [PR #16](https://github.com/Ooonana/ooonana-kindle/pull/16), [PR #41](https://github.com/Ooonana/ooonana-kindle/pull/41) · Alpha 002 source review complete; standby for operational delta |
+| Team 2 — Build infrastructure | Hosted tooling, receipts, acquisition feasibility and packaging | [PR #46](https://github.com/Ooonana/ooonana-kindle/pull/46) merged; [PR #40](https://github.com/Ooonana/ooonana-kindle/pull/40) inactive · preview provisioning feasibility delivered; standby |
+| Team 3 — ROM engineering | Platform, boot, display transport and kernel integration | [PR #14](https://github.com/Ooonana/ooonana-kindle/pull/14), [PR #18](https://github.com/Ooonana/ooonana-kindle/pull/18), [PR #31](https://github.com/Ooonana/ooonana-kindle/pull/31) frozen; [PR #47](https://github.com/Ooonana/ooonana-kindle/pull/47) corrected CI |
+| Team 4 — Branding | English localization, artwork and installer geometry | [PR #15](https://github.com/Ooonana/ooonana-kindle/pull/15), [PR #29](https://github.com/Ooonana/ooonana-kindle/pull/29) frozen; owner-selected default sleep design approved; standby |
 | Team 5 — E Ink | Client, disabled backend and canonical transport | [PR #17](https://github.com/Ooonana/ooonana-kindle/pull/17) · standby |
 | Team 6 — Launcher | Monochrome launcher and home-screen integration | [PR #24](https://github.com/Ooonana/ooonana-kindle/pull/24) · standby |
 | Team 7 — Reading and apps | Reader Hub, catalog and utilities | [PR #25](https://github.com/Ooonana/ooonana-kindle/pull/25) · standby |

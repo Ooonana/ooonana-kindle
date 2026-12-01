@@ -1,6 +1,6 @@
 # Phase 4 continuation — integration gates
 
-> **HQ checkpoint, 2026-11-30:** The separate English IME passed [trial004](https://github.com/Ooonana/ooonana-kindle/actions/runs/46153346441); its unsigned 11,276-byte APK and ephemeral signing check are not a retained or production-signed application. Original PinyinIME stays enabled. Runtime localization, WeRead removal, real sleep artwork integration and hardware behavior remain unverified. See [current HQ status](../STATUS.md).
+> **HQ checkpoint, 2026-12-01:** The separate English IME passed [trial004](https://github.com/Ooonana/ooonana-kindle/actions/runs/46153346441); its unsigned 11,276-byte APK and ephemeral signing check are not a retained or production-signed application. Original PinyinIME stays enabled. The owner-approved replacement sleep-screen appearance is frozen; official raster bytes, rights, notices and image-edit authorization are still pending. Alpha 002 is a core branding-only milestone; optional keyboard signing and user-mediated installation are separate. Runtime localization, WeRead removal and hardware behavior remain unverified. See [current HQ status](../STATUS.md).
 
 HQ accepted English-first configuration and retained Chinese; provisional approval of art only. Prior PR #7 CI run 45844800203: 53 passed, 0 failed, 21 not run here, REUSE and scope passed. No new release or hardware test.
 

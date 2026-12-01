@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Next ROM candidate intake — separate from accepted Alpha 001
 
+> **HQ checkpoint, 2026-11-30:** English keyboard, E Ink Center, launcher, Reader Hub and performance endpoint have actual accepted SDK compilation receipts; backend and broker compile-only receipts also passed. No retained production APK, approved stable signer, actual Android integration, ART migration, image intake or device acceptance follows. The empty approval list and fail-closed intake gates remain intentional. The earlier 'not delivered' statements describe their historical checkpoint. See [current HQ status](../STATUS.md).
+
 Branch team/phase4-rom-next is stacked on PR #8 head 9fa512ab40dffbb7fb2d8881067ff4ae8ed8e3ab; no change to Alpha 001 manifest/editor. HQ must approve all integration. Team 4 exact original commit e8573e1ca8bccb236f24366de7a63e08be32ce04 is an ancestor of current branding branch (connector compare confirmed). Resolve packaging ancestry by HQ-reviewed merge commit preserving #7 history, then #8/#9; do not squash away original commit or replace it with new hash. Team 2 must retain full checkout and git merge-base --is-ancestor e8573e1ca8bccb236f24366de7a63e08be32ce04 HEAD. No unauthorized merge. Manual control then Alpha 001 pipeline remains quota-gated.
 
 ## Compatibility check

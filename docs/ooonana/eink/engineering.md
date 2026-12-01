@@ -2,6 +2,8 @@
      SPDX-License-Identifier: Apache-2.0 -->
 # E Ink engineering contract — Phase 5 draft
 
+> **HQ checkpoint, 2026-11-30:** E Ink Center [trial003](https://github.com/Ooonana/ooonana-kindle/actions/runs/46152594895), backend [trial009](https://github.com/Ooonana/ooonana-kindle/actions/runs/46336828125) and broker [trial011](https://github.com/Ooonana/ooonana-kindle/actions/runs/46425267187) passed actual SDK compilation. Canonical v2 host interoperability and exact protected-journal checks passed. Earlier property-writer and transport design passages are historical or proposed; they do not authorize property writes, deployment, automatic refresh or user-device tests. Actual matching platform/HAL and kernel policy, authenticated ownership, independent durable anchor, suspend and hardware validation remain open. See [current HQ status](../STATUS.md).
+
 ## Source evidence
 Project base 3e9739749e2f819d574745f9e37a6fe916c1bb17; Readom main 1ff87b990ee4fbd4f5606364b552996f0c27d910. Identical blobs checked in both repos: framebuffer.cpp 27c6c3e17e6fd8194be29516a5ed5de03998b8ab, Panel.h 081d489571e0f0d6d69491777f9795fa3fb47792, Panel.cpp 5cda15b39d3fcce7d1b88441d1b90d4d271e9519, tools/ghosting-ab.sh 1f71d64f90c6dbd9b437a91c8564440919de25de, property_contexts cf79b92a777891e38b02a78ea9af75185358830d, lights.c 347507ac0c79fc2f79d51d5e3af1a1d789db47db. Source only; no equivalence to v0.1.0 binaries established.
 

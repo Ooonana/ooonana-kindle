@@ -1,5 +1,7 @@
 # 可选 ARM64 主机 Clang
 
+> **Ooonana HQ（2026-11-30）：** ARM64 主机加速方案为上游参考。Ooonana 当前使用标准 GitHub 托管工作机；未授权此处的工具链构建或替换，也未完成实际 Oreo 平台编译。参见 [当前工程状态](../../docs/ooonana/STATUS.md)。
+
 本项目的 Linux 构建机是 ARM64，AOSP 8.1 随附的主机工具是 x86。这个可选加速方案从原工具链 `repo.prop` 所指向的 LLVM/Clang 提交编译 ARM64 主机程序，减少逐条编译命令的 x86 模拟开销。Android 仍按原参数生成 ARM32 代码；用于构建其他工具的 i386/x86_64 目标也保留。
 
 ## 版本与替换范围

@@ -2,6 +2,8 @@
      SPDX-License-Identifier: Apache-2.0 -->
 # E Ink production authorization — independent research
 
+> **HQ checkpoint, 2026-11-30:** Accepted SDK compile-only receipts do not grant production authority. Earlier policy alternatives remain research inputs; PRs #16 and #41 are frozen. Target enforcing policy, exact kernel enforcement, protected namespace, authenticated exclusive writer, independent anchor, recovery and storage isolation remain required. See [current HQ status](../../STATUS.md).
+
 HQ #5/#6, main 3849c8b3dbcf27a222054ad32f6af05b99111920; Team 5 service reviewed at 5439c35ac5132809de2aad782f711d0d858a87db; Team 2 extractor at 34a09ccd82768cd95c7dfbd52a3b4866349c0755. No functional ROM or APK edits. Keep Phase 4 milestone unchanged.
 
 ## Exact release inspection

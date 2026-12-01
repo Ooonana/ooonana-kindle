@@ -1,5 +1,7 @@
 # Changelog
 
+> **Ooonana scope (2026-11-30):** The release records below are preserved from Readom, not releases of Ooonana Kindle. Ooonana's seven selected API27 SDK compilation targets passed; no complete Ooonana ROM, physical acceptance, production signing or release is approved. See [HQ engineering status and evidence](docs/ooonana/STATUS.md).
+
 What changed in each release, and **how far it was verified on the device**. Everything here was run
 on that one Kindle Paperwhite 3; anything that was not says so plainly rather than being glossed
 over. This file is the repository's own record — the website's changelog and the GitHub Release

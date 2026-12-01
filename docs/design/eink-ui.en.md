@@ -1,5 +1,7 @@
 # E-paper interface rules
 
+> **Readom upstream reference (Ooonana HQ, 2026-11-30):** Historical design, builds and device measurements in this document belong to the imported Readom project, not independent Ooonana acceptance. The UI rules are useful design inputs, not evidence that the launcher, SystemUI or display modes work on Ooonana. See [Ooonana engineering status](../ooonana/STATUS.md).
+
 These apply to every interface this project controls the look of: the framework's default theme (dialogs, popup menus, toasts -- which a third-party application without a theme of its own also gets), the system interface (SystemUI), Settings, and the home screen (Launcher3).
 
 What the PW3 is: a 6-inch Carta e-paper panel, 1072x1448, 300 ppi, 16 grey levels; no GPU, so the system interface is drawn in software; density 1.875 (1 dp = 1.875 px = 0.159 mm).

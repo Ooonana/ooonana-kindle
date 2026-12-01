@@ -1,5 +1,7 @@
 # 启动链
 
+> **Ooonana HQ（2026-11-30）：** 下文为 Readom 启动链参考；Ooonana 尚未在真实 PW3 上验证启动或返回原厂系统。原生内核与精确交接足迹仍待验证。参见 [当前工程状态](../docs/ooonana/STATUS.md)。
+
 从「在 Kindle 书库里点一下」到「Android 的 init 跑起来」之间的全部代码。
 这一整块是 **GPL-2.0-only**（见 [THIRD_PARTY.md](../THIRD_PARTY.md)）：交接模块是内核模块，
 其余程序和它一起分发。

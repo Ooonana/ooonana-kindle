@@ -1,5 +1,7 @@
 # Contributing
 
+> **Current Ooonana build policy (2026-11-30):** The macOS/Lima environment, build-VM instructions and hardware results below are inherited Readom reference material, not an authorized local build route. All Ooonana development, builds and verification use the repository and standard GitHub-hosted Actions only. Strict $0; no paid or external workers, local compilation, automatic retry, unapproved manual dispatch or device operation. The owner separately confirms free usage and HQ approves exact input/commit scope. Preserve frozen draft heads and do not merge without HQ acceptance. The seven SDK compile targets passed; native acquisition and platform compilation require distinct approval. See [HQ engineering status and evidence](docs/ooonana/STATUS.md).
+
 This file is for people changing the code. To put the system on a Kindle, read
 `docs/install.en.md`. Anything about security -- signing keys, the guarantee
 that no partition is written, private data -- is in `SECURITY.en.md`.

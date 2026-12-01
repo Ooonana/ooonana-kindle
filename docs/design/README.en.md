@@ -1,5 +1,7 @@
 # Design records
 
+> **Readom upstream reference (Ooonana HQ, 2026-11-30):** Historical design, builds and device measurements in this document belong to the imported Readom project, not independent Ooonana acceptance. See [Ooonana engineering status](../ooonana/STATUS.md).
+
 Each one answers a question, and they are divided by who arrives with which question. Somebody installing the system needs only `docs/install.en.md`; these are for somebody changing it.
 
 | Document | What it answers | When to read it |

@@ -1,5 +1,7 @@
 # Which patches have been run on the device
 
+> **Ooonana scope (2026-11-30):** Device verification below is the preserved Readom record, not new Ooonana physical evidence. Keep patch-series history and source pins intact; actual target kernel/platform build and device acceptance remain pending. See [HQ status](../docs/ooonana/STATUS.md).
+
 A patch header is written when the patch is, and this series is append-only
 (`tools/apply-patch-series.py` records each file's SHA256), so a header cannot be
 corrected afterwards: what a patch says about itself is what was known the day it

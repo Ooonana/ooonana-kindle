@@ -1,5 +1,7 @@
 # Porting to other Kindle models
 
+> **Readom upstream reference (Ooonana HQ, 2026-11-30):** Historical design, builds and device measurements in this document belong to the imported Readom project, not independent Ooonana acceptance. PW3 is the sole Ooonana development target; other models remain deferred research. See [Ooonana engineering status](../ooonana/STATUS.md).
+
 This document answers one question: **what has to be done to move this Android to another Kindle, and what is already there.**
 It comes from an inventory of this repository (the patch counts are a recount of the patch directories on 2026-11-04) and from measurements on each model's stock source release (2026-10-20 to 10-23), not from imagining. **Not one line of it has run on a second machine**: this document exists to get the amount of work and the boundaries right, not to claim support.
 

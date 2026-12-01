@@ -1,5 +1,7 @@
 # Phase 4 — English-first branding
 
+> **HQ checkpoint, 2026-12-01:** Alpha 001 reference-derived packaging and English keyboard SDK compilation are accepted. The owner approved the replacement default sleep design after a non-production 1072 × 1448 visual preview; the [exact SVG](https://github.com/Ooonana/ooonana-kindle/blob/f829952ed2f7439603c7d4fc01697bfec5c299f4/docs/ooonana/branding/alpha-002/owner-sleep.svg) is frozen. Do not reuse historical PR #15 PGM or PNG hashes as the new runtime output. Official production rendering, runtime output identity, rights and notice review, and image-edit authorization remain pending. Preserve Chinese sleep artwork, existing wake/status behavior and PinyinIME; PRs #15 and #29 remain frozen. User-customizable sleep screens are a later Phase 6 goal, not a current feature. See [current HQ status](../STATUS.md).
+
 Status: source-level candidate; NOT an integrated ROM or device-tested release. HQ issue #6 governs this work. Base: 7a0c7a33f70d6a3e961f60b259d7650e9b29c164. Upstream main inspected: hbyxabc/readom at 1ff87b990ee4fbd4f5606364b552996f0c27d910 (tree b62d0878d84a6824626f1acbb00ab315d176a5b3, 1151 entries, not truncated). Exact contents below were inspected in the private baseline, not assumed to match any particular release APK.
 
 ## Implemented source changes

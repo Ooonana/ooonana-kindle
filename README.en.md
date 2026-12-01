@@ -15,7 +15,7 @@
 
 > [!IMPORTANT]
 > **Pre-release development. No Ooonana Kindle installation package is approved or published.**
-> Phases 4 and 5 are authorized on separate branches while Phases 1–3 integration continues. Development progresses through software-ready milestones; physical Kindle testing is deferred until the integrated PW3 candidate is ready and separately authorized.
+> Independent software workstreams are prepared across Phases 4–8; current execution is limited to explicitly reviewed stages. Physical Kindle testing remains deferred until the integrated PW3 candidate is ready and separately authorized.
 
 ## Vision
 
@@ -39,28 +39,28 @@ The original Kindle operating system and recovery path must remain intact. This 
 | Root | Optional development access; production protections preserved |
 | Google services | Not included by default |
 | Future device | Paperwhite 4; Voyage and Oasis 1 also research candidates |
-| Development | GitHub only (private repository and Actions), strict $0 budget |
+| Development | GitHub only (public repository and standard hosted Actions), strict $0 budget |
 
 ## Current status
 
-**HQ snapshot: 2026-11-27.** Phase 1 research PR #2 is merged; Phase 2 and 3 PRs #4 and #1 await integration review. Phase 4 branding and engineering branches are active. Phase 5 parallel development is authorized.
+**HQ evidence snapshot: 2026-12-01.** Current main: `0ed46f22c7c636cdb510bbb463692cbcaa90f9f5`. Seven selected API27 SDK targets have passed; reference-derived Alpha 001 packaging is verified. Alpha 002 artwork appearance is approved, [PR #47](https://github.com/Ooonana/ooonana-kindle/pull/47) source contracts are merged after successful ordinary host and ROM CI, and the [post-merge integrated check](https://github.com/Ooonana/ooonana-kindle/actions/runs/46647098739/job/142641116869) passed (59 suites passed, 0 failed, 21 environment-dependent suites not run). Official preview remains disabled; no production ROM, signing, device installation or hardware acceptance is approved. Product delivery and native reproduction are distinct tracks. See [HQ engineering status and evidence](docs/ooonana/STATUS.md) for exact evidence, current blockers and team assignments.
 
 | Workstream | Status and evidence |
 | --- | --- |
-| Foundation | Private repository verified; [diagnostics](https://github.com/Ooonana/ooonana-kindle/actions/runs/45836504770) and [initial host CI](https://github.com/Ooonana/ooonana-kindle/actions/runs/45836504738) passed |
-| Research | Initial inventory of 955 tracked files; targeted baseline, storage and security audit submitted; Team 1 reports 9/9 metadata checks and 9/9 negative tests passed; standalone CLI CI and comprehensive security review pending |
-| Infrastructure | [Static checks](https://github.com/Ooonana/ooonana-kindle/actions/runs/45840284646) and [host tests](https://github.com/Ooonana/ooonana-kindle/actions/runs/45840284571) passed; 52 host suites passed, 21 skipped in reported baseline; [standalone ARM unpacker CI](https://github.com/Ooonana/ooonana-kindle/actions/runs/45842181247) passed: independently compiled ARM unpacker, 13/13 tests, QEMU decompression of the reference image and read-only ext4 check |
-| Baseline | [Reference bytes and image lab CI](https://github.com/Ooonana/ooonana-kindle/actions/runs/45840035255) passed: upstream installer and system SHA-256, 512 MiB ext4 image, Android 8.1/API 27/user build; disposable image mutation passed (not installable) |
-| Offline package | Deterministic byte-identical upstream packaging implemented on Team 3 branch; [package CI](https://github.com/Ooonana/ooonana-kindle/actions/runs/45842075128) passed: deterministic 198,662,244-byte archive, SHA-256 `6dee173f841b5542a023b65b7d211ffbcd27de7cefd228a8594c829de7141077`; not retained or released |
-| Kernel / complete AOSP | Independent kernel build blocked by exact historical compiler archive and quota approval; full AOSP deferred |
-| Hardware | No independent Ooonana installation or boot verified |
-| Branding / localization / E Ink | Planned for later phases; not authorized now |
+| Foundation | Repository and hosted CI established. GitHub reports this repository as public at this snapshot; do not publish private device data or credentials. |
+| Research | Source audits and targeted privacy, policy, storage and recovery research accepted within their stated scopes. Native enforcement and redistribution clearance remain open. |
+| Infrastructure | [Integrated CI](https://github.com/Ooonana/ooonana-kindle/actions/runs/46422076191): 57 passed, 0 failed, 21 not run; scanner 95/95. Standalone ARM unpacker [passed](https://github.com/Ooonana/ooonana-kindle/actions/runs/45842181247) independently. |
+| Baseline | [Reference image lab](https://github.com/Ooonana/ooonana-kindle/actions/runs/45840035255) and [reference control](https://github.com/Ooonana/ooonana-kindle/actions/runs/46116902963) verified; these reuse upstream Android/kernel bytes, not a complete independent source build. |
+| Offline package | [Byte-identical upstream package](https://github.com/Ooonana/ooonana-kindle/actions/runs/45842075128) and [Alpha 001 reference-derived packaging](https://github.com/Ooonana/ooonana-kindle/actions/runs/46117325045) passed; Alpha 002 remains source-only, with official rendering and packaging not authorized. No production package retained or released. |
+| SDK compilation | Seven accepted targets: E Ink Center, English keyboard, launcher, Reader Hub, performance endpoint, E Ink backend and platform broker. [Trial011](https://github.com/Ooonana/ooonana-kindle/actions/runs/46425267187) compiled 16 Java sources into 55 classes, with no retained artifacts. |
+| Kernel / Android platform | R0–R5 evidence gates remain open. Authentic stock inputs, port toolchain/configuration, native compilation, matching Oreo modules and target enforcement are not established. Full AOSP sync is deferred. |
+| Hardware and release | Physical PW3 acceptance, recovery, production signing, deployment, runtime tuning and release are not authorized. |
 
-Latest team delivery links: [Team 1 audit](https://github.com/Ooonana/ooonana-kindle/commit/15e8af5fb72cf45ac2aa66b5f63b104d3cb11909), [Team 2 standalone ARM unpacker infrastructure](https://github.com/Ooonana/ooonana-kindle/commit/a47ed10d7cdc9ce210fd46e7f63974351b75b9d7), [Team 3 reference packager](https://github.com/Ooonana/ooonana-kindle/commit/26651c091cd5c08c658149d0d0b26877cd0b38e0).
+Historical evidence remains in the original commits and engineering records. Current decisions are tracked in [HQ issue #6](https://github.com/Ooonana/ooonana-kindle/issues/6) and [security issue #5](https://github.com/Ooonana/ooonana-kindle/issues/5).
 
 ### Zero-budget build strategy
 
-Our measured standard private GitHub runner has 2 vCPU, 7.7 GiB RAM and roughly 13 GiB free storage before cleanup. Upstream allocates 160 GiB to its build VM; that is not a measured minimum. Full AOSP compilation is not yet feasible on our verified resources.
+Our earlier measured standard GitHub-hosted runner has 2 vCPU, 7.7 GiB RAM and roughly 13 GiB free storage before cleanup. Upstream allocates 160 GiB to its build VM; that is not a measured minimum. Full AOSP compilation is not yet demonstrated feasible on our verified resources. Actual billing and current runner capacity require independent confirmation before discretionary work.
 
 1. Pin Readom v0.1.0 reference assets and verify the exact bytes.
 2. Compile the kernel, ARM unpacker and other components independently where possible.
@@ -99,12 +99,12 @@ The inherited design reads device-specific proprietary waveform/calibration data
 
 ## Development roadmap
 
-The original eleven-phase roadmap remains authoritative. A checked item denotes a verified milestone, not merely work written. Unchecked items may have partial implementations or research already submitted. Detailed task breakdowns are planning targets. HQ has authorized Phase 4 and Phase 5 development in parallel on isolated branches; release integration still follows the original milestone order. Subsequent phases require HQ approval. Automated checks and safety/integrity design gates remain active throughout. Physical tests remain unchecked until actually performed.
+The original eleven-phase roadmap remains authoritative. A checked item denotes a verified milestone, not merely work written. Unchecked items may have partial implementations or research already submitted. Detailed task breakdowns are planning targets. HQ authorized isolated software workstreams across Phases 4–8. The seven selected SDK compile targets are accepted, but release integration still follows the original milestone order and requires separate HQ approval. Automated checks and safety/integrity design gates remain active throughout. Physical tests remain unchecked until actually performed.
 
 <details open>
 <summary><strong>Phase 0 — Project foundation</strong> — Mostly complete</summary>
 
-- [x] Create private GitHub repository
+- [x] Establish GitHub repository (initially private; currently public)
 - [x] Import Readom with upstream history
 - [x] Verify GitHub connector permissions
 - [x] Create cloud diagnostic workflow
@@ -137,10 +137,10 @@ The original eleven-phase roadmap remains authoritative. A checked item denotes 
 - [ ] Optimize AOSP synchronization and measure disk reclamation
 - [ ] Verify kernel build workflow
 - [ ] Establish Android system build workflow (full build deferred)
-- [ ] Establish application build workflow
+- [x] Establish application build workflow (seven selected SDK targets compiled; platform integration pending)
 - [ ] Verify installer and unpacker build workflow (standalone ARM unpacker passed; complete installer build pending)
 - [ ] Validate caching and artifact reuse
-- [ ] Implement private offline release packaging and provenance
+- [ ] Implement verified offline release packaging and provenance
 - [ ] Establish independent release signing keys securely
 - [ ] Verify complete cloud-only source build (long-term)
 
@@ -259,7 +259,7 @@ The original eleven-phase roadmap remains authoritative. A checked item denotes 
 <summary><strong>Phase 10 — Releases and maintenance</strong> — Ongoing</summary>
 
 - [ ] Establish release tags, changelogs and version policy
-- [ ] Publish verified private artifacts and checksums
+- [ ] Publish approved artifacts and checksums after privacy and licensing clearance
 - [ ] Preserve source, licensing and corresponding-source obligations
 - [ ] Document supported devices, known issues and installation
 - [ ] Maintain regression tests and CI
@@ -269,13 +269,13 @@ The original eleven-phase roadmap remains authoritative. A checked item denotes 
 
 </details>
 
-### E Ink Center (future)
+### E Ink Center (compiled candidates; runtime pending)
 
-Phase 5 will build upon Readom's existing `debug.pw3.epdc.*` runtime display properties. Quality/balanced/fast profiles, A2 where eligible, contrast, dithering, frontlight, ghosting management and per-app settings are goals. Authorized USB ADB is a promising testing method, but production shell/app permissions and compositor-coordinated full refresh still require verification. Maintain SELinux and USB authentication. See [active issue #5](https://github.com/Ooonana/ooonana-kindle/issues/5).
+Phase 5 is based on Readom's existing `debug.pw3.epdc.*` runtime display properties. Quality/balanced/fast profiles, eligible A2, contrast, dithering, frontlight, ghosting management and per-app settings remain hardware acceptance goals. Client, backend and broker SDK compilation passed; the backend and production authority remain disabled. Authorized USB ADB is a promising testing method, but production shell/app permissions and compositor-coordinated full refresh still require verification. Maintain SELinux and USB authentication. See [active issue #5](https://github.com/Ooonana/ooonana-kindle/issues/5).
 
 ### Development and testing gates
 
-**Owner direction (2026-11-26): GitHub-only development and deferred physical testing.** All development, compilation, automated verification, integration and packaging must use the private repository and GitHub Actions within the included $0 budget. No Local Coder, local compilation or external cloud workers. Preserve the original release sequence; HQ may authorize independent software workstreams in parallel without physical testing; preserve separate reproducible milestone candidates and run automated tests throughout. Physical Kindle installation, boot, display, power, recovery and migration tests are deferred until the integrated initial PW3 feature set and test packages are ready, and require separate owner authorization. No hardware-dependent claim, stable release or device compatibility approval before actual acceptance. Investigate hardware-dependent unknowns now; report any blockers that cannot be resolved without a device or a full source build. Do not bypass integrity or security checks. Full AOSP reproduction remains a long-term objective subject to resource feasibility. Issue #5 is now active for Team 5, separate from Phase 4 (#6). Keep Phase 9 other models as a separate future track, subject to access to hardware.
+**Owner direction (2026-11-26): GitHub-only development and deferred physical testing.** All development, compilation, automated verification, integration and packaging must use the repository and standard GitHub-hosted Actions within the included $0 budget. No Local Coder, local compilation or external cloud workers. Preserve the original release sequence; HQ may authorize independent software workstreams in parallel without physical testing; preserve separate reproducible milestone candidates and run automated tests throughout. Physical Kindle installation, boot, display, power, recovery and migration tests are deferred until the integrated initial PW3 feature set and test packages are ready, and require separate owner authorization. No hardware-dependent claim, stable release or device compatibility approval before actual acceptance. Investigate hardware-dependent unknowns now; report any blockers that cannot be resolved without a device or a full source build. Do not bypass integrity or security checks. Full AOSP reproduction remains a long-term objective subject to resource feasibility. Issue #5 is now active for Team 5, separate from Phase 4 (#6). Keep Phase 9 other models as a separate future track, subject to access to hardware.
 
 ## Release plan
 
@@ -283,11 +283,11 @@ Version numbers are provisional. No Ooonana release is approved yet.
 
 | Version | Goal | Status |
 | --- | --- | --- |
-| v0.0.1 | Software-ready unchanged Readom-based baseline, allowing verified upstream binary reuse; hardware acceptance deferred | In progress |
-| v0.1.0 Alpha | English, Ooonana branding, offline installation | Planned |
-| v0.2.0 Alpha | Advanced E Ink controls | Planned |
-| v0.3.0 Alpha | Launcher, apps and customization | Planned |
-| v0.4.0 Beta | Performance, battery, stability and recovery | Planned |
+| v0.0.1 | Software-ready unchanged Readom-based baseline, allowing verified upstream binary reuse; hardware acceptance deferred | Reference packaging verified; hardware pending |
+| v0.1.0 Alpha | English, Ooonana branding, offline installation | Alpha 001 reference-derived package verified; Alpha 002 source merged after ordinary CI, official rendering and packaging pending |
+| v0.2.0 Alpha | Advanced E Ink controls | Client, backend and broker SDK compilation passed; platform/hardware pending |
+| v0.3.0 Alpha | Launcher, apps and customization | Launcher and Reader Hub compiled; integration pending |
+| v0.4.0 Beta | Performance, battery, stability and recovery | Diagnostic endpoint compiled; recovery and hardware pending |
 | v1.0.0 | First stable PW3 release | Planned |
 | v1.x | Additional Kindle models, including future PW4 work | Planned |
 
@@ -329,7 +329,7 @@ The two original installation files total 198,660,161 bytes (about 199 MB). Pres
 - `ooonana-kindle-system-v0.1.0.img.zst` — matching compressed system.
 - `SHA256SUMS`, release notes, provenance and licensing materials.
 
-These names are proposed, not existing assets. Private GitHub releases require authentication; offline installation is the default. Never embed GitHub tokens in the launcher.
+These names are proposed, not existing assets. No Ooonana release has been approved. Any future artifact delivery must pass owner, privacy and licensing review; offline installation is the default. Never embed GitHub tokens in the launcher.
 
 Once an approved matching package exists, verify checksums, copy launcher and payload to the Kindle's `documents/` folder, safely eject and unplug, launch from the library, allow verification/extraction to complete, and start Android. Upstream reports approximately 15–18 minutes for initial installation, 3 minutes for starting Android and 5 minutes for updates. Ooonana has not measured these.
 
@@ -362,21 +362,26 @@ No Ooonana physical hardware tests are confirmed as passed. The owner wants one 
 
 ## Development teams
 
-| Team | Responsibility | Branch / review |
+| Team | Responsibility | Current review / state |
 | --- | --- | --- |
-| HQ | Roadmap, coordination, review, acceptance, integration | main · [HQ issue #3](https://github.com/Ooonana/ooonana-kindle/issues/3) |
-| Team 1 — Research | Source audit, dependencies, baseline safety, hardware/security research | [team/source-audit](https://github.com/Ooonana/ooonana-kindle/tree/team/source-audit) · [docs](https://github.com/Ooonana/ooonana-kindle/tree/team/source-audit/docs/ooonana/research) · [PR #2](https://github.com/Ooonana/ooonana-kindle/pull/2) |
-| Team 2 — Infrastructure | Pinned build tools, bounded CI, component compilation, packaging | [team/cloud-build](https://github.com/Ooonana/ooonana-kindle/tree/team/cloud-build) · [docs](https://github.com/Ooonana/ooonana-kindle/tree/team/cloud-build/docs/ooonana/infrastructure) · [PR #4](https://github.com/Ooonana/ooonana-kindle/pull/4) |
-| Team 3 — Engineering | Reference package, verification, hardware acceptance; later localization/features | [team/baseline](https://github.com/Ooonana/ooonana-kindle/tree/team/baseline) · [docs](https://github.com/Ooonana/ooonana-kindle/tree/team/baseline/docs/ooonana/baseline) · [PR #1](https://github.com/Ooonana/ooonana-kindle/pull/1) |
-| Team 4 — Branding | English localization, artwork and product identity | [team/branding](https://github.com/Ooonana/ooonana-kindle/tree/team/branding) · [PR #7](https://github.com/Ooonana/ooonana-kindle/pull/7) |
-| Team 5 — E Ink | Standalone control app and display policy; separate Phase 5 track | Proposed branch team/eink · [issue #5](https://github.com/Ooonana/ooonana-kindle/issues/5) |
+| HQ | Roadmap, acceptance, integration, cost and safety gates | [Issue #6](https://github.com/Ooonana/ooonana-kindle/issues/6) · [HQ engineering status and evidence](docs/ooonana/STATUS.md) |
+| Team 1 — Research & security | Provenance, permissions, kernel enforcement, privacy | [PR #16](https://github.com/Ooonana/ooonana-kindle/pull/16), [PR #41](https://github.com/Ooonana/ooonana-kindle/pull/41) · Alpha 002 source review complete; standby for operational delta |
+| Team 2 — Build infrastructure | Hosted tooling, receipts, acquisition feasibility and packaging | [PR #46](https://github.com/Ooonana/ooonana-kindle/pull/46) merged; [PR #40](https://github.com/Ooonana/ooonana-kindle/pull/40) inactive · preview provisioning feasibility delivered; standby |
+| Team 3 — ROM engineering | Platform, boot, display transport and kernel integration | [PR #14](https://github.com/Ooonana/ooonana-kindle/pull/14), [PR #18](https://github.com/Ooonana/ooonana-kindle/pull/18), [PR #31](https://github.com/Ooonana/ooonana-kindle/pull/31) frozen; [PR #47](https://github.com/Ooonana/ooonana-kindle/pull/47) merged; integrated CI passed |
+| Team 4 — Branding | English localization, artwork and installer geometry | [PR #15](https://github.com/Ooonana/ooonana-kindle/pull/15), [PR #29](https://github.com/Ooonana/ooonana-kindle/pull/29) frozen; owner-selected default sleep design approved; standby |
+| Team 5 — E Ink | Client, disabled backend and canonical transport | [PR #17](https://github.com/Ooonana/ooonana-kindle/pull/17) · standby |
+| Team 6 — Launcher | Monochrome launcher and home-screen integration | [PR #24](https://github.com/Ooonana/ooonana-kindle/pull/24) · standby |
+| Team 7 — Reading and apps | Reader Hub, catalog and utilities | [PR #25](https://github.com/Ooonana/ooonana-kindle/pull/25) · standby |
+| Team 8 — Performance | Diagnostics, evidence integrity and reversible tuning plans | [PR #27](https://github.com/Ooonana/ooonana-kindle/pull/27) · standby, tuning disabled |
+| Team 9 — Installer & recovery | Offline validation, migration and recovery | [PR #26](https://github.com/Ooonana/ooonana-kindle/pull/26) · standby |
+| Team 10 — Portability | Research on other Kindle models | [PR #28](https://github.com/Ooonana/ooonana-kindle/pull/28) · deferred; PW3 only |
 
-Current instructions: [baseline #3](https://github.com/Ooonana/ooonana-kindle/issues/3), [Phase 4 #6](https://github.com/Ooonana/ooonana-kindle/issues/6), [Phase 5 #5](https://github.com/Ooonana/ooonana-kindle/issues/5).
+Current instructions: [baseline #3](https://github.com/Ooonana/ooonana-kindle/issues/3), [HQ #6](https://github.com/Ooonana/ooonana-kindle/issues/6), [security/E Ink #5](https://github.com/Ooonana/ooonana-kindle/issues/5). All existing draft heads remain frozen. SDK completion does not authorize native acquisition or production integration.
 
 ### Development rules
 
 - Strict $0 budget. No paid resources, payment methods or assumed student benefits.
-- Keep repository private. All development and compilation use GitHub and GitHub Actions only. No external workers, Local Coder or local compilation. The owner may separately authorize final physical testing and package transfer.
+- Repository visibility is controlled by the owner; treat tracked content and CI logs as public. All development and compilation use GitHub and GitHub Actions only. No external workers, Local Coder or local compilation. The owner may separately authorize final physical testing and package transfer.
 - Expensive builds require explicit authorization and confirmed spending protection. Minimize redundant CI and artifact storage.
 - Separate branches, no unauthorized team merges to main.
 - Preserve baseline behavior until software acceptance; follow the phase order. Retain distinct versioned candidates and evidence. Hardware acceptance remains a separate final gate.
@@ -402,9 +407,9 @@ Imported upstream revision: `1ff87b990ee4fbd4f5606364b552996f0c27d910`. Referenc
 
 ## License and credits
 
-Ooonana Kindle is a derivative of Readom by [hbyxabc](https://github.com/hbyxabc) and contributors. Full credit to the Readom, AOSP, Linux, EinkBro, Chromium, KindleModding and other upstream communities. The original Readom documentation and history are retained, and existing branding/artwork remains upstream material until the dedicated branding phase.
+Ooonana Kindle is a derivative of Readom by [hbyxabc](https://github.com/hbyxabc) and contributors. Full credit to the Readom, AOSP, Linux, EinkBro, Chromium, KindleModding and other upstream communities. The original Readom documentation and history are retained, and inherited branding/artwork remains upstream material; new Ooonana assets have separate review and integration gates.
 
-Project code and documentation generally use Apache-2.0; Linux kernel, kernel patches and much of the boot chain use GPL-2.0-only. Individual files and third-party components retain their respective licenses. Consult [LICENSE](LICENSE), [LICENSES/](LICENSES/), [REUSE.toml](REUSE.toml) and [THIRD_PARTY.md](THIRD_PARTY.md) for authoritative per-file information and obligations. Keep required notices and corresponding source with distributions. A private repository does not remove licensing responsibilities.
+Project code and documentation generally use Apache-2.0; Linux kernel, kernel patches and much of the boot chain use GPL-2.0-only. Individual files and third-party components retain their respective licenses. Consult [LICENSE](LICENSE), [LICENSES/](LICENSES/), [REUSE.toml](REUSE.toml) and [THIRD_PARTY.md](THIRD_PARTY.md) for authoritative per-file information and obligations. Keep required notices and corresponding source with distributions. Repository visibility does not remove licensing responsibilities.
 
 Android 8.1 and Linux 3.0.35 are legacy software. Existing security backports do not establish modern security support. This project is experimental and unaffiliated with Amazon, Google or Tencent.
 <!-- English-first project: README.en.md mirrors README.md. Keep both in sync; original Readom READMEs are linked in Resources and preserved in Git history. -->

@@ -1,5 +1,7 @@
 # Android 下的 USB 文件传输（MTP）：调研与方案
 
+> **Readom 上游参考（Ooonana HQ，2026-11-30）：** 本文中的历史设计、构建与真机实测均指导入的 Readom 项目，不代表 Ooonana 独立验收。 Ooonana 的实际 USB/MTP、ADB 认证及目标强制执行策略仍未验证。 参见 [Ooonana 工程状态](../ooonana/STATUS.md)。
+
 Android 侧的 USB 文件传输（MTP）和 adb 是怎么接到 PW3 的 Linux 内核 3.0 上的：需求、调研结论、内核与用户空间的方案、上机要验的项目，以及开发中遇到的三个问题。2026-10-15 调研，2026-10-16 实现。
 
 ## 要什么

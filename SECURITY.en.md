@@ -1,5 +1,7 @@
 # Security
 
+> **Ooonana scope (2026-11-30):** The device guarantees and release behavior below describe the inherited Readom design. They remain Ooonana safety requirements, not independently verified Ooonana runtime guarantees. No Ooonana device deployment, partition write, production signer, recovery activation or runtime tuning is authorized. Public scanner and REUSE success do not establish private denylist verification, full redistribution clearance, target SELinux enforcement or exclusive actuator ownership. See [HQ engineering status and evidence](docs/ooonana/STATUS.md).
+
 ## Reporting
 
 Open a GitHub issue. If what you found could be used to read or destroy data

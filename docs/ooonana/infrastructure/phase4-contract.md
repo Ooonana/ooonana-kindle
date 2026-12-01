@@ -2,6 +2,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Phase 4 build contract — HQ #6
 
+> **HQ checkpoint, 2026-12-01:** Reference control, Alpha 001 packaging, SDK lock and seven selected compile targets are accepted. Trial011 is complete; no repeat or reuse of old authorization. Alpha 002 source merged through PR #47 after corrected ordinary CI passed; integrated CI passed 59/0/21; the new manual preview workflow is hard-disabled, the legacy workflow unchanged, and both approval manifests empty. Official preview requires separately approved exact runtime provenance, resource and process observation, protected-environment admission, and output/rights evidence before any image-edit authority; later actual control and packaging require their own build supervisor and same-checkout evidence. The original 70-minute trial plan and dispatch instructions below are historical and consumed or superseded. Current source main `0ed46f22c7c636cdb510bbb463692cbcaa90f9f5`; historical SDK receipts retain their original engineering base; 42 planning minutes remain, zero reserved. Native acquisition is dormant. See [current HQ status](../STATUS.md).
+
 Branch team/phase4-build begins at PR #4 integration candidate a1a4689c0721037b1c32d2df9dbb6cbe48caa7a7 (corrected main 7a0c7a33f70d6a3e961f60b259d7650e9b29c164 plus tested infrastructure 48675b2). PR #4 must land first; stacked PR targets team/cloud-build, retarget main after HQ integrates. No HQ README or Team 3/4 files changed. No local/external worker, paid resources, keys or hardware.
 
 ## Real binding reconstruction

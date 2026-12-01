@@ -1,5 +1,7 @@
 # Reference-derived repack integrity contract
 
+> **HQ checkpoint, 2026-11-30:** Later [reference control](https://github.com/Ooonana/ooonana-kindle/actions/runs/46116902963) and [Alpha 001](https://github.com/Ooonana/ooonana-kindle/actions/runs/46117325045) packaging trials passed. This updates only the bounded reference-derived packaging evidence; independently source-built kernel/platform, actual installation, production signing and hardware remain unverified. See [current HQ status](../../STATUS.md).
+
 Original entry Readom.sh SHA256 20a7f7e86860ccdb35d05cadf9d7e15e8c3204e952bebff94c828e28401c8ac1; payload readom-system-v0.1.0.img.zst SHA256 497fc91910211839f83d1bff711ad05325fb6ad2778bcdd973feba58f054fc1f. Raw image SHA256 968ca8e2b358107a17757770f80cc4291809d9bda0657753b6b5c3e5de74371a. Phase 3 CI 45842181247/45842075128 verified standalone ARM unpacker and byte-identical reference package; neither proves changed-image entry regeneration.
 
 ## Actual binding graph

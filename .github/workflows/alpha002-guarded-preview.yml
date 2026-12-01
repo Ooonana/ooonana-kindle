@@ -22,7 +22,7 @@ concurrency:
 jobs:
   preview:
     name: Alpha 002 artwork review
-    if: github.event_name == 'workflow_dispatch' && github.run_attempt == '1' && github.repository_id == '1473245948' && github.actor_id == '155229451' && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main' && inputs.confirm_free_quota
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: alpha002-owner-preview

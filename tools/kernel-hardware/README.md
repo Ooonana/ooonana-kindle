@@ -1,5 +1,7 @@
 # PW3 Android 8.1 public hardware component
 
+> **Ooonana HQ (2026-11-30):** The hardware export and runtime descriptions below are inherited upstream evidence and design. No matching Ooonana native kernel build, stock ABI verification, module export, USB/device acceptance or target enforcing policy has been approved. See [HQ status](../../docs/ooonana/STATUS.md).
+
 This component carries the rebuilt kernel modules of the Android image (touch 3, Wi-Fi 2, EPDC 1, USB 3), their same-build evidence, the native USB gate, init integration and the policy for them. It contains no private firmware and no ADB key. USB is part of every boot: MTP, and adb when Android turns it on (docs/design/usb-mtp.md).
 
 ## Verified build and export

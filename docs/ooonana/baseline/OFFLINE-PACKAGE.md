@@ -2,6 +2,8 @@
      SPDX-License-Identifier: Apache-2.0 -->
 # Unmodified offline package — Phase 3
 
+> **HQ checkpoint, 2026-11-30:** The deterministic unchanged upstream archive and later reference-control packaging are accepted software evidence only. Historical artifact staging commands and private ZIP option below are not authorized; no retained Ooonana production release, upload, manual package run or physical installation is approved. The repository is currently public. See [current HQ status](../STATUS.md).
+
 HQ roadmap correction: no functional changes (including branding, localization or E Ink). The input is the original Readom v0.1.0 release, tag commit 3d22a5f2f200cfe7c35f076b2438802a4f86f727. We reproduce the transport archive, not the OS binaries. Upstream release assets are publicly retrievable; our repository and results remain private.
 
 ## Reproducible assembly (standard Linux runner only)

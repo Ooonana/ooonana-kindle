@@ -1,5 +1,7 @@
 # What is not finished
 
+> **Upstream backlog (Readom):** The closed items, issue references and device measurements below refer to the imported upstream project. They are preserved for historical context, not the live Ooonana task list. See [HQ engineering status and evidence](ooonana/STATUS.md) for the seven accepted SDK milestones and the remaining native, security, integration and hardware gates. Ooonana hardware acceptance remains pending.
+
 This list answers one question: **what is still missing.** Three groups -- known faults, verifications not yet run, and designed but not built; each item has an issue on GitHub (its number follows the item), where progress and discussion go. A summary of what has been verified on the device follows, for contrast. Items that have closed are moved to "Closed items" at the end of this page and kept as a record; trade-offs that have been decided and will not change are in `known-issues.en.md`.
 
 Everything is developed and measured on one Paperwhite 3 (stock firmware 5.16.2.1.1), so "verified on the device" always means that one.

@@ -1,5 +1,7 @@
 # Diagnostics, and the way out of a failed start
 
+> **Readom upstream reference (Ooonana HQ, 2026-11-30):** Historical design, builds and device measurements in this document belong to the imported Readom project, not independent Ooonana acceptance. Recovery and device diagnostics have not been independently exercised on Ooonana hardware. See [Ooonana engineering status](../ooonana/STATUS.md).
+
 This document covers two things: when something goes wrong in a release, how the evidence (the report area and the log folder) gets from the device into somebody's hands; and when an Android start fails, how the device gets itself back to the stock system and how the start screen tells the reader about that way out.
 
 ## What has to be solved

@@ -1,5 +1,7 @@
 # Installing a large application here (WeChat Reading as the example): the research and the plan
 
+> **Readom upstream reference (Ooonana HQ, 2026-11-30):** Historical design, builds and device measurements in this document belong to the imported Readom project, not independent Ooonana acceptance. WeRead and application installation behavior are not independently accepted Ooonana features; Reader Hub remains a separate SDK-compiled candidate. See [Ooonana engineering status](../ooonana/STATUS.md).
+
 The design of the two ways an application gets onto the device -- by hand, following Tencent's own procedure, and automatically, through the downloader the system carries -- and of how its code is compiled before and after. Researched and measured from 2026-10-16; the patch behind each change is named in its section.
 
 ## What is wanted

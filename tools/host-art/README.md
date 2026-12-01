@@ -1,5 +1,7 @@
 # AOSP 8.1 ART 主机工具与 QEMU linux-user
 
+> **Ooonana HQ（2026-11-30）：** 下文描述 Readom 的历史 ARM64/QEMU 构建环境，不是当前 Ooonana 的实际托管构建环境或执行授权。实际原生工具链与 Oreo 平台编译仍待验证。参见 [当前工程状态](../../docs/ooonana/STATUS.md)。
+
 构建环境在 ARM64 Linux 中通过 QEMU 6.2 执行 AOSP 的 x86 主机工具。目标 Android ARM 运行库仍保持原来的分支；下述两份补丁只改变非 Android 的 Linux x86 主机 ART 内存处理。
 
 实际完整构建先后暴露两个问题：

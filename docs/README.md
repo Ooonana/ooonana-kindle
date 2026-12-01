@@ -1,6 +1,8 @@
 # 文档
 
-按"你是谁、你想知道什么"排的。这个索引里列出的每一份都有中英文两版
+> **Ooonana 当前状态：** [HQ 工程状态与证据](ooonana/STATUS.md)。下列 Readom 安装、实测和发行文档是保留的上游参考，不是 Ooonana 的安装批准或实机证据。Ooonana 尚未发布安装包。
+
+按"你是谁、你想知道什么"排的。下列上游文档都有中英文两版
 （`*.en.md`），结构由 `tools/tests/test_doc_pairs.py` 钉住。
 
 ## 想把它装到 Kindle 上

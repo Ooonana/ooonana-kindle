@@ -1,5 +1,7 @@
 # Team 3 build interface (proposed, not yet cloud-validated)
 
+> **HQ checkpoint, 2026-11-30:** The reference-derived baseline and bounded SDK components have actual accepted CI receipts. Full matching AOSP exports and native kernel artifacts are not established. The proposed interface remains a design contract for future separately approved work; no external worker or complete source build is authorized. See [current HQ status](../STATUS.md).
+
 Team 3 owns functionality/branding; Team 2 owns host CI and build receipts. Do not change shared build paths without coordination. No functional Android change is part of Team 2.
 
 - Target: PW3 Android 8.1.0_r81, ARM32, kernel android-core, same upstream device and patch layout. Put changes in the existing device/amazon/pw3 and patches/projects.txt structure, not directly in a synced AOSP checkout. Keep prebuilt URLs, byte sizes and SHA256 in device/amazon/pw3/apps/prebuilts.json; license/source inventory in apps/sources.json and NOTICE.

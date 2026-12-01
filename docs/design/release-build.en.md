@@ -1,5 +1,7 @@
 # The release build: the research and the plan
 
+> **Readom upstream reference (Ooonana HQ, 2026-11-30):** Historical design, builds and device measurements in this document belong to the imported Readom project, not independent Ooonana acceptance. The historical upstream commands, signing and distribution procedures do not authorize a new Ooonana build, signing-key use, native acquisition or release. Use only separately approved standard GitHub-hosted Actions. See [Ooonana engineering status](../ooonana/STATUS.md).
+
 This document says how a release is built and what has to be true before one. Before a release, walk the "release checklist" line by line; the other sections are the reasons and the evidence behind it. The research began on 2026-10-15.
 
 ## What has to change

@@ -1,5 +1,7 @@
 # File transfer over USB under Android (MTP): the research and the plan
 
+> **Readom upstream reference (Ooonana HQ, 2026-11-30):** Historical design, builds and device measurements in this document belong to the imported Readom project, not independent Ooonana acceptance. Actual USB/MTP, authenticated ADB and target enforcing policy are still unverified for Ooonana. See [Ooonana engineering status](../ooonana/STATUS.md).
+
 How file transfer over USB (MTP) and adb are wired onto the PW3's Linux kernel 3.0 on the Android side: what is wanted, what the research found, the plan for the kernel and for user space, what has to be verified on the device, and three problems met during development. Researched 2026-10-15, implemented 2026-10-16.
 
 ## What is wanted

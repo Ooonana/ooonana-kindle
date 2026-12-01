@@ -1,5 +1,7 @@
 # Where this machine's time goes
 
+> **Readom upstream reference (Ooonana HQ, 2026-11-30):** Historical design, builds and device measurements in this document belong to the imported Readom project, not independent Ooonana acceptance. Do not use these numbers as Ooonana benchmark results. Team 8 has a compiled diagnostic endpoint but no accepted physical measurements or tuning. See [Ooonana engineering status](../ooonana/STATUS.md).
+
 Every number here was measured on a PW3 running a development build of this system, not estimated -- the few that are extrapolated from a measurement say so where they stand, and say that they have not been measured again; each section gives the date it was measured, and a section without one was measured on 2026-10-20. It is written down so that nobody has to measure it again, and so that the several things that **looked worth doing and turned out not to be** are on the record.
 
 The hardware: one 1 GHz Cortex-A9 (i.MX6SoloLite, **no 3D GPU**), 511 MB of usable memory, 256 MB of zram, and a 1072x1448 16-level grey e-paper panel.

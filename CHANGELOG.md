@@ -1,5 +1,7 @@
 # 更新日志
 
+> **Ooonana 范围说明（2026-11-30）：** 下列发行记录保留自 Readom，并非 Ooonana Kindle 的发行记录。Ooonana 已通过七个选定的 API27 SDK 编译目标，但尚无获准的完整 ROM、真机验收、正式签名或发行物。参见 [HQ 工程状态与证据](docs/ooonana/STATUS.md)。
+
 每一版改了什么，以及**在设备上验到哪里了**。这里的每一条都是在那台 Kindle Paperwhite 3
 上跑出来的；没上机的照原样标出来，不含糊过去。这份文件是仓库里的那一份记录，官网的更新日志和
 GitHub Releases 的说明都从它来。

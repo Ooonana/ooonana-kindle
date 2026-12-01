@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Offline structural regression of reviewed workflow gates, not GitHub execution."""
+import hashlib
 import re
 from pathlib import Path
 
@@ -47,6 +48,10 @@ MANUAL_GATES = {
         + " && vars.BROKER_COMPILE_TRIAL_AUTHORIZED == 'true'"
         + " && vars.BROKER_COMPILE_APPROVED_SHA == inputs.expected_sha",
 }
+# Inactive source draft, never an active manual build lane.
+INACTIVE_PREVIEW = 'alpha002-guarded-preview.yml'
+INACTIVE_PREVIEW_BLOB = '60a1d33a061f569913f3b1ae76a5952b393c8162'
+
 DIAGNOSTIC_GATE = ("github.repository_id == '1473245948' && " + MAIN
     + " && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && "
     + ATTEMPT + " && " + ' && '.join(OWNER.split(' && ')[1:]) + "))")
@@ -67,6 +72,40 @@ def check_attempt_mutations(source, expected):
         reject(check_manual, source.replace(ATTEMPT + " && ", bad, 1), expected)
     reject(check_manual, source.replace(ATTEMPT + " && ", "", 1)
            + "\n# " + ATTEMPT + "\n", expected)
+
+
+def check_inactive_preview(source):
+    # Explicitly require the sole manual trigger and the sole disabled job.
+    # The exact reviewed blob also rejects alternate YAML forms (including
+    # inline mappings, aliases, duplicate keys or concealed extra jobs).
+    header, separator, jobs = source.partition('\njobs:\n')
+    assert separator
+    triggers, separator, _ = header.partition('\npermissions:\n')
+    assert separator
+    assert re.findall(r'^  ([a-z_]+):', triggers, re.M) == ['workflow_dispatch']
+    assert re.findall(r'^  ([a-zA-Z0-9_-]+):$', jobs, re.M) == ['preview']
+    assert job_gate(jobs) == '${{ false }}'
+    raw = source.encode('utf-8')
+    assert hashlib.sha1(b'blob ' + str(len(raw)).encode('ascii') + b'\0' + raw).hexdigest() == INACTIVE_PREVIEW_BLOB
+
+
+def check_inactive_preview_mutations(source):
+    check_inactive_preview(source)
+    gate = '    if: ${{ false }}\n'
+    for bad in ('', '    if: ${{ true }}\n',
+                '    # if: ${{ false }}\n',
+                '    if: ${{ false || inputs.confirm_free_quota }}\n',
+                '    if: ${{ github.event_name == \'workflow_dispatch\' }}\n'):
+        reject(check_inactive_preview, source.replace(gate, bad, 1))
+    for event in ('push', 'pull_request', 'schedule', 'workflow_call'):
+        reject(check_inactive_preview,
+               source.replace('on:\n', 'on:\n  ' + event + ':\n', 1))
+    reject(check_inactive_preview, source.replace('  workflow_dispatch:\n', '  push:\n', 1))
+    reject(check_inactive_preview, source.replace('  preview:\n', '  unexpected:\n', 1))
+    reject(check_inactive_preview, source + '  unexpected:\n    runs-on: ubuntu-24.04\n'
+           '    steps:\n      - run: exit 1\n')
+    # A flow-style extra job must not evade the line-based structural check.
+    reject(check_inactive_preview, source + '  unexpected: {runs-on: ubuntu-24.04, steps: []}\n')
 
 
 def main():
@@ -107,11 +146,12 @@ def main():
     assert re.search(r'^  push:', diag, re.M)
     reject(check_manual, diag.replace("github.event_name == 'push' || ", "", 1),
            DIAGNOSTIC_GATE)
-    # Inventory every active or retired manual entrypoint; fail if a new
+    check_inactive_preview_mutations((ROOT / INACTIVE_PREVIEW).read_bytes().decode('utf-8'))
+    # Inventory every active, inactive or retired manual entrypoint; fail if a new
     # dispatch lane is added without an explicit reviewed contract.
     dispatch = {p.name for p in ROOT.glob('*.yml')
                 if re.search(r'^  workflow_dispatch:', p.read_text(), re.M)}
-    assert dispatch == set(MANUAL_GATES) | {'cloud-diagnostics.yml', 'team-cloud-build.yml'}
+    assert dispatch == set(MANUAL_GATES) | {'cloud-diagnostics.yml', 'team-cloud-build.yml', INACTIVE_PREVIEW}
     # All currently active main workflow definitions retain pinned actions,
     # standard hosted runners and no privileged PR trigger or write grants.
     for path in ROOT.glob('*.yml'):
@@ -123,7 +163,7 @@ def main():
         for runner in re.findall(r'^\s*runs-on: (.+)$', source, re.M):
             assert runner == 'ubuntu-24.04', path.name
         assert source.count('uses: actions/checkout@') == source.count('persist-credentials: false'), path.name
-    print('PUBLIC_WORKFLOW_CONTRACT_PASS four trusted PR jobs, four first-attempt manual build lanes, retired legacy lane and first-attempt manual diagnostics')
+    print('PUBLIC_WORKFLOW_CONTRACT_PASS four trusted PR jobs, four first-attempt manual build lanes, retired legacy lane, inactive Alpha 002 preview and first-attempt manual diagnostics')
 
 if __name__ == '__main__':
     main()

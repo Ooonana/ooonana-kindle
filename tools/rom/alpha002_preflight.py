@@ -15,6 +15,7 @@ import subprocess
 import xml.etree.ElementTree as ET
 import zipfile
 
+import alpha002_inputs as safe
 import candidate_intake as intake
 import edit_image as rom
 
@@ -53,7 +54,7 @@ def canonical(obj):
 
 
 def git(*args):
-    return subprocess.check_output(["git", "-C", str(ROOT), *args])
+    return subprocess.check_output(["git", "-C", str(ROOT), *args], timeout=30)
 
 
 def pinned_git_blob(path, expected):
@@ -61,7 +62,7 @@ def pinned_git_blob(path, expected):
     data = git("show", "HEAD:" + path)
     rom.need(git("rev-parse", "HEAD:" + path).decode().strip() == expected,
              "wrong evidence blob")
-    rom.need((ROOT / path).read_bytes() == data, "worktree evidence changed")
+    rom.need(safe.read(ROOT / path, 1 << 20) == data, "worktree evidence changed")
     return data
 
 
@@ -69,8 +70,8 @@ def review(lane, item):
     # Both review lists deliberately empty. Exact committed approval only.
     path = REVIEW.relative_to(ROOT).as_posix()
     raw = git("show", "HEAD:" + path)
-    rom.need(REVIEW.read_bytes() == raw, "uncommitted review")
-    value = rom.read_manifest(REVIEW)
+    rom.need(safe.read(REVIEW, 1 << 20) == raw, "uncommitted review")
+    value = safe.json_bytes(raw)
     rom.need(set(value) == {"schema", "signed_apks", "sleep_assets"} and
              type(value["schema"]) is int and value["schema"] == 1 and
              all(isinstance(value[k], list) for k in ("signed_apks", "sleep_assets")),
@@ -84,8 +85,8 @@ def sleep_prerequisites(asset, manifest):
                     "4f5d585fdd58672ac3fc0fedabc60ca730fb6993")
     pinned_git_blob(BRANDING.relative_to(ROOT).as_posix(),
                     "9338c3485b339c3aa0daacb14ccba31faf90a478")
-    handoff = rom.read_manifest(HANDOFF)
-    branding = rom.read_manifest(BRANDING)
+    handoff = safe.json_bytes(safe.read(HANDOFF, 1 << 20))
+    branding = safe.json_bytes(safe.read(BRANDING, 1 << 20))
     expected = {"schema": 1, "kind": "equal-size-runtime-asset",
                 "base_raw_sha256": intake.ALPHA, "raw_bytes": rom.SYSTEM,
                 "target": intake.SLEEP, "before_sha256": ART_BEFORE,
@@ -103,14 +104,14 @@ def sleep_prerequisites(asset, manifest):
                            "render_handoff_sha256": canonical(handoff)})
     # Existing image-edit approval is independent; never repurpose a sidecar gate.
     approval = "tools/rom/manifests/integration-approvals.json"
-    rom.need((ROOT / approval).read_bytes() == git("show", "HEAD:" + approval),
+    rom.need(safe.read(ROOT / approval, 1 << 20) == git("show", "HEAD:" + approval),
              "uncommitted integration approval")
     intake.require_review("sleep_assets", manifest)
     intake.require_ancestor(ART_SOURCE)  # Known HOLD on a single-parent main successor.
     rom.need(asset.is_file() and not asset.is_symlink() and
              asset.stat().st_size == 1552273, "sleep file")
     rom.checked(asset, 1552273, ART_SHA)
-    data = asset.read_bytes()
+    data = safe.read(asset, 1552273, ART_SHA)
     intake.pgm(data)
     pixels = data[len(intake.PGM):]
     rom.need(sha(data) == ART_SHA and min(pixels) <= 32 and max(pixels) == 255 and
@@ -122,7 +123,7 @@ def sleep_prerequisites(asset, manifest):
                           "same-checkout control and packaging"]}
 
 
-def keyboard_source(checkout):
+def keyboard_source(checkout, build_source=None):
     rom.need(re.fullmatch(r"[0-9a-f]{40}", checkout) and
              git("rev-parse", "HEAD").decode().strip() == checkout,
              "exact current checkout required")
@@ -138,7 +139,17 @@ def keyboard_source(checkout):
                  "keyboard source type")
         observed[name[len(SOURCE)+1:]] = blob
     rom.need(observed == SOURCE_BLOBS, "keyboard source closure")
-    data = pinned_git_blob(SOURCE_MANIFEST, SOURCE_BLOBS["AndroidManifest.xml"])
+    material = {name: pinned_git_blob(SOURCE + "/" + name, blob)
+                for name, blob in SOURCE_BLOBS.items()}
+    safe.tree_bytes(ROOT / SOURCE, material)
+    if build_source is not None:
+        intake.require_ancestor(build_source)
+        historical = git("ls-tree", "-rz", build_source, "--", SOURCE).split(b"\0")
+        rom.need(historical == entries, "build source tree differs from reviewed materialization")
+        for name, value in material.items():
+            rom.need(git("show", build_source + ":" + SOURCE + "/" + name) == value,
+                     "build source bytes")
+    data = material["AndroidManifest.xml"]
     root = ET.fromstring(data)
     rom.need(root.tag == "manifest" and root.get("package") == PACKAGE and
              root.get(NS+"versionCode") == "1" and
@@ -163,70 +174,82 @@ def keyboard_source(checkout):
 
 
 def payload(path, signed):
-    # Adapt PR18's payload comparison; bounded, no extraction.
-    rom.need(path.is_file() and not path.is_symlink() and
-             0 < path.stat().st_size <= MAX_APK, "APK file")
-    entries, names = {}, set()
-    with zipfile.ZipFile(path) as archive:
-        members = archive.infolist()
-        rom.need(0 < len(members) <= 1024 and
-                 sum(i.file_size for i in members) <= MAX_EXPANDED, "APK expansion")
-        for info in members:
-            name = info.filename
-            typ = stat.S_IFMT(info.external_attr >> 16)
-            rom.need(name not in names and not name.startswith(("/", "lib/")) and
-                     "\\" not in name and all(p not in ("", ".", "..") for p in
-                     name.rstrip("/").split("/")) and not info.flag_bits & 1 and
-                     typ in (0, stat.S_IFREG, stat.S_IFDIR) and
-                     (typ != stat.S_IFDIR or info.is_dir()) and
-                     not name.lower().endswith((".so", ".odex", ".vdex", ".oat")),
-                     "unsafe APK member")
-            names.add(name)
-            sig = re.fullmatch(r"META-INF/(?:MANIFEST\.MF|[A-Za-z0-9_-]+\.(?:SF|RSA|DSA|EC))", name)
-            if sig:
-                rom.need(signed and not info.is_dir(), "unsigned contains signer material")
-                continue
-            if not info.is_dir():
-                data = archive.read(info)
-                rom.need(len(data) == info.file_size, "APK member length")
-                entries[name] = {"sha256": sha(data), "bytes": len(data)}
-    rom.need({"AndroidManifest.xml", "classes.dex", "resources.arsc"} <= set(entries),
-             "compiled APK payload absent")
-    return entries
+    return safe.apk_payload(safe.read(path, MAX_APK), signed)
 
 
-def keyboard_prerequisites(unsigned, signed, receipt, manifest, checkout):
+def keyboard_prerequisites(unsigned, signed, receipt, manifest, checkout,
+                           terminal, trusted_terminal_sha256):
+    # Separate authenticated HQ channel required; no current production adapter.
+    # The build SHA is an ancestor of the later approval checkout, never a
+    # self-referential build receipt committed into its own source.
+    rom.need(safe.hex256(trusted_terminal_sha256) and
+             canonical(terminal) == trusted_terminal_sha256 and
+             set(terminal) == {"schema", "kind", "source_commit", "run_id", "job_id",
+                               "attempt", "receipt_sha256", "sdk_lock_sha256",
+                               "compiler_blob", "job_log_sha256", "artifact_manifest_sha256"} and
+             type(terminal["schema"]) is int and terminal["schema"] == 1 and
+             terminal["kind"] == "hq-reviewed-keyboard-terminal-evidence" and
+             type(terminal["attempt"]) is int and terminal["attempt"] == 1 and
+             all(type(terminal[k]) is int and terminal[k] > 0 for k in ("run_id", "job_id")) and
+             terminal["receipt_sha256"] == canonical(receipt) and
+             terminal["sdk_lock_sha256"] == SDK_LOCK and
+             terminal["compiler_blob"] == "c99f23bacf0955e7e9ae4abd66dc1533aca695ba" and
+             safe.hex256(terminal["job_log_sha256"]) and safe.hex256(terminal["artifact_manifest_sha256"]),
+             "independently reviewed terminal evidence required")
+    build_source = terminal["source_commit"]
+    intake.require_ancestor(build_source)
     # Sidecar-only review; never populate or use the system APK insertion list.
     rom.need(set(manifest) == {"schema", "package", "bytes", "sha256",
                              "certificate_sha256", "source_commit", "version_code"} and
              type(manifest["schema"]) is int and manifest["schema"] == 1 and
              manifest["package"] == PACKAGE and
              type(manifest["version_code"]) is int and manifest["version_code"] == 1 and
-             manifest["source_commit"] == checkout and
+             manifest["source_commit"] == build_source and
              re.fullmatch(r"[0-9a-f]{64}", manifest["certificate_sha256"]),
              "keyboard-only sidecar manifest")
-    rom.need(receipt["schema"] == 1 and receipt["kind"] == "unsigned-standalone-apk" and
+    fields = {"schema", "kind", "app", "package", "source_commit", "source_path",
+              "requested_permissions", "source_manifest_sha256", "toolchain_lock_sha256",
+              "toolchain", "bytes", "sha256", "compiler", "ephemeral_signing_smoke_pass",
+              "distribution_signed", "hardware_verified"}
+    rom.need(set(receipt) == fields and type(receipt["schema"]) is int and
+             receipt["schema"] == 1 and receipt["kind"] == "unsigned-standalone-apk" and
              receipt["app"] == "english-keyboard" and receipt["package"] == PACKAGE and
-             receipt["source_commit"] == checkout and receipt["source_path"] == SOURCE and
+             receipt["source_commit"] == build_source and receipt["source_path"] == SOURCE and
              receipt["requested_permissions"] == [] and
              receipt["toolchain_lock_sha256"] == SDK_LOCK and
              canonical(receipt["toolchain"]) == SDK_LOCK and
              receipt["ephemeral_signing_smoke_pass"] is True and
              receipt["distribution_signed"] is False and
              receipt["hardware_verified"] is False, "keyboard build receipt")
+    compiler = receipt["compiler"]
+    rom.need(isinstance(compiler, dict) and
+             compiler.get("stub_sha256") == "f0404cf634498aec268ad9a3967b5ae8f0005280de0504e264a2a65b8f19745e" and
+             compiler.get("stub_definitions_excluded") is True and
+             compiler.get("unlowered_lambda_bootstrap_excluded") is True and
+             type(compiler.get("dex_class_count")) is int and compiler["dex_class_count"] > 0,
+             "compiler isolation evidence")
+    pinned_git_blob("tools/cloud/standalone-apk.py", "c99f23bacf0955e7e9ae4abd66dc1533aca695ba")
     review("signed_apks", {"build_receipt_sha256": canonical(receipt),
-                          "signed_manifest": manifest})
-    rom.need(receipt["source_manifest_sha256"] == keyboard_source(checkout),
+                          "signed_manifest": manifest, "terminal_evidence_sha256": trusted_terminal_sha256})
+    rom.need(receipt["source_manifest_sha256"] == keyboard_source(checkout, build_source),
              "source manifest digest")
+    observed = []
     for path, record in ((unsigned, receipt), (signed, manifest)):
         rom.need(type(record["bytes"]) is int and 0 < record["bytes"] <= MAX_APK and
-                 path.is_file() and not path.is_symlink(), "APK size/type")
-        rom.checked(path, record["bytes"], record["sha256"])
-    before, after = payload(unsigned, False), payload(signed, True)
+                 safe.hex256(record["sha256"]), "APK identity")
+        data = safe.read(path, MAX_APK, record["sha256"])
+        rom.need(len(data) == record["bytes"], "APK length")
+        observed.append(data)
+    before, after = safe.apk_payload(observed[0], False), safe.apk_payload(observed[1], True)
     rom.need(before == after, "non-signature payload changed")
-    rom.checked(unsigned, receipt["bytes"], receipt["sha256"])
-    rom.checked(signed, manifest["bytes"], manifest["sha256"])
-    # No caller assertions or smoke certificate can establish actual signer trust.
+    for path, record in ((unsigned, receipt), (signed, manifest)):
+        rom.need(safe.file_digest(path, MAX_APK) ==
+                 {"bytes": record["bytes"], "sha256": record["sha256"]}, "APK changed")
+    rom.need(receipt["source_manifest_sha256"] == keyboard_source(checkout, build_source), "source changed")
+    # Terminal digest binds the reviewed record, not the authenticity of its
+    # issuer; future authenticated authority and exact job log/artifact recheck
+    # must be implemented before invocation. No caller assertion or smoke
+    # certificate can establish actual signer trust.
     # Locked aapt/apksigner invocation, strict compiled manifest/permissions,
     # independently authenticated Actions receipt, collision and license review
     # are still mandatory. This function is not the final binary intake gate.

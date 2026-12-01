@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "kind": "alpha-002-composition",
+  "reference_raw_sha256": "968ca8e2b358107a17757770f80cc4291809d9bda0657753b6b5c3e5de74371a",
+  "alpha001_raw_sha256": "f84d8ad1a369e2e2478cefd4e84ad75db17cb88ccfc96fe87681c44dc8eab227",
+  "alpha001_manifest_sha256": "db0a9c875565a3edd291d5621514a6f07fff4a710caad3408d204656be96534b",
+  "raw_bytes": 536870912,
+  "incremental_before": "ooonana.alpha.000100.00001",
+  "incremental_after": "ooonana.alpha.000100.00002",
+  "sleep": {
+    "schema": 1,
+    "kind": "equal-size-runtime-asset",
+    "base_raw_sha256": "f84d8ad1a369e2e2478cefd4e84ad75db17cb88ccfc96fe87681c44dc8eab227",
+    "raw_bytes": 536870912,
+    "target": "/usr/share/pw3/sleep-en.pgm",
+    "before_sha256": "d705a0bb0a95936f8177b55c9e11489550266cbbfbabd8252e9e9b0411ce8627",
+    "after_sha256": "484db1119f21e2a4448ada6592bd4f0e837d6d9e1b56150e4e8436376efe6607",
+    "asset_commit": "72ed339826ffd9804d0af70475451fba2cf8421b"
+  },
+  "render_source": {
+    "commit": "72ed339826ffd9804d0af70475451fba2cf8421b",
+    "svg": "docs/ooonana/branding/art/sleep.svg",
+    "svg_blob": "2735ad1082075f10712e71cee326ce0f6e3821b",
+    "renderer": "docs/ooonana/branding/render_runtime.py",
+    "renderer_blob": "ad2055dbf208ef5532b951f23617a830ff878801"
+  },
+  "historical_render_commit": "765508cb4e06ee11f487e1942af45a7a900b35cf"
+}

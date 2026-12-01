@@ -69,6 +69,7 @@ TESTS = [
     ('ooonana-branding', 'python', ['docs/ooonana/branding/verify.py'], False),
     ('alpha002-source-contract', 'python', ['tools/rom/test_alpha002_contract.py'], True),
     ('alpha002-boundary-synthetic', 'python', ['tools/rom/test_alpha002_boundary.py'], True),
+    ('alpha002-provision-synthetic', 'python', ['tools/rom/test_alpha002_provision.py'], True),
     ('doc-links', 'python', ['tools/tests/test_doc_links.py'], False),
     # The kernel configuration is two files -- what this port needs of any
     # kernel, and what is true of one machine -- and nothing in a build notices

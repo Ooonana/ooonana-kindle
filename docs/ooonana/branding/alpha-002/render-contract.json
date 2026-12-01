@@ -1,0 +1,183 @@
+{
+  "schema": 1,
+  "kind": "alpha002-owner-selected-sleep-source-contract",
+  "status": "HOLD-source-only-no-render-no-image-edit",
+  "hq_instruction": "7298541961",
+  "base_commit": "72ed339826ffd9804d0af70475451fba2cf8421b",
+  "source": {
+    "path": "docs/ooonana/branding/alpha-002/owner-sleep.svg",
+    "original_attachment_name": "download.svg",
+    "bytes": 1191,
+    "git_blob": "02eec31cb92851ca83b09f8af6887c3199d222f7",
+    "sha256": "965af85663d8e87271c7d062e424cf4d1f1cc91e9dd415d5bfc823d6de5efb54",
+    "owner_design_selected": true,
+    "view_box": [
+      0,
+      0,
+      360,
+      486
+    ],
+    "elements": 11,
+    "text": [
+      "Ooonana Kindle",
+      "Sleeping",
+      "Press the power button to wake"
+    ],
+    "rights_confirmation": null,
+    "license_confirmation": null
+  },
+  "normalization": {
+    "original_bytes_immutable": true,
+    "only_in_private_scratch": true,
+    "root_width": 1072,
+    "root_height": 1448,
+    "preserveAspectRatio": "xMidYMid meet",
+    "uniform_scale": "1072/360",
+    "scaled_content_height_px": "1447.2",
+    "vertical_margin_each_px": "0.4",
+    "background": "#ffffff",
+    "root_font_family": "DejaVu Sans",
+    "explicit_text_font_family": "DejaVu Sans",
+    "root_font_weight": "400",
+    "root_currentColor": "#ededed",
+    "root_fill_resolution": "replace inherited currentColor with #ededed; preserve every explicit fill/stroke and fill=none",
+    "root_style": "remove only original color declaration after resolving currentColor",
+    "root_export_metadata": "data-d-component may be removed in scratch only; choose removal consistently",
+    "forbidden": [
+      "crop, stretch, translate individual elements or reflow",
+      "change any path, circle, stroke, corner radius, transform, text content, anchor, font size, weight or baseline",
+      "add text, watermark, logo or status line",
+      "mask or repair pixels after render",
+      "load external resources, CSS, fonts or fallback fonts"
+    ],
+    "validation": "Parse exactly verified source bytes as strict static XML; reject DTD/entities other than XML predefined entities, processing instructions, unexpected nodes/attributes, external references, URL/event handlers and all changes outside listed root/font normalization. Serialize normalized scratch SVG deterministically (UTF-8, fixed attribute ordering, no extra whitespace in text), record its digest and full normalizer implementation/closure. No source mutation."
+  },
+  "render": {
+    "status": "unimplemented-unexecuted",
+    "toolchain_baseline_only": {
+      "platform": "Ubuntu 24.04",
+      "packages": {
+        "fontconfig": "2.15.0-1.1ubuntu2",
+        "fonts-dejavu-core": "2.37-8",
+        "imagemagick": "8:6.9.12.98+dfsg1-5.2build2",
+        "librsvg2-bin": "2.58.0+dfsg-1ubuntu0.1"
+      },
+      "fonts_sha256": {
+        "DejaVuSans.ttf": "ae7b7855e115a5966d8b1b3f80f254ccc117ec86f9965e202ee2940453837280",
+        "DejaVuSans-Bold.ttf": "5c1247acef7f2b8522a31742c76d6adcb5569bacc0be7ceaa4dc39dd252ce895"
+      },
+      "executables_sha256": {
+        "convert": "f467153741d19c80d87430cf2603d365bb99bea2326ec75019521557e21201b4",
+        "fc-match": "2e0846b0186dedaa7a626267093d668e24f2d7846a877f316de5c90301484780",
+        "rsvg-convert": "f31e7bd35dedcef508f5123628399d52776ce987c1f1d475e6f0b8ab86f5e288"
+      },
+      "python": "3.12.3",
+      "zlib": "1.3",
+      "source": "historical receipt only; not a new environment attestation"
+    },
+    "requirements": [
+      "Before any authorized render, review and pin the entire materialized normalizer/renderer/import closure, exact executable and shared-library bytes, font files and isolated fontconfig configuration/cache, color conversion policy and runner identity. Use only trusted local tools; no network, ambient fallback, mutable imports or symlinked ancestors; fixed locale/timezone/environment, immutable input snapshots and bounded stable reads; exact pre/post hashes. No provisioning or execution authorized here.",
+      "Resolve regular and bold to exact approved font files; reject fallback or any mismatch. Generic browser font substitution is an explicit normalization decision requiring visual acceptance of actual preview.",
+      "Use reviewed librsvg with explicit 1072x1448 viewport and opaque white background; convert to one 8-bit grayscale channel with pinned ImageMagick conversion and no rescale, no post-render pixel edits. Reject incorrect raster dimensions/alpha or sample count.",
+      "In a future authorized shared job, render twice in separate private scratch directories, compare complete PGM and preview bytes and normalized input hashes. Produce lossless deterministic PNG of raw pixels, verify decoding equals PGM bytes and all digests. Do not claim cross-runner reproducibility until demonstrated."
+    ],
+    "planning_bounds": {
+      "scope": "sleep artwork only; no separate job or image download",
+      "wall_seconds_after_verified_tools_available": 120,
+      "max_source_bytes": 1191,
+      "max_raw_pgm_bytes": 1552273,
+      "max_preview_bytes": 2097152,
+      "max_scratch_bytes": 67108864,
+      "qualification": "proposed caps, not measured or authorized allocation; include provisioning in separate HQ whole-job budget; timeout or mismatch fails closed"
+    }
+  },
+  "output": {
+    "filename": "sleep-en.pgm",
+    "width": 1072,
+    "height": 1448,
+    "format": "P5",
+    "bits_per_pixel": 8,
+    "maxval": 255,
+    "header_ascii": "P5\n1072 1448\n255\n",
+    "header_bytes": 17,
+    "pixel_bytes": 1552256,
+    "total_bytes": 1552273,
+    "top_white_rows": 100,
+    "validate": [
+      "exact header, dimensions, byte count and EOF",
+      "top 107200 pixels and all four corners equal 255; no masking",
+      "min <= 32, max == 255, at least half pixels pure white",
+      "verify illustration and each text band at mapped positions; actual complete preview review required",
+      "verify all three texts and mark visibly present, no clipping; no fabricated geometry evidence"
+    ],
+    "pgm_sha256": null,
+    "preview_sha256": null,
+    "pixel_sha256": null,
+    "normalized_svg_sha256": null,
+    "actual_render_receipt": null
+  },
+  "authority": {
+    "source_ancestor_commit": null,
+    "source_ancestor_rule": "Pin a true approved ancestor containing exact source and complete reviewed render closure on future integrated lineage; do not self-reference the checkout, use historical render commit, graft or weaken legacy ancestry checks.",
+    "actual_receipt_rule": "Independent authenticated terminal run/job/attempt/actor/workflow/checkout, exact immutable source/closure and actual render bytes/digests required; future control and Alpha rerender under the approved same-checkout gate and match separately owner-approved exact runtime digest and lossless preview. First render for approval is not image-edit authority.",
+    "owner_final_runtime_approval": null,
+    "hq_image_edit_approval": null,
+    "rights_and_notices": "Owner selection is not rights attestation. Confirm authorship/permission and distribution license for exact source and derived artwork; project REUSE catch-all alone is insufficient. Verify exact font package license and applicable notices; no font redistribution. Keep rights/approval gate closed until affirmative reviewed evidence.",
+    "approval_lists": "remain empty; no inherited approval"
+  },
+  "compatibility": {
+    "target": "/usr/share/pw3/sleep-en.pgm",
+    "android_path": "/system/usr/share/pw3/sleep-en.pgm",
+    "original_sha256": "d705a0bb0a95936f8177b55c9e11489550266cbbfbabd8252e9e9b0411ce8627",
+    "original_bytes": 1552273,
+    "alpha001_raw_sha256": "f84d8ad1a369e2e2478cefd4e84ad75db17cb88ccfc96fe87681c44dc8eab227",
+    "raw_bytes": 536870912,
+    "metadata": {
+      "type": "regular",
+      "uid": 0,
+      "gid": 0,
+      "mode": "0644",
+      "flags": "0x80080",
+      "links": 1,
+      "acl": 0,
+      "selinux": "u:object_r:system_file:s0"
+    },
+    "required": "Team3 independently revalidate original header, hash, all metadata, allocated mapping and whole-image allowed byte ranges; preserve legacy gates, locale, distinct incremental and package bindings per HQ. No hardware claim.",
+    "preserve": [
+      "sleep-zh.pgm",
+      "sleep-glyphs.pgm",
+      "sleep-glyphs.txt",
+      "boot",
+      "kernel",
+      "modules",
+      "platform",
+      "SELinux",
+      "APKs/ART",
+      "WeRead",
+      "user data",
+      "recovery"
+    ]
+  },
+  "historical": {
+    "pr15_head": "35ef931921bba165b66a45c53bc09b12f83162c9",
+    "render_commit": "765508cb4e06ee11f487e1942af45a7a900b35cf",
+    "run": 45918897324,
+    "job": 140244607418,
+    "old_pgm_sha256": "484db1119f21e2a4448ada6592bd4f0e837d6d9e1b56150e4e8436376efe6607",
+    "old_png_sha256": "8be2848130da3dec86a9d409789dec69b7797b90e23a1ca3acbf3e9707671ba4",
+    "old_pixel_sha256": "4f5de40e071f2a0c0aabf4bd35f35639c793cb92d3e8f1d3670219fd55cd973e",
+    "use": "historical evidence only; superseded for selected design, never substitute as new output"
+  },
+  "prohibited_now": [
+    "render",
+    "tests",
+    "build",
+    "download",
+    "workflow",
+    "approval changes",
+    "publication",
+    "image edit",
+    "boot artwork edit",
+    "WeRead removal"
+  ]
+}

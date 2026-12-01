@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "kind": "unapproved-sleep-render-handoff",
+  "approved_for_image_edit": false,
+  "ci_run": 45918897324,
+  "ci_job": 140244607418,
+  "source_commit": "765508cb4e06ee11f487e1942af45a7a900b35cf",
+  "same_worker_repeat_verified": true,
+  "renderer_source_sha256": "b0868eaff7e20537abe5a4357dc94ea52623b786ee21d462dc7f25a1244997dd",
+  "packages": [
+    "fontconfig\t2.15.0-1.1ubuntu2",
+    "fonts-dejavu-core\t2.37-8",
+    "imagemagick\t8:6.9.12.98+dfsg1-5.2build2",
+    "librsvg2-bin\t2.58.0+dfsg-1ubuntu0.1"
+  ],
+  "render": {
+    "bytes": 1552273,
+    "height": 1448,
+    "sha256": "484db1119f21e2a4448ada6592bd4f0e837d6d9e1b56150e4e8436376efe6607",
+    "source_sha256": "099c7cdb74827beb6a06189082d5e5cb1481eecbf3af17cabfd2a6f6f27e036b",
+    "width": 1072
+  },
+  "fonts": {
+    "DejaVuSans-Bold.ttf": "5c1247acef7f2b8522a31742c76d6adcb5569bacc0be7ceaa4dc39dd252ce895",
+    "DejaVuSans.ttf": "ae7b7855e115a5966d8b1b3f80f254ccc117ec86f9965e202ee2940453837280"
+  },
+  "tools_sha256": {
+    "convert": "f467153741d19c80d87430cf2603d365bb99bea2326ec75019521557e21201b4",
+    "fc-match": "2e0846b0186dedaa7a626267093d668e24f2d7846a877f316de5c90301484780",
+    "rsvg-convert": "f31e7bd35dedcef508f5123628399d52776ce987c1f1d475e6f0b8ab86f5e288"
+  },
+  "preview": {
+    "bytes": 18647,
+    "height": 1448,
+    "pixel_sha256": "4f5de40e071f2a0c0aabf4bd35f35639c793cb92d3e8f1d3670219fd55cd973e",
+    "relationship": "lossless pixel-equivalent grayscale PNG",
+    "runtime_file": "sleep-en.pgm",
+    "runtime_sha256": "484db1119f21e2a4448ada6592bd4f0e837d6d9e1b56150e4e8436376efe6607",
+    "sha256": "8be2848130da3dec86a9d409789dec69b7797b90e23a1ca3acbf3e9707671ba4",
+    "width": 1072
+  },
+  "proposed_manifest": {
+    "schema": 1,
+    "kind": "equal-size-runtime-asset",
+    "base_raw_sha256": "f84d8ad1a369e2e2478cefd4e84ad75db17cb88ccfc96fe87681c44dc8eab227",
+    "raw_bytes": 536870912,
+    "target": "/usr/share/pw3/sleep-en.pgm",
+    "before_sha256": "d705a0bb0a95936f8177b55c9e11489550266cbbfbabd8252e9e9b0411ce8627",
+    "after_sha256": "484db1119f21e2a4448ada6592bd4f0e837d6d9e1b56150e4e8436376efe6607",
+    "asset_commit": "765508cb4e06ee11f487e1942af45a7a900b35cf"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "kind": "alpha-002-composition",
+  "reference_raw_sha256": "968ca8e2b358107a17757770f80cc4291809d9bda0657753b6b5c3e5de74371a",
+  "alpha001_raw_sha256": "f84d8ad1a369e2e2478cefd4e84ad75db17cb88ccfc96fe87681c44dc8eab227",
+  "alpha001_manifest_sha256": "db0a9c875565a3edd291d5621514a6f07fff4a710caad3408d204656be96534b",
+  "raw_bytes": 536870912,
+  "incremental_before": "ooonana.alpha.000100.00001",
+  "incremental_after": "ooonana.alpha.000100.00002",
+  "sleep": {
+    "schema": 1,
+    "kind": "equal-size-runtime-asset",
+    "base_raw_sha256": "f84d8ad1a369e2e2478cefd4e84ad75db17cb88ccfc96fe87681c44dc8eab227",
+    "raw_bytes": 536870912,
+    "target": "/usr/share/pw3/sleep-en.pgm",
+    "before_sha256": "d705a0bb0a95936f8177b55c9e11489550266cbbfbabd8252e9e9b0411ce8627",
+    "after_sha256": null,
+    "asset_commit": null
+  },
+  "render_source": {
+    "commit": null,
+    "svg": "docs/ooonana/branding/alpha-002/owner-sleep.svg",
+    "svg_blob": "02eec31cb92851ca83b09f8af6887c3199d222f7",
+    "svg_sha256": "965af85663d8e87271c7d062e424cf4d1f1cc91e9dd415d5bfc823d6de5efb54",
+    "contract": "docs/ooonana/branding/alpha-002/render-contract.json",
+    "contract_blob": "5601a88b26c2b185563b4f6332a2fe0a741da325"
+  },
+  "historical_render_commit": "765508cb4e06ee11f487e1942af45a7a900b35cf"
+}

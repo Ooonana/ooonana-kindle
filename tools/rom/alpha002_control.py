@@ -8,6 +8,7 @@ production adapter supplies this trust input; this module is source-only.
 """
 import re
 
+import alpha002_artwork as art
 import alpha002_inputs as safe
 import alpha002_preflight as pre
 
@@ -38,7 +39,7 @@ def positive_id(value):
 
 
 def verify(checkout, approval, trusted_digest, run, jobs, artifacts, log_bytes,
-           render_receipt, composition_sha, environment_sha):
+           render_receipt, composition_sha, environment_sha, artwork):
     """Pure validation of actual future terminal evidence.
 
     The independent approval binds exact raw log bytes, canonical metadata,
@@ -90,15 +91,10 @@ def verify(checkout, approval, trusted_digest, run, jobs, artifacts, log_bytes,
     evidence = marker(log, "REFERENCE_REPACK_EVIDENCE")
     result = marker(log, "REFERENCE_CONTROL_REPACK_PASS")
     actual_render = marker(log, "ALPHA002_RENDER_EVIDENCE")
-    safe.need(actual_render == render_receipt and
-              render_receipt == {"schema": 1, "kind": "alpha002-prospective-sleep-render",
-                                 "checkout": checkout, "stage": "control",
-                                 "source_commit": "72ed339826ffd9804d0af70475451fba2cf8421b",
-                                 "composition_sha256": composition_sha,
-                                 "environment_sha256": environment_sha,
-                                 "asset_sha256": pre.ART_SHA, "bytes": 1552273,
-                                 "repeat_sha256": pre.ART_SHA},
-              "control fresh render evidence")
+    safe.need(actual_render == render_receipt and safe.hex256(artwork["review_sha256"]),
+              "actual control render evidence")
+    art.receipt_shape(render_receipt, checkout, "control", artwork["source_commit"],
+                      composition_sha, environment_sha, artwork)
     safe.need(evidence["schema"] == 1 and evidence["kind"] == "reference-derived-control-repack" and
               evidence["source_commit"] == checkout and
               evidence["upstream_system_sha256"] == evidence["raw_sha256"] == RAW and
@@ -159,4 +155,5 @@ def verify(checkout, approval, trusted_digest, run, jobs, artifacts, log_bytes,
               "control terminal evidence")
     return {"checkout": checkout, "control_run_id": run["id"],
             "control_job_id": job["id"], "approval_sha256": trusted_digest,
-            "control_receipt_sha256": safe.canonical(evidence)}
+            "control_receipt_sha256": safe.canonical(evidence),
+            "artwork_review_sha256": artwork["review_sha256"]}

@@ -78,7 +78,7 @@ def verify_reference_pair(reference, scratch, helper):
     return original, packed, raw, bindings, data, record, data_sha
 
 
-def prepare(reference, ca, zstd, checkout, environment, closure, evidence, scratch):
+def prepare(reference, ca, zstd, checkout, environment, closure, evidence, scratch, artwork_evidence):
     """Actual future preparation implementation (never invoked by current CI).
 
     Only scratch outputs. Compiled launcher/QEMU/retention remain a separate
@@ -92,9 +92,9 @@ def prepare(reference, ca, zstd, checkout, environment, closure, evidence, scrat
     safe.need(not list(scratch.iterdir()) and shutil.disk_usage(scratch).free >= 10 << 30,
               "fresh bounded scratch admission")
     plan = composition.checked_plan()
+    artwork = composition.output_admission(plan, environment, checkout, artwork_evidence)
     accepted = control.verify(checkout=checkout, composition_sha=safe.canonical(plan),
-                              environment_sha=safe.canonical(environment), **evidence)
-    composition.render_admission(plan, environment)
+                              environment_sha=safe.canonical(environment), artwork=artwork, **evidence)
     helper = legacy()
     # Fixed source-lock pins; provisioned bytes only, no downloads or tool install.
     ca_id = safe.file_digest(ca, 2 << 20)
@@ -108,10 +108,10 @@ def prepare(reference, ca, zstd, checkout, environment, closure, evidence, scrat
     modules = helper.module_hashes(raw, scratch / "modules-original")
     safe.need(boot == original_record["release_fields"]["boot_image_sha256"] == control.BOOT,
               "original ART")
-    asset, render = renderer.render_twice(plan, environment, closure, checkout, "alpha-002", scratch)
+    asset, render = renderer.render_twice(plan, environment, closure, checkout, "alpha-002", scratch, artwork_evidence)
     stage = scratch / "compose"
     stage.mkdir(mode=0o700)
-    receipt = composition.compose(raw, asset, environment, render, checkout, stage, evidence)
+    receipt = composition.compose(raw, asset, environment, render, checkout, stage, evidence, artwork_evidence)
     safe.need(receipt["control"] == accepted, "control identity changed")
     final = stage / "alpha002.raw"
     final_sha = receipt["raw_sha256"]
@@ -167,7 +167,7 @@ def shell_helper(script, helper):
     return pre.sha(script)
 
 
-def verify_compiled(scratch, checkout, prepared, environment, evidence):
+def verify_compiled(scratch, checkout, prepared, environment, evidence, artwork_evidence):
     """Verify actual future compiled output, never accept a fabricated build receipt.
 
     This does not compile, perform QEMU, authorize release or authenticate the
@@ -175,21 +175,23 @@ def verify_compiled(scratch, checkout, prepared, environment, evidence):
     """
     safe.private_directory(scratch)
     plan = composition.checked_plan()
+    artwork = composition.output_admission(plan, environment, checkout, artwork_evidence)
     accepted = control.verify(checkout=checkout, composition_sha=safe.canonical(plan),
-                              environment_sha=safe.canonical(environment), **evidence)
-    safe.need(prepared["checkout"] == checkout and prepared["control"] == accepted, "prepared identity")
+                              environment_sha=safe.canonical(environment), artwork=artwork, **evidence)
+    safe.need(prepared["checkout"] == checkout and prepared["control"] == accepted and
+              prepared["composition"]["artwork_review_sha256"] == artwork["review_sha256"], "prepared identity")
     helper = legacy()
     b = helper.b
     raw, alpha, final = (scratch / "compose" / name
                          for name in ("reference.raw", "alpha001.raw", "alpha002.raw"))
     asset = composition.rendered_asset(scratch / "sleep-en.pgm", plan, environment,
-                                       prepared["render"], checkout, "alpha-002")
+                                       prepared["render"], checkout, "alpha-002", artwork_evidence)
     manifest001 = safe.json_bytes(pre.pinned_git_blob(
         composition.ALPHA_MANIFEST, "a4a78f8d9ba48a8cb29b0f65dfdb80548348610d"))
     safe.need(safe.canonical(manifest001) == composition.ALPHA_MANIFEST_SHA, "Alpha001 manifest")
     import tempfile
     with tempfile.TemporaryDirectory(dir=scratch, prefix="verify-final-") as name:
-        image = composition.verify_composition(raw, alpha, final, manifest001, asset, Path(name))
+        image = composition.verify_composition(raw, alpha, final, manifest001, asset, Path(name), artwork["asset_sha256"])
         boot = helper.boot_hash(final, Path(name) / "boot")
         modules = helper.module_hashes(final, Path(name) / "modules")
     safe.need(modules == prepared["kernel_modules"] and boot == control.BOOT and

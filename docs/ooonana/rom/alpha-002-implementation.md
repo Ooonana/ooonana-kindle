@@ -3,8 +3,10 @@
 # Alpha 002 isolated implementation successor — HOLD
 
 HQ issue 6 comment 7298413393 and Team 1 security review issue 5 comment
-7297928809 / issue 6 comment 7297937373 control this work. This successor is
-based on 56679f94f6818d078e702888fdbebf1988ad416b. The original five-file
+7297928809 / issue 6 comment 7297937373 control this work. HQ owner artwork
+change 7298541961 supersedes the original planned design; Team4 source handoff
+7298629300 supplies exact blobs. This successor is based on
+4a791a15c0118378ed9e7254b114fdc3332f95ff. The original five-file
 readiness document and historical receipts are retained as historical evidence.
 The labels P1-P5 below mean Team 1's requirements, not the earlier readiness
 report's numbering. No tests, rendering, image edits, builds, signing,
@@ -31,20 +33,38 @@ workflows, branch publication, merges or artifact retention were executed.
   source. Still HOLD: no authenticated live terminal evidence provider,
   actual API27 v2/signature/compiled manifest verification or signer trust.
 - alpha-002-composition.json: exact unapproved plan, not a permission.
-  Historical source 765508cb4e06ee11f487e1942af45a7a900b35cf remains
-  historical and is not claimed as an ancestor. Prospective source is
-  frozen main 72ed339826ffd9804d0af70475451fba2cf8421b, a true ancestor,
-  with exact matching SVG/renderer blobs and historical SHA256s. The
-  legacy ancestry gate is unchanged. Future approval must bind exact
-  plan, render environment and adapter hash; no self-referential checkout
-  hash in an in-tree approval. Both approval manifests remain empty.
-- alpha002_render.py: sleep-only two-pass render using explicit reviewed
-  tool/font files and environment, actual font resolution, text-band/
-  status-line and exact historical PGM checks; verify declared closure
-  and adapter bytes before/after. No boot/icon render. Complete runtime
-  dependency/loader/config/namespace attestation and enforceable job limits
-  remain future admission requirements; declared closure alone is not
-  proof of completeness.
+  The owner-selected 1191-byte source and Team4 contract are imported
+  byte-for-byte from detached eb60eb3320c5a03691fb300be1d5e21bea9652e5;
+  this is not a merge or ancestry claim. Historical source
+  765508cb4e06ee11f487e1942af45a7a900b35cf and its output receipts remain
+  historical only. Prospective source commit, asset_commit and new PGM
+  digest are null. A future reviewed actual ancestor containing the exact
+  owner source and local implementation closure must be pinned in a later
+  committed render admission. Frozen main is not the owner source ancestor.
+  The original historical gate is unchanged. Both approval manifests remain empty.
+- alpha002_artwork.py: exact source identity, deterministic permitted
+  XML normalization (1072x1448 xMidYMid meet, DejaVu Sans, currentColor
+  resolved), PGM/white corner/top100/contrast/mark and text-band checks,
+  lossless bounded deterministic PNG codec and pixel equality. The first
+  preview render has its own committed source/environment admission, not
+  image-edit permission. Later independent review must bind actual
+  preview run/job/log/artifact evidence, exact source/plan/environment,
+  all four actual output hashes, owner runtime approval and rights/notice
+  review digests. The prior preview checkout must be a true ancestor
+  with the exact local closure and committed preview admission. Both the
+  exact post-trial runtime review and existing integration approval of the
+  actual asset manifest are mandatory before control/Alpha002. Independent
+  authentication and rights confirmation are not provided by this source.
+- alpha002_render.py: two-pass sleep-only render in separate private
+  scratch lanes, explicit pinned tools/fonts, actual font resolution,
+  white background and aspect-fit without pixel repair. Compare complete
+  PGM/PNG/normalized bytes; revalidate closure and source. Schema2 receipt
+  records actual observed hashes; control/Alpha002 must reproduce the
+  independently reviewed preview outputs. No old artwork digest is an
+  active target. Proposed 120s after verified provisioning and 64MiB
+  scratch are not measured or whole-job enforcement. No boot/icon render.
+  Complete runtime dependency/loader/config/namespace attestation and
+  enforceable job limits remain future admission requirements.
 - alpha002_control.py: explicit same-checkout terminal control validation
   (no assert); independently authenticated approval digest, exact workflow
   blob/ID, owner/repo/main/first attempt, mandatory steps, raw job-log
@@ -81,15 +101,20 @@ workflows, branch publication, merges or artifact retention were executed.
 ## Controlling remaining gates
 
 P1: Composition source is present, actual image/render/installer evidence
-absent. Require owner appearance/license approval, both exact approval records,
-fresh actual control and Alpha002 render receipts from the same checkout,
+absent. Owner source selection is not runtime acceptance. Require separate
+preview admission, exact actual preview output and independently authenticated
+terminal evidence, owner final appearance/rights/license confirmation, exact
+post-trial runtime review and integration approval, fresh actual control and
+Alpha002 render receipts from the same checkout reproducing the approved bytes,
 complete immutable input and output/metadata/hash verification. Preserve
 original fingerprint, Chinese art, PinyinIME/Launcher3Go/WeRead, APKs/ART,
 original kernel/modules/public ramdisk/platform/SELinux/data/recovery.
 Actual compiled helper is not a boot or antirollback claim.
 
 P2: No current workflow supports Alpha002 or produces the prospective
-control/terminal markers. Future approved driver must bind exact stage and
+preview/control/terminal markers. The source proposes a terminal preview review
+job identity for future HQ review, not a dispatch or allocation; the artwork-only
+caps do not authorize a separate hosted job. Future approved driver must bind exact stage and
 checkout, first attempt, trusted authenticated HQ control digest, actual
 terminal log/job/artifact records, full host dependency admission and
 resource enforcement; no old control reuse, retry or assert-only gate.
@@ -118,7 +143,8 @@ security, authority, recovery and namespace/anchor barriers unchanged.
 
 42/70 planning minutes remain, zero reserved. Prior illustrative
 12 control + 16 Alpha002 + optional 10 IME = 38 leaves 4; core 28 leaves
-14. No measured new wall-time fit or authorization. Two fresh reference
+14. These figures do not yet account for the initial preview review and revised
+render gate. No measured new wall-time fit or authorization. Two fresh reference
 acquisitions are 397320322 exact asset bytes before other provisioning.
 Admission proposal 10GiB free, 6GiB working scratch, residual 2GiB, system
 reserve 8MiB, ZIP <=220MiB. Exact full provisioning/host runtime closure,

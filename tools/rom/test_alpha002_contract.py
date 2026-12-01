@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
+import alpha002_artwork as art
 import alpha002_compose as compose
 import alpha002_control as control
 import alpha002_inputs as safe
@@ -182,8 +183,10 @@ class CompositionTests(unittest.TestCase):
     def test_exact_plan_and_empty_approval(self):
         plan = compose.checked_plan()
         self.assertEqual(plan, compose.expected_plan())
-        self.assertEqual(plan["render_source"]["commit"], compose.SOURCE)
-        self.assertNotEqual(plan["render_source"]["commit"], plan["historical_render_commit"])
+        self.assertIsNone(plan["render_source"]["commit"])
+        self.assertIsNone(plan["sleep"]["after_sha256"])
+        self.assertIsNone(plan["sleep"]["asset_commit"])
+        self.assertEqual(plan["render_source"]["svg_sha256"], art.SOURCE_SHA)
         # Exact empty committed lists must block both prospective and historical routes.
         with self.assertRaises(ValueError):
             pre.review("sleep_assets", {"kind": "alpha002-prospective-render"})
@@ -204,14 +207,53 @@ class CompositionTests(unittest.TestCase):
 
     def test_prospective_provenance(self):
         plan = compose.checked_plan()
-        handoff = compose.source_provenance(plan)
-        self.assertEqual(handoff["source_commit"], pre.ART_SOURCE)
-        self.assertFalse(handoff["approved_for_image_edit"])
-        env = {"schema":1, "kind":"alpha002-render-environment", "source_commit":compose.SOURCE,
-               "tools":handoff["tools_sha256"], "fonts":handoff["fonts"],
-               "closure_sha256":"1"*64, "adapter_sha256":"2"*64}
+        head = pre.git("rev-parse", "HEAD").decode().strip()
+        for commit in (None, head, compose.SOURCE, pre.ART_SOURCE):
+            with self.subTest(commit=commit), self.assertRaises((ValueError, OSError, __import__("subprocess").CalledProcessError)):
+                art.source_provenance(commit)
+        source = art.source_bytes()
+        self.assertEqual(len(source), 1191)
+        self.assertEqual(pre.sha(source), art.SOURCE_SHA)
+        self.assertEqual(plan["render_source"]["svg_sha256"], art.SOURCE_SHA)
+
+    def test_owner_normalization(self):
+        import xml.etree.ElementTree as ET
+        source = art.source_bytes()
+        normalized = art.normalize(source)
+        self.assertEqual(normalized, art.normalize(source))
+        root = ET.fromstring(normalized)
+        self.assertEqual((root.get("width"), root.get("height")), ("1072", "1448"))
+        self.assertEqual(root.get("preserveAspectRatio"), "xMidYMid meet")
+        self.assertEqual(root.get("font-family"), "DejaVu Sans")
+        self.assertEqual(len(list(root.iter())), 11)
         with self.assertRaises(ValueError):
-            compose.render_admission(plan, env)
+            art.normalize(source + b" ")
+
+    def test_owner_preview_codec(self):
+        raw = bytearray(b"\xff" * (art.W * art.H))
+        for y in (400, 830, 940, 1030):
+            raw[y*art.W+100:y*art.W+200] = b"\x00"*100
+        pgm = intake.PGM + bytes(raw)
+        png = art.preview_png(bytes(raw))
+        self.assertEqual(art.decode_preview(png), bytes(raw))
+        self.assertEqual(art.pixels(pgm), bytes(raw))
+        ids = art.output_ids(pgm, png, art.normalize(art.source_bytes()))
+        self.assertEqual(ids["asset_sha256"], pre.sha(pgm))
+        for bad in (png+b"x", png[:-1], png[:20]+b"X"+png[21:]):
+            with self.assertRaises(ValueError):
+                art.decode_preview(bad)
+        raw[0] = 0
+        with self.assertRaises(ValueError):
+            art.pixels(intake.PGM+bytes(raw))
+
+    def test_preview_does_not_grant_edit(self):
+        plan = compose.checked_plan()
+        with self.assertRaises((ValueError, KeyError)):
+            compose.output_admission(plan, {}, "a"*40, {})
+        with self.assertRaises(ValueError):
+            pre.review("sleep_assets", {"kind":"alpha002-owner-preview-render-admission"})
+        with self.assertRaises(ValueError):
+            pre.review("sleep_assets", {"kind":"alpha002-owner-runtime-review"})
 
 
 class ControlTests(unittest.TestCase):
@@ -227,10 +269,17 @@ class ControlTests(unittest.TestCase):
         url = "https://github.com/Ooonana/ooonana-kindle/releases/download/" + version + "/" + name
         template_sha = "ed2c9c44393c9ac7768854567e6729c5d3d46939f9460e2c1008bc9c98fb2b2c"
         data_sha = "414954ac6c405972fb6f6549cbeac94f596ad3785e2b62a26d3f47e1bbef065e"
-        render = {"schema":1, "kind":"alpha002-prospective-sleep-render",
-                  "checkout":checkout, "stage":"control", "source_commit":compose.SOURCE,
-                  "composition_sha256":plan_sha, "environment_sha256":env_sha,
-                  "asset_sha256":pre.ART_SHA, "bytes":1552273, "repeat_sha256":pre.ART_SHA}
+        artwork = {"source_commit":"c"*40,"review_sha256":"9"*64,"asset_sha256":"1"*64,
+                   "preview_sha256":"2"*64,"pixel_sha256":"3"*64,"normalized_svg_sha256":"4"*64,
+                   "preview_bytes":1234}
+        render = {"schema":2, "kind":"alpha002-owner-sleep-render",
+                  "checkout":checkout, "stage":"control", "source_commit":artwork["source_commit"],
+                  "source_sha256":art.SOURCE_SHA,"composition_sha256":plan_sha,
+                  "environment_sha256":env_sha,"bytes":1552273,
+                  **{k:artwork[k] for k in (*art.OUTPUT_KEYS,"preview_bytes")},
+                  "repeat_sha256":artwork["asset_sha256"],
+                  "repeat_preview_sha256":artwork["preview_sha256"],
+                  "repeat_normalized_svg_sha256":artwork["normalized_svg_sha256"]}
         evidence = {"schema":1, "kind":"reference-derived-control-repack",
                     "source_commit":checkout, "upstream_system_sha256":control.RAW,
                     "raw_sha256":control.RAW, "aosp_compiled":False, "kernel_compiled":False,
@@ -274,7 +323,7 @@ class ControlTests(unittest.TestCase):
                          ("REFERENCE_CONTROL_REPACK_PASS",result),("ALPHA002_CONTROL_TERMINAL_EVIDENCE",terminal))).encode()
         return {"checkout":checkout,"run":run,"jobs":{"total_count":1,"jobs":[job]},
                 "artifacts":{"total_count":0,"artifacts":[]},"log_bytes":logs,
-                "render_receipt":render,"composition_sha":plan_sha,"environment_sha":env_sha}
+                "render_receipt":render,"composition_sha":plan_sha,"environment_sha":env_sha,"artwork":artwork}
 
     def invoke(self, values):
         a = {"schema":1,"kind":"alpha002-control-acceptance","checkout":values["checkout"],
@@ -288,6 +337,23 @@ class ControlTests(unittest.TestCase):
 
     def test_control_positive_synthetic(self):
         self.assertEqual(self.invoke(self.fixture())["control_run_id"],11)
+
+    def test_control_owner_output_mismatch(self):
+        for field in (*art.OUTPUT_KEYS,"source_commit","preview_bytes"):
+            d = self.fixture()
+            d["artwork"][field] = 2345 if field == "preview_bytes" else "8"*(40 if field=="source_commit" else 64)
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.invoke(d)
+
+    def test_receipt_stage_and_repeat(self):
+        d = self.fixture()
+        r = d["render_receipt"]
+        args = (d["checkout"],"control",d["artwork"]["source_commit"],d["composition_sha"],d["environment_sha"],d["artwork"])
+        self.assertEqual(art.receipt_shape(r,*args)["asset_sha256"],d["artwork"]["asset_sha256"])
+        for key,value in (("stage","preview"),("repeat_sha256","0"*64),("source_sha256","0"*64),
+                          ("schema",1),("repeat_preview_sha256","0"*64),("normalized_svg_sha256","0"*64)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                art.receipt_shape(dict(r,**{key:value}),*args)
 
     def test_control_semantic_rejections(self):
         for field, value in (("run_attempt",2),("head_sha","b"*40),("conclusion","failure"),

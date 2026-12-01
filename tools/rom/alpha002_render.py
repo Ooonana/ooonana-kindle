@@ -12,7 +12,10 @@ from pathlib import Path
 import resource
 import subprocess
 import tempfile
+import time
+import struct
 
+import alpha002_artwork as art
 import alpha002_inputs as safe
 import alpha002_preflight as pre
 import alpha002_compose as composition
@@ -40,7 +43,7 @@ def verify_closure(environment, closure):
         safe.need(total <= 512 << 20 and
                   safe.file_digest(Path(path), record["bytes"]) == record, "closure bytes")
     for role, digest in {**environment["tools"], **environment["fonts"]}.items():
-        safe.need(files[roles[role]]["sha256"] == digest, "historical tool/font pin")
+        safe.need(files[roles[role]]["sha256"] == digest, "reviewed tool/font pin")
     adapter = safe.read(Path(__file__).absolute(), 1 << 20, environment["adapter_sha256"])
     safe.need(adapter == pre.git("show", "HEAD:tools/rom/alpha002_render.py"), "render adapter identity")
     return {name: Path(path) for name, path in roles.items()}
@@ -57,60 +60,89 @@ def run_to(argv, target, limit, cwd, env, timeout):
     return safe.read(target, limit)
 
 
-def render_twice(plan, environment, closure, checkout, stage, scratch):
+def render_twice(plan, environment, closure, checkout, stage, scratch, artwork_evidence=None):
     safe.private_directory(scratch)
-    safe.need(stage in ("control", "alpha-002") and
+    safe.need(stage in ("preview", "control", "alpha-002") and
               pre.git("rev-parse", "HEAD").decode().strip() == checkout, "render checkout")
     admission = composition.render_admission(plan, environment)
+    if stage == "preview":
+        safe.need(artwork_evidence is None, "preview is not image edit authority")
+        approved = None
+    else:
+        approved = composition.output_admission(plan, environment, checkout, artwork_evidence)
     tools = verify_closure(environment, closure)
-    source = safe.read(composition.ROOT / composition.SVG, 1 << 20)
-    safe.need(source == pre.git("show", composition.SOURCE + ":" + composition.SVG),
-              "render source changed")
+    source = art.source_bytes()
+    normalized = art.normalize(source)
     results = []
-    with tempfile.TemporaryDirectory(dir=scratch, prefix="sleep-render-") as name:
+    deadline = time.monotonic() + 120
+    def run(argv, target, limit, cwd, env, timeout):
+        remaining = deadline-time.monotonic()
+        safe.need(remaining > 0, "render deadline")
+        return run_to(argv,target,limit,cwd,env,min(timeout,remaining))
+    with tempfile.TemporaryDirectory(dir=scratch, prefix="owner-sleep-render-") as name:
         work = Path(name)
-        # Do not inherit host environment variables, user font caches or HOME.
-        # The approved fontconfig and complete externally authenticated runtime
-        # closure must match this deliberately narrow invocation.
-        env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TZ": "UTC",
-               "HOME": str(work), "XDG_CACHE_HOME": str(work / "cache"),
-               "FONTCONFIG_FILE": str(tools["fontconfig"])}
-        for i, (family, role) in enumerate((("DejaVu Sans", "DejaVuSans.ttf"),
-                                            ("DejaVu Sans:style=Bold", "DejaVuSans-Bold.ttf"))):
-            found = run_to([tools["fc-match"], "-f", "%{file}", family],
-                           work / ("font" + str(i)), 4096, work, env, 15)
-            safe.need(found.decode("utf-8") == str(tools[role]), "font resolution")
-        # Exact pinned SVG bytes; same generic-font concretization as historical renderer.
-        svg = work / "sleep.svg"
-        svg.write_bytes(source.replace(b'font-family="sans-serif"', b'font-family="DejaVu Sans"'))
         for i in range(2):
-            raster = work / ("raster" + str(i) + ".png")
-            # rsvg writes to stdout; no arbitrary filename argument.
-            run_to([tools["rsvg-convert"], "--format=png", "--background-color=white", svg],
-                   raster, 8 << 20, work, env, 30)
-            raw = run_to([tools["convert"], "-background", "white", raster, "-alpha", "remove",
-                          "-alpha", "off", "-colorspace", "Gray", "-depth", "8", "gray:-"],
-                         work / ("pixels" + str(i)), 1072 * 1448, work, env, 45)
-            safe.need(len(raw) == 1072 * 1448 and min(raw) <= 32 and max(raw) == 255 and
-                      raw.count(255) >= len(raw) // 2 and
-                      all(p == 255 for p in raw[:1072 * 100]), "render pixels")
-            for start, end in ((350, 760), (790, 900), (900, 990), (990, 1080)):
-                safe.need(sum(p < 128 for p in raw[start*1072:end*1072]) >= 50, "render text band")
-            data = intake.PGM + raw
-            safe.need(pre.sha(data) == pre.ART_SHA, "historical expected PGM")
-            results.append(data)
-        safe.need(results[0] == results[1], "nonrepeatable render")
-        verify_closure(environment, closure)
-        composition.source_provenance(plan)
-        target = scratch / "sleep-en.pgm"
-        with target.open("xb") as out:
-            out.write(results[0])
-            out.flush()
-            os.fsync(out.fileno())
-    receipt = {"schema": 1, "kind": "alpha002-prospective-sleep-render", "checkout": checkout,
-               "stage": stage, "source_commit": composition.SOURCE,
-               "composition_sha256": admission["composition_sha256"],
-               "environment_sha256": admission["environment_sha256"], "asset_sha256": pre.ART_SHA,
-               "bytes": len(results[0]), "repeat_sha256": pre.sha(results[1])}
-    composition.rendered_asset(target, plan, environment, receipt, checkout, stage)
-    return target, receipt
+            # Distinct scratch and cache per render; exact same normalized bytes.
+            lane = work / str(i)
+            lane.mkdir(mode=0o700)
+            env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TZ": "UTC",
+                   "HOME": str(lane), "XDG_CACHE_HOME": str(lane / "cache"),
+                   "FONTCONFIG_FILE": str(tools["fontconfig"])}
+            for j, (family, role) in enumerate((("DejaVu Sans", "DejaVuSans.ttf"),
+                                                ("DejaVu Sans:style=Bold", "DejaVuSans-Bold.ttf"))):
+                found = run([tools["fc-match"], "-f", "%{file}", family],
+                            lane / ("font" + str(j)), 4096, lane, env, 15)
+                safe.need(found.decode("utf-8") == str(tools[role]), "font resolution")
+            svg = lane / "sleep.svg"
+            svg.write_bytes(art.normalize(source))
+            safe.need(safe.read(svg,16384) == normalized, "normalized bytes changed")
+            raster = lane / "raster.png"
+            png = run([tools["rsvg-convert"], "--format=png", "--background-color=white", svg],
+                      raster, 8 << 20, lane, env, 30)
+            safe.need(len(png)>=33 and png[:8]==b"\x89PNG\r\n\x1a\n" and png[12:16]==b"IHDR" and
+                      struct.unpack(">II",png[16:24])==(art.W,art.H), "raster viewport")
+            raw = run([tools["convert"], "-background", "white", raster, "-alpha", "remove",
+                       "-alpha", "off", "-colorspace", "Gray", "-depth", "8", "gray:-"],
+                       lane / "pixels", art.W*art.H, lane, env, 45)
+            pgm = intake.PGM + raw
+            art.pixels(pgm)
+            preview = art.preview_png(raw)
+            ids = art.output_ids(pgm, preview, normalized)
+            results.append((pgm,preview,normalized,ids))
+            # Accounting of our regular scratch files; future outer driver must
+            # enforce hard cumulative process, disk and network bounds.
+            total = 0
+            for p in work.rglob("*"):
+                safe.need(not p.is_symlink() and (p.is_dir() or p.is_file()), "render scratch type")
+                if p.is_file():
+                    total += p.stat().st_size
+            safe.need(total <= 64<<20 and time.monotonic() <= deadline, "render scratch/deadline")
+        safe.need(results[0] == results[1], "nonrepeatable owner artwork")
+        verify_closure(environment,closure)
+        composition.render_admission(plan,environment)
+        pgm,preview,normalized,ids = results[0]
+        receipt = {"schema":2,"kind":"alpha002-owner-sleep-render","checkout":checkout,
+                   "stage":stage,"source_commit":environment["source_commit"],
+                   "source_sha256":art.SOURCE_SHA,"composition_sha256":admission["composition_sha256"],
+                   "environment_sha256":admission["environment_sha256"],"bytes":len(pgm),
+                   "preview_bytes":len(preview),"repeat_sha256":results[1][3]["asset_sha256"],
+                   "repeat_preview_sha256":results[1][3]["preview_sha256"],
+                   "repeat_normalized_svg_sha256":results[1][3]["normalized_svg_sha256"],**ids}
+        art.receipt_shape(receipt,checkout,stage,environment["source_commit"],
+                          admission["composition_sha256"],admission["environment_sha256"],approved)
+        safe.need(time.monotonic() <= deadline, "render deadline")
+        for filename,content in (("sleep-en.pgm",pgm),("sleep-preview.png",preview),
+                                 ("sleep-normalized.svg",normalized)):
+            with (scratch/filename).open("xb") as out:
+                out.write(content)
+                out.flush()
+                os.fsync(out.fileno())
+    target = scratch / "sleep-en.pgm"
+    if stage != "preview":
+        composition.rendered_asset(target,plan,environment,receipt,checkout,stage,artwork_evidence)
+    else:
+        # The first actual render provides bytes for review, never edit authority.
+        safe.need(art.output_ids(safe.read(target,art.PGM_BYTES),
+                  safe.read(scratch/"sleep-preview.png",art.PNG_LIMIT),
+                  safe.read(scratch/"sleep-normalized.svg",16384)) == ids,"preview output recheck")
+    return target,receipt

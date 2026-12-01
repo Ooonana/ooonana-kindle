@@ -78,6 +78,7 @@ def render_twice(plan, environment, closure, checkout, stage, scratch, artwork_e
     source = art.source_bytes()
     normalized = art.normalize(source)
     results = []
+    face_reports=[]
     def run(argv, target, limit, cwd, env, timeout):
         remaining = deadline-time.monotonic()
         safe.need(remaining > 0, "render deadline")
@@ -107,7 +108,10 @@ def render_twice(plan, environment, closure, checkout, stage, scratch, artwork_e
             env["FONTCONFIG_PATH"]=str(lane)
             # No current actual Pango/librsvg glyph-face observer: deny before
             # any tool invocation until that separately reviewed provider exists.
-            runtime.require_face_resolution(state,environment,lane)
+            observer=runtime.require_face_resolution(state,environment,lane)
+            safe.need(str(observer) in closure["files"] and
+                      closure["files"][str(observer)]["sha256"]==state["observer_sha256"],
+                      "actual observer in reviewed render closure")
             for j, (family, role) in enumerate((("DejaVu Sans", "DejaVuSans.ttf"),
                                                 ("DejaVu Sans:style=Bold", "DejaVuSans-Bold.ttf"))):
                 found = run([tools["fc-match"], "-f", "%{file}\n%{family}\n%{style}\n%{charset}\n", family],
@@ -118,11 +122,13 @@ def render_twice(plan, environment, closure, checkout, stage, scratch, artwork_e
                 f.write(art.normalize(source))
             safe.need(safe.read(svg,16384) == normalized, "normalized bytes changed")
             raster = lane / "raster.png"
+            raster_env=dict(env,LD_PRELOAD=str(observer),ALPHA002_FACE_REPORT=str(lane/"face-report.tsv"))
             png = run([tools["rsvg-convert"], "--format=png", "--background-color=white", svg],
-                      raster, 8 << 20, lane, env, 30)
+                      raster, 8 << 20, lane, raster_env, 30)
             boundary.opaque_raster(png,art.W,art.H)
-            raw = run([tools["convert"], "-background", "white", raster, "-alpha", "remove",
-                       "-alpha", "off", "-colorspace", "Gray", "-depth", "8", "gray:-"],
+            safe.need(safe.read(raster,8<<20)==png,"same opaque intermediate bytes")
+            face_reports.append(runtime.observe_faces(state,lane,{n:str(tools[n]) for n in environment["fonts"]}))
+            raw = run([tools["convert"], "-background", "white", raster, "-alpha", "off", "-colorspace", "Gray", "-depth", "8", "gray:-"],
                        lane / "pixels", art.W*art.H, lane, env, 45)
             pgm = intake.PGM + raw
             art.pixels(pgm)
@@ -137,7 +143,8 @@ def render_twice(plan, environment, closure, checkout, stage, scratch, artwork_e
                 if p.is_file():
                     total += p.stat().st_size
             safe.need(total <= 64<<20 and time.monotonic() <= deadline, "render scratch/deadline")
-        safe.need(results[0] == results[1], "nonrepeatable owner artwork")
+        safe.need(results[0] == results[1] and boundary.same(face_reports[0],face_reports[1]),
+                  "nonrepeatable owner artwork/observed glyphs")
         verify_closure(environment,closure)
         composition.render_admission(plan,environment)
         pgm,preview,normalized,ids = results[0]
@@ -165,4 +172,8 @@ def render_twice(plan, environment, closure, checkout, stage, scratch, artwork_e
         safe.need(art.output_ids(safe.read(target,art.PGM_BYTES),
                   safe.read(scratch/"sleep-preview.png",art.PNG_LIMIT),
                   safe.read(scratch/"sleep-normalized.svg",16384)) == ids,"preview output recheck")
+    # Return actual observed glyph telemetry separately from the historical
+    # schema2 byte receipt; the root supervisor binds both passes.
+    with safe.exclusive_file(scratch/"renderer-observation.json") as out:
+        out.write(boundary.canonical_bytes({"passes":face_reports,"checkout":checkout,"stage":stage}))
     return target,receipt

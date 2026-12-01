@@ -3,7 +3,6 @@
 """Pure bounded validators. No I/O, renderer, build or authority provisioning."""
 import base64
 import hashlib
-import hmac
 import json
 import re
 import struct
@@ -175,28 +174,10 @@ def preview_transport(log, artifacts, files):
     return inventory
 
 
-# No independently provisioned HQ trust anchor exists. Never accept a caller
-# supplied key or self-hash. A reviewed successor must pin the public key.
-HQ_RSA_N = None
-HQ_RSA_E = 65537
-
-
+# Historical compatibility entrypoints deliberately deny. Native admission
+# is the only active authority; no public key or signature scheme is provisioned.
 def authenticate(record, signature):
-    """Verify signed canonical record with pinned RSA SHA256 PKCS#1 v1.5 root."""
-    need(type(HQ_RSA_N) is int and HQ_RSA_N.bit_length()>=2048, "HQ authority unavailable")
-    value=strict_json(record)
-    need(record==canonical_bytes(value), "authority canonical encoding")
-    k=(HQ_RSA_N.bit_length()+7)//8
-    need(type(signature) is bytes and len(signature)==k and int.from_bytes(signature,"big")<HQ_RSA_N,
-         "authority signature length")
-    digestinfo=bytes.fromhex("3031300d060960864801650304020105000420")+hashlib.sha256(record).digest()
-    expected=b"\0\1"+b"\xff"*(k-len(digestinfo)-3)+b"\0"+digestinfo
-    actual=pow(int.from_bytes(signature,"big"),HQ_RSA_E,HQ_RSA_N).to_bytes(k,"big")
-    need(hmac.compare_digest(actual,expected), "authority signature")
-    return value
-
+    raise ValueError("authority unavailable: use GitHub-native admission")
 
 def require_signed(record, signature, expected):
-    value=authenticate(record,signature)
-    need(same(value,expected), "authority scope")
-    return value
+    raise ValueError("authority unavailable: use GitHub-native admission")

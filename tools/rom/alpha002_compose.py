@@ -68,7 +68,11 @@ def render_admission(plan, environment):
               "source_commit": environment["source_commit"],
               "composition_sha256": safe.canonical(plan),
               "environment_sha256": safe.canonical(environment)}
-    pre.review("sleep_assets", record)
+    state=runtime.isolated()
+    runtime.admit(state["record"]["stage"],state["record"]["checkout"],
+                  record["composition_sha256"],record["environment_sha256"])
+    if state["record"]["stage"]!="preview":
+        pre.review("sleep_assets", record)
     return record
 
 

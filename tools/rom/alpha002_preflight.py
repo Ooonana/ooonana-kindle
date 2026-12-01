@@ -106,12 +106,10 @@ def require_integration(lane,item):
 
 
 def sleep_prerequisites(asset, manifest):
-    pinned_git_blob(HANDOFF.relative_to(ROOT).as_posix(),
-                    "4f5d585fdd58672ac3fc0fedabc60ca730fb6993")
-    pinned_git_blob(BRANDING.relative_to(ROOT).as_posix(),
-                    "9338c3485b339c3aa0daacb14ccba31faf90a478")
-    handoff = safe.json_bytes(safe.read(HANDOFF, 1 << 20))
-    branding = safe.json_bytes(safe.read(BRANDING, 1 << 20))
+    handoff = safe.json_bytes(pinned_git_blob(HANDOFF.relative_to(ROOT).as_posix(),
+                    "4f5d585fdd58672ac3fc0fedabc60ca730fb6993"))
+    branding = safe.json_bytes(pinned_git_blob(BRANDING.relative_to(ROOT).as_posix(),
+                    "9338c3485b339c3aa0daacb14ccba31faf90a478"))
     expected = {"schema": 1, "kind": "equal-size-runtime-asset",
                 "base_raw_sha256": intake.ALPHA, "raw_bytes": rom.SYSTEM,
                 "target": intake.SLEEP, "before_sha256": ART_BEFORE,
@@ -218,8 +216,7 @@ def keyboard_prerequisites(unsigned, signed, receipt, manifest, checkout,
              terminal["compiler_blob"] == "c99f23bacf0955e7e9ae4abd66dc1533aca695ba" and
              safe.hex256(terminal["job_log_sha256"]) and safe.hex256(terminal["artifact_manifest_sha256"]),
              "independently reviewed terminal evidence required")
-    boundary.require_signed(authority_record,authority_signature,
-                            {"kind":"alpha002-keyboard-terminal-acceptance","terminal":terminal})
+    runtime.prior_acceptance({"kind":"alpha002-keyboard-terminal-acceptance","terminal":terminal})
     build_source = terminal["source_commit"]
     require_ancestor(build_source)
     # Sidecar-only review; never populate or use the system APK insertion list.

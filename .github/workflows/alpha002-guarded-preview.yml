@@ -1,0 +1,132 @@
+# SPDX-License-Identifier: Apache-2.0
+# SOURCE DRAFT ONLY. Separate authorization required before publication or settings.
+name: Alpha 002 guarded official preview
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        type: string
+        required: true
+        description: Exact HQ-reviewed source commit
+      confirm_free_quota:
+        type: boolean
+        default: false
+        description: Owner independently confirmed zero overage and remaining allocation
+permissions:
+  contents: read
+  actions: read
+  deployments: read
+concurrency:
+  group: alpha002-official-preview
+  cancel-in-progress: false
+jobs:
+  preview:
+    name: Alpha 002 artwork review
+    if: github.event_name == 'workflow_dispatch' && github.run_attempt == '1' && github.repository_id == '1473245948' && github.actor_id == '155229451' && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main' && inputs.confirm_free_quota
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: alpha002-owner-preview
+    steps:
+      - name: Confirm exact reviewed checkout before downloads
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" && "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" ]]
+      - name: Render prospective sleep artwork
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ALPHA002_RUN_ADMISSION: ${{ vars.ALPHA002_RUN_ADMISSION }}
+        run: |
+          # NO checkout action, download, install or provisioning. Existing
+          # reviewed rootfs and manifest must already be present; otherwise HOLD.
+          # Environment rule/approval is independently checked by supervisor.
+          /usr/bin/python3 -I -B - <<'PY'
+          import json, os, re, subprocess, time
+          deadline_ns=time.monotonic_ns()+120*10**9
+          e=os.environ
+          def need(ok):
+              if not ok:
+                  raise SystemExit("HOLD: missing exact run admission")
+          def pairs(rows):
+              out={}
+              for k,v in rows:
+                  need(k not in out)
+                  out[k]=v
+              return out
+          def reject(_):
+              raise ValueError("unsupported JSON number")
+          text=e.get("ALPHA002_RUN_ADMISSION","")
+          need(0<len(text)<=16384)
+          record=json.loads(text,object_pairs_hook=pairs,parse_float=reject,parse_constant=reject)
+          ctx={"run_id":int(e["GITHUB_RUN_ID"]),"attempt":int(e["GITHUB_RUN_ATTEMPT"]),
+               "checkout":e["GITHUB_SHA"],"workflow_sha":e["GITHUB_WORKFLOW_SHA"],
+               "repository_id":int(e["GITHUB_REPOSITORY_ID"]),"actor_id":int(e["GITHUB_ACTOR_ID"]),
+               "event":e["GITHUB_EVENT_NAME"],"ref":e["GITHUB_REF"]}
+          need(record["stage"]=="preview" and type(record["run_id"]) is int and
+               record["run_id"]==ctx["run_id"] and record["checkout"]==ctx["checkout"]==
+               ctx["workflow_sha"] and re.fullmatch("[0-9a-f]{40}",ctx["checkout"]) and
+               ctx["attempt"]==record["attempt"]==1 and ctx["repository_id"]==1473245948 and
+               ctx["actor_id"]==155229451 and ctx["event"]=="workflow_dispatch" and
+               ctx["ref"]=="refs/heads/main")
+          # Root bootstrap only reads fixed, pre-existing bytes. Verify its
+          # executable source and imports against the authenticated commit
+          # before executing any project Python as root. No token in argv.
+          bootstrap=r'''
+          import base64, hashlib, io, json, os, pathlib, stat, sys, time, types, urllib.request
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*a,**k):
+                  raise ValueError("API redirect denied")
+          def need(ok):
+              if not ok:
+                  raise ValueError("HOLD: reviewed pre-existing supervisor unavailable")
+          raw=sys.stdin.buffer.read(65537)
+          need(0<len(raw)<=65536)
+          data=json.loads(raw)
+          root=pathlib.Path("/opt/alpha002/preview-root/repo/tools/rom")
+          for p in (root,*root.parents):
+              st=p.lstat()
+              need(stat.S_ISDIR(st.st_mode) and st.st_uid==0 and not st.st_mode&0o022)
+          opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
+          verified={}
+          for name in ("alpha002_supervisor.py","alpha002_boundary.py","alpha002_admission.py","alpha002_observation.py","alpha002_namespace.py"):
+              p=root/name
+              st=p.lstat()
+              need(stat.S_ISREG(st.st_mode) and st.st_uid==0 and st.st_nlink==1 and
+                   not st.st_mode&0o022 and 0<st.st_size<=1<<20)
+              local=p.read_bytes()
+              url="https://api.github.com/repos/Ooonana/ooonana-kindle/contents/tools/rom/"+name+"?ref="+data["context"]["checkout"]
+              req=urllib.request.Request(url,headers={"Authorization":"Bearer "+data["token"],
+                    "Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"})
+              with opener.open(req,timeout=10) as response:
+                  need(response.status==200 and not response.headers.get("Link"))
+                  body=response.read((2<<20)+1)
+              need(len(body)<=2<<20)
+              item=json.loads(body)
+              blob=hashlib.sha1(b"blob "+str(len(local)).encode()+b"\0"+local).hexdigest()
+              need(item["type"]=="file" and item["path"]=="tools/rom/"+name and
+                   item["size"]==len(local) and item["sha"]==blob and item["encoding"]=="base64" and
+                   base64.b64decode(item["content"])==local)
+              verified[name]=local
+              if name=="alpha002_supervisor.py":
+                  need(hashlib.sha256(local).hexdigest()==data["record"]["supervisor_sha256"])
+          # Never import mutable project modules or unchecked bytecode.
+          for name in ("alpha002_boundary.py","alpha002_admission.py","alpha002_observation.py"):
+              module=types.ModuleType(name[:-3])
+              module.__file__=str(root/name)
+              sys.modules[name[:-3]]=module
+              exec(compile(verified[name],module.__file__,"exec"),module.__dict__)
+          script=str(root/"alpha002_supervisor.py")
+          sys.stdin=io.TextIOWrapper(io.BytesIO(raw),encoding="utf-8")
+          sys.argv=[script]
+          exec(compile(verified["alpha002_supervisor.py"],script,"exec"),
+               {"__name__":"__main__","__file__":script,"__builtins__":__builtins__})
+          '''
+          envelope={"token":e["GH_TOKEN"],"record":record,"context":ctx,
+                    "retention_days":int(e["GITHUB_RETENTION_DAYS"]),"deadline_ns":deadline_ns}
+          payload=json.dumps(envelope,separators=(",",":"),allow_nan=False).encode()
+          need(len(payload)<=65536)
+          subprocess.run(["/usr/bin/sudo","-n","/usr/bin/python3","-I","-B","-c",bootstrap],
+                         input=payload,env={"PATH":"/usr/bin:/bin","LC_ALL":"C","TZ":"UTC"},
+                         check=True,timeout=125)
+          PY
+      # No artifacts, uploads, reference images, signing, compiler or QEMU.

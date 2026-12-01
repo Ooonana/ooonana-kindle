@@ -16,6 +16,9 @@ import zipfile
 import alpha002_boundary as boundary
 import alpha002_delivery as delivery
 import alpha002_runtime as runtime
+import alpha002_admission as native
+import alpha002_observation as observation
+from test_alpha002_boundary import native_fixture, trace_rows
 import alpha002_artwork as art
 import alpha002_compose as compose
 import alpha002_control as control
@@ -371,26 +374,89 @@ class ControlTests(unittest.TestCase):
         import base64
         qemu={"log_base64":base64.b64encode(qemu_log).decode(),"log_sha256":pre.sha(qemu_log)}
         evidence["qemu"]=delivery.qemu_log(qemu_log,evidence["manifest"])
-        evidence["build_provenance"]={"kind":"authenticated-exec-tree","checkout":checkout,"trace_sha256":"9"*64}
-        terminal = {"checkout":checkout,"run_id":11,"job_id":12,"qemu_payload_checks":15,
+        # Synthetic observation objects, NOT a real compiler/QEMU/runner receipt.
+        record,observed,run,jobs=native_fixture("control",checkout,plan_sha,env_sha)
+        job=jobs["jobs"][0]
+        job["steps"]=[{"name":n,"status":"completed","conclusion":"success"} for n in
+                     ("Confirm exact reviewed checkout before downloads","Render prospective sleep artwork",
+                      "Rebuild and verify installer")]
+        manifest=evidence["manifest"]
+        manifest.update(data_format=1,built=1000,built_utc="1970-01-01T00:16:40Z")
+        manifest_bytes=boundary.canonical_bytes(manifest)+b"\n"
+        conf=b"synthetic preinit\n"
+        bindings=evidence["reference_bindings"]
+        bindings["files"]={"zImage":observation.file_id(b"synthetic kernel"),
+                           "public-initramfs.cpio.gz":observation.file_id(b"synthetic ramdisk"),
+                           "cmdline.txt":observation.file_id(b"synthetic cmdline\n"),
+                           "pw3-preinit-original.conf":observation.file_id(conf)}
+        launcher=evidence["launcher_receipt"]
+        launcher.update(module_provenance=bindings,kernel_sha256=bindings["files"]["zImage"]["sha256"],
+                        public_initramfs_sha256=bindings["files"]["public-initramfs.cpio.gz"]["sha256"],
+                        cmdline="synthetic cmdline",data_path="android/data.img",data_size=1879048192,
+                        launcher_bytes=1234,helper_sha256="8"*64)
+        launcher["installer"].update(screens_manifest_sha256=pre.sha(manifest_bytes),screens_payload_name=name,
+                        data_template_sha256=template_sha,boot_image_sha256=control.BOOT,screens_sha256="7"*64,
+                        screen_fonts_sha256=package.FONTS,version=version,built_utc=manifest["built_utc"],data_format=1)
+        python="/usr/bin/python3"
+        qpath="/usr/bin/qemu-arm-static"
+        compiler="/home/builder/toolchains/musl-arm/bin/musl-gcc"
+        linker="/usr/bin/arm-linux-gnueabi-ld"
+        binary="/scratch/job/unpack/pw3-unpack"
+        payload="/scratch/job/payload"
+        qscratch="/scratch/job/qemu-unpack"
+        scripts=["installer/build_unpack.py","installer/screens/render_screens.py","boot/build_launcher.py",
+                 "boot/build_launcher.py","installer/unpack/test_unpack.py"]
+        commands=[]
+        for i,script in enumerate(scripts):
+            argv=[python,"-B","/repo/"+script]
+            argv+=([binary,"--payload",payload,"--scratch",qscratch] if i==4 else ["--output","/scratch/job/"+str(i)])
+            commands.append({"argv":argv,"script_sha256":pre.sha(b"synthetic"),"stdout_sha256":"5"*64})
+        qcodes=[code for _,code in delivery.QEMU_CASES]+[0,0]
+        qargs=[[qpath,binary,"/scratch/unit/a.zst","1","0"*64,"/scratch/unit/out.img","2","1"*64]
+               for _ in range(13)]
+        for key in ("system","data"):
+            f=manifest["files"][key]
+            qargs.append([qpath,binary,payload+"/"+f["name"],str(f["bytes"]),f["sha256"],
+                          qscratch+"/payload-"+key+".img",str(f["unpacked_bytes"]),f["unpacked_sha256"]])
+        rows=[(cmd["argv"],0) for cmd in commands]+[([compiler,"-c","synthetic.c"],0),([linker,"-o","synthetic"],0)]
+        rows+=list(zip(qargs,qcodes))
+        actual_trace=trace_rows(rows)
+        tools={p:"6"*64 for p in (python,qpath,compiler,linker)}
+        provenance={"kind":"authenticated-exec-tree","checkout":checkout,"tools":tools,
+                    "trace_base64":base64.b64encode(actual_trace).decode(),"trace_sha256":pre.sha(actual_trace)}
+        evidence["build_provenance"]=provenance
+        evidence["build_commands"]=commands
+        unpack={"bytes":2345,"sha256":"4"*64}
+        evidence["unpacker"]=unpack
+        evidence["unpack_receipt"]={"schema":1,"binary":"pw3-unpack",**unpack,
+                   "zstd_archive_sha256":package.ZSTD_SHA,
+                   "sources_sha256":{p:pre.sha(b"synthetic") for p in observation.UNPACK_SOURCES}}
+        payloads={k:{f:manifest["files"][k][f] for f in ("name","bytes","sha256","unpacked_bytes","unpacked_sha256")}
+                  for k in ("system","data")}
+        binding={"unpacker":unpack,"qemu_sha256":tools[qpath],"manifest_sha256":safe.canonical(manifest),
+                 "payloads":payloads,"post_payloads":copy.deepcopy(payloads),"qemu_argv":qargs,
+                 "qemu_exits":qcodes,"log_sha256":qemu["log_sha256"]}
+        evidence["qemu_binding"]=binding
+        inventory=observation.package_inventory(evidence,manifest_bytes,conf)
+        archive={"inventory":inventory,"manifest_base64":base64.b64encode(manifest_bytes).decode(),
+                 "config_base64":base64.b64encode(conf).decode()}
+        result["bytes"]=observation.stored_archive_size(inventory)
+        terminal={"checkout":checkout,"run_id":11,"job_id":12,"qemu_payload_checks":15,
                     "launcher_repeat_sha256":"d"*64,"zip_readback_sha256":"e"*64,
                     "cleanup_verified":True,"production_authorized":False,
-                    "qemu_log_sha256":qemu["log_sha256"],"archive_inventory_sha256":"8"*64,
-                    "build_provenance_sha256":safe.canonical(evidence["build_provenance"])}
-        run = {"id":11,"workflow_id":13,"run_attempt":1,"event":"workflow_dispatch",
-               "head_sha":checkout,"head_branch":"main","path":control.WORKFLOW,
-               "repository":{"id":control.REPO},"head_repository":{"id":control.REPO},
-               "actor":{"id":control.OWNER},"triggering_actor":{"id":control.OWNER},
-               "status":"completed","conclusion":"success"}
-        job = {"id":12,"run_id":11,"run_attempt":1,"head_sha":checkout,"name":"Reference control",
-               "status":"completed","conclusion":"success",
-               "steps":[{"name":n,"status":"completed","conclusion":"success"} for n in
-                        ("Confirm exact reviewed checkout before downloads",
-                         "Render prospective sleep artwork","Rebuild and verify installer")]}
-        logs = "\n".join(k+" "+json.dumps(v) for k,v in
-                        (("ALPHA002_RENDER_EVIDENCE",render),("ALPHA002_QEMU_EVIDENCE",qemu),("REFERENCE_REPACK_EVIDENCE",evidence),
-                         ("REFERENCE_CONTROL_REPACK_PASS",result),("ALPHA002_CONTROL_TERMINAL_EVIDENCE",terminal))).encode()
-        return {"checkout":checkout,"run":run,"jobs":{"total_count":1,"jobs":[job]},
+                    "qemu_log_sha256":qemu["log_sha256"],"archive_inventory_sha256":safe.canonical(inventory),
+                    "build_provenance_sha256":safe.canonical(provenance)}
+        worker=("\n".join(k+" "+json.dumps(v) for k,v in
+                        (("ALPHA002_STAGE_ADMISSION",native.marker_record(record,observed)),
+                         ("ALPHA002_ARCHIVE_EVIDENCE",archive),("ALPHA002_RENDER_EVIDENCE",render),
+                         ("ALPHA002_QEMU_EVIDENCE",qemu),("REFERENCE_REPACK_EVIDENCE",evidence),
+                         ("REFERENCE_CONTROL_REPACK_PASS",result),("ALPHA002_CONTROL_TERMINAL_EVIDENCE",terminal)))+"\n").encode()
+        supervisor={"record":record,"observed":observed,"exec_trace":provenance,"worker_sha256":pre.sha(worker),
+                    "ended_unix":1015,"scratch_removed":True,"cgroup_removed":True,"retained_artifacts":0,
+                    "production_authorized":False,"qemu_binding":binding,
+                    "archive":{"inventory":inventory,"sha256":result["sha256"],"bytes":result["bytes"]}}
+        logs=worker+b"ALPHA002_SUPERVISOR_TERMINAL "+boundary.canonical_bytes(supervisor)+b"\n"
+        return {"checkout":checkout,"run":run,"jobs":jobs,
                 "artifacts":{"total_count":0,"artifacts":[]},"log_bytes":logs,
                 "render_receipt":render,"composition_sha":plan_sha,"environment_sha":env_sha,"artwork":artwork}
 
@@ -400,10 +466,14 @@ class ControlTests(unittest.TestCase):
              "run_id":11,"job_id":12,"run_sha256":safe.canonical(values["run"]),
              "jobs_sha256":safe.canonical(values["jobs"]),"artifacts_sha256":safe.canonical(values["artifacts"]),
              "log_sha256":pre.sha(values["log_bytes"]),"render_receipt_sha256":safe.canonical(values["render_receipt"])}
+        terminal=control.marker(values["log_bytes"].decode(),"ALPHA002_SUPERVISOR_TERMINAL")
+        a["supervisor_terminal_sha256"]=safe.canonical(terminal)
+        a["build_tools_sha256"]=safe.canonical(terminal["exec_trace"]["tools"])
         with patch.object(pre,"git",return_value=values["checkout"].encode()), \
              patch.object(pre,"pinned_git_blob",return_value=b"synthetic"), \
-             patch.object(boundary,"require_signed"):
-            # Injected signature authority: synthetic transport only.
+             patch.object(pre,"committed",return_value=b"synthetic"), \
+             patch.object(runtime,"prior_acceptance"):
+            # Synthetic independent acceptance, never actual owner approval.
             return control.verify(approval=a,trusted_digest=safe.canonical(a),**values)
 
     def test_control_positive_synthetic(self):
@@ -450,6 +520,44 @@ class ControlTests(unittest.TestCase):
             d["log_bytes"] = b"\n".join(lines+[lines[0]] if duplicate else lines[1:])
             with self.assertRaises(ValueError):
                 self.invoke(d)
+
+    def test_control_qemu_and_archive_bindings(self):
+        d=self.fixture()
+        evidence=control.marker(d["log_bytes"].decode(),"REFERENCE_REPACK_EVIDENCE")
+        p=evidence["build_provenance"]
+        rows,_=observation.exec_records(__import__("base64").b64decode(p["trace_base64"]))
+        q=evidence["qemu_binding"]
+        args=(evidence["manifest"],evidence["unpacker"],rows,p["tools"]["/usr/bin/qemu-arm-static"],
+              q["log_sha256"],evidence["build_commands"][-1]["argv"])
+        self.assertTrue(observation.qemu_binding(q,*args))
+        bad=copy.deepcopy(q)
+        bad["post_payloads"]["system"]["sha256"]="0"*64
+        with self.assertRaises(ValueError):
+            observation.qemu_binding(bad,*args)
+        bad=copy.deepcopy(q)
+        bad["qemu_argv"][-1][1]="/scratch/substitute"
+        with self.assertRaises(ValueError):
+            observation.qemu_binding(bad,*args)
+        archive=control.marker(d["log_bytes"].decode(),"ALPHA002_ARCHIVE_EVIDENCE")
+        import base64
+        inv=observation.package_inventory(evidence,base64.b64decode(archive["manifest_base64"]),
+                                           base64.b64decode(archive["config_base64"]))
+        self.assertEqual(inv,archive["inventory"])
+        self.assertEqual(len(inv),6)
+        inv.pop("SHA256SUMS")
+        with self.assertRaises(ValueError):
+            observation.stored_archive_size(inv)
+
+    def test_control_actual_trace_missing_compiler(self):
+        d=self.fixture()
+        evidence=control.marker(d["log_bytes"].decode(),"REFERENCE_REPACK_EVIDENCE")
+        p=evidence["build_provenance"]
+        import base64
+        rows,_=observation.exec_records(base64.b64decode(p["trace_base64"]))
+        raw=trace_rows([(r["argv"],r["exit"]) for r in rows if r["path"]!="/home/builder/toolchains/musl-arm/bin/musl-gcc"])
+        changed=dict(p,trace_base64=base64.b64encode(raw).decode(),trace_sha256=pre.sha(raw))
+        with self.assertRaises(ValueError):
+            observation.checked_build_trace(changed,d["checkout"],p["tools"],[x["argv"] for x in evidence["build_commands"]])
 
     def test_shell_embedded_helper(self):
         import base64

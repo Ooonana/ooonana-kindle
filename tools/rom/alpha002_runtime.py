@@ -1,10 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
-"""Future isolated runtime boundary. No configured production provider.
-
-The actual immutable mount/process-tree/quota/network/authority adapter is
-not available. This is a hard denial, not a sampled quota or environment flag.
-Synthetic tests may mock this seam; no such mock is a real admission.
+"""Nested checks of the root supervisor's sealed read-only admission state.
+Direct calls outside the actual unprivileged namespace deny. No key system,
+environment flag or caller-supplied digest is an admission.
 """
 import hashlib
 import os
@@ -12,50 +10,75 @@ from pathlib import Path
 import re
 import selectors
 import signal
+import stat
 import subprocess
 import time
 
 import alpha002_boundary as checks
+import alpha002_admission as native
+import alpha002_observation as observed
 
 GIT = Path("/usr/bin/git")
-GIT_SHA256 = None
 GIT_CONFIG = b"[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tfilemode = true\n"
 OWNER = 155229451
 REPO = 1473245948
-WORKFLOW = ".github/workflows/phase4-reference-build.yml"
+WORKFLOW = native.WORKFLOW
 
+
+STATE=Path("/run/alpha002/admission.json")
+
+def mount_options(text,path):
+    rows=[line.split(" ") for line in text.splitlines()]
+    matches=[row for row in rows if len(row)>6 and row[4]==path]
+    checks.need(len(matches)==1,"unique mount boundary")
+    return set(matches[0][5].split(","))
 
 def isolated():
-    # A reviewed OS-enforced immutable namespace and authenticated stage
-    # provider must replace this denial. Never accept caller claims/booleans,
-    # env variables, a sampled scratch count, or a synthetic provider.
-    raise ValueError("HOLD: authenticated isolated runtime provider unavailable")
-
-
-def admit(stage, checkout, plan_sha, environment_sha):
-    state = isolated()
-    claims = state["claims"]
-    expected = {"kind":"alpha002-stage-admission","stage":stage,"checkout":checkout,
-                "composition_sha256":plan_sha,"environment_sha256":environment_sha,
-                "repository_id":REPO,"actor_id":OWNER,"workflow_path":WORKFLOW,
-                "workflow_id":claims["workflow_id"],"workflow_blob":claims["workflow_blob"],
-                "run_id":claims["run_id"],"job_id":claims["job_id"],"attempt":1,
-                "nonce":claims["nonce"],"expires_unix":claims["expires_unix"],
-                "transport":"terminal-log-only-v1" if stage=="preview" else "no-binary-retention",
-                "log_retention_until_unix":claims["log_retention_until_unix"],
-                "scope":"owner-review-only" if stage=="preview" else "reference-verification-only"}
-    checks.require_signed(state["record"],state["signature"],expected)
-    checks.need(stage in ("preview","control","alpha-002") and
-                re.fullmatch("[0-9a-f]{40}",checkout) and
-                re.fullmatch("[0-9a-f]{40}",claims["workflow_blob"]) and
-                all(type(claims[k]) is int and claims[k]>0 for k in ("workflow_id","run_id","job_id","expires_unix","log_retention_until_unix")) and
-                re.fullmatch("[0-9a-f]{64}",claims["nonce"]) and time.time()<claims["expires_unix"]<=claims["log_retention_until_unix"],
-                "stage authority")
-    # Provider is responsible for atomic durable one-use consumption before
-    # provisioning and before this process starts, including failed attempts.
-    checks.need(state["consumed_nonce"]==claims["nonce"],"one-use admission")
+    # Only the reviewed root supervisor supplies this root-owned bind-mounted
+    # record. Worker cannot mount or rewrite it and has no credentials.
+    checks.need(os.geteuid()==65534 and os.getegid()==65534 and os.getpid()==1 and STATE.is_file(),
+                "HOLD: runtime provider unavailable")
+    from alpha002_inputs import read
+    st=STATE.lstat()
+    checks.need(stat.S_ISREG(st.st_mode) and st.st_uid==0 and stat.S_IMODE(st.st_mode)==0o444,
+                "sealed supervisor state")
+    mounts=Path("/proc/self/mountinfo").read_text()
+    status=Path("/proc/self/status").read_text()
+    checks.need("ro" in mount_options(mounts,"/") and "ro" in mount_options(mounts,str(STATE)) and
+                {"rw","nosuid","nodev","noexec"}<=mount_options(mounts,"/scratch") and
+                all(re.search(r"^"+k+r":\s+0+$",status,re.M) for k in ("CapEff","CapPrm","CapBnd","CapAmb")) and
+                re.search(r"^NoNewPrivs:\s+1$",status,re.M) and re.search(r"^Seccomp:\s+2$",status,re.M),
+                "immutable unprivileged mount boundary")
+    v=os.statvfs("/scratch")
+    checks.need(v.f_blocks*v.f_frsize<=64<<20 and v.f_files<=4096,"scratch quota")
+    state=checks.strict_json(read(STATE,2<<20))
+    checks.need(set(state)=={"record","observed","checkout_root","scratch_parent","git_sha256",
+                            "observer_path","observer_sha256","manifest_sha256","prior_acceptances"} and
+                state["checkout_root"]=="/repo" and state["scratch_parent"]=="/scratch","sealed state schema")
+    rec=state["record"]; api=state["observed"]
+    native.run_scope(rec,api["run"],api["jobs"],api["workflow"],api["environment"],api["history"],api["admitted_at"])
+    checks.need(api["branches"]==["main"] and state["manifest_sha256"]==rec["runtime_manifest_sha256"] and
+                int(time.time())<rec["expires_unix"],"sealed admission expired")
     return state
 
+def admit(stage,checkout,plan_sha,environment_sha):
+    state=isolated()
+    rec=state["record"]
+    checks.need(rec["stage"]==stage and rec["checkout"]==checkout and
+                rec["plan_sha256"]==plan_sha and rec["environment_sha256"]==environment_sha and
+                type(rec["attempt"]) is int and rec["attempt"]==1 and
+                int(time.time())<rec["expires_unix"],"admitted stage scope")
+    # Nested checks do NOT consume again. The root supervisor consumes the
+    # specific platform run/attempt before setting up the namespace.
+    return state
+
+def prior_acceptance(record):
+    state=isolated()
+    checks.need(state["record"]["stage"] in ("control","alpha-002") and
+                state["record"]["prior_evidence_sha256"]==checks.sha(checks.canonical_bytes(state["prior_acceptances"])) and
+                any(checks.same(record,v) for v in state["prior_acceptances"]),
+                "independent prior terminal acceptance unavailable")
+    return record
 
 def restricted_git_args(args):
     args=tuple(args)
@@ -126,7 +149,7 @@ def git_read(root,*args):
     state=isolated()
     args=restricted_git_args(args)
     checks.need(Path(root)==Path(state["checkout_root"]) and
-                isinstance(GIT_SHA256,str) and safe.file_digest(GIT,64<<20)["sha256"]==GIT_SHA256,
+                safe.hex256(state["git_sha256"]) and safe.file_digest(GIT,64<<20)["sha256"]==state["git_sha256"],
                 "trusted Git executable/checkout unavailable")
     gitdir=root/".git"
     with safe.directory(gitdir):
@@ -135,27 +158,45 @@ def git_read(root,*args):
                      "refs/replace","shallow","commondir","config.worktree"):
             checks.need(not os.path.lexists(gitdir/name),"Git object namespace")
     # Complete immutable object store closure and no promisor/packed replacement
-    # refs are independently enforced by the unavailable outer provider.
+    # refs are independently enforced by the preview root inventory.
     env={"PATH":"/usr/bin:/bin","HOME":"/nonexistent","LANG":"C","LC_ALL":"C","TZ":"UTC",
          "GIT_DIR":str(gitdir),"GIT_WORK_TREE":str(root),"GIT_CONFIG_NOSYSTEM":"1",
          "GIT_CONFIG_GLOBAL":"/dev/null","GIT_CONFIG_SYSTEM":"/dev/null",
          "GIT_CONFIG_COUNT":"0","GIT_NO_REPLACE_OBJECTS":"1","GIT_NO_LAZY_FETCH":"1",
          "GIT_ALLOW_PROTOCOL":"","GIT_TERMINAL_PROMPT":"0","GIT_OPTIONAL_LOCKS":"0"}
     return bounded_command([GIT,"--no-replace-objects","--no-optional-locks",
-                            "-c","protocol.allow=never",*args],root,env,1<<20,30)
+                            "-c","protocol.allow=never","-c","safe.directory=/repo",*args],root,env,1<<20,30)
 
 
-def require_face_resolution(stage_state, environment, lane):
-    # fc-match/fc-query alone cannot establish the actual Pango/librsvg faces.
-    # Require an independently pinned, reviewed renderer face-use observer
-    # inside the outer runtime. None exists; fail before any raster tool.
-    raise ValueError("HOLD: actual renderer glyph-face observer unavailable")
+def require_face_resolution(state,environment,lane):
+    from alpha002_inputs import file_digest
+    checks.need(checks.same(state,isolated()),"sealed observer admission")
+    path=Path(state["observer_path"])
+    checks.need(path.is_absolute() and path.is_file() and
+                file_digest(path,16<<20)["sha256"]==state["observer_sha256"],
+                "actual observer binary unavailable")
+    return path
 
-def build_trace(state, requested):
-    # The reviewed outer exec observer must supply independently authenticated
-    # actual process-tree source/tool/argv/input/output evidence, not echo
-    # requested command strings. No production observer has been provisioned.
-    raise ValueError("HOLD: independent build execution trace unavailable")
+def observe_faces(state,lane,fonts):
+    from alpha002_inputs import read
+    checks.need(checks.same(state,isolated()),"sealed post-render observation")
+    raw=read(lane/"face-report.tsv",65536)
+    return {"report_base64":__import__("base64").b64encode(raw).decode("ascii"),
+            "report_sha256":checks.sha(raw),"runs":observed.face_runs(raw,fonts),
+            "observer_sha256":state["observer_sha256"]}
+
+def build_trace(state,requested):
+    # The only new root supervisor is preview-only. Whole build process-tree
+    # observation needs an outer root driver that can verify outputs after
+    # the entire child exits, not a worker requesting its own retrospective
+    # evidence. Until separately supplied no build stage may run.
+    raise ValueError("HOLD: build observer/supervisor not admitted")
+
+def require_archive_memory():
+    # Preview has a finite 512MiB cgroup and no ROM inputs. Future build
+    # provider must reserve archive readback copies plus live image/build
+    # allocations and verify a separate larger hard memory limit.
+    raise ValueError("HOLD: build archive memory boundary unavailable")
 
 
 def font_report(report,path,bold,strings):

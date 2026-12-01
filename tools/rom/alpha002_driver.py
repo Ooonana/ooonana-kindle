@@ -13,6 +13,8 @@ import shutil
 import tempfile
 import zipfile
 
+import alpha002_admission as native
+import alpha002_observation as observation
 import alpha002_artwork as art
 import alpha002_boundary as boundary
 import alpha002_compose as composition
@@ -101,8 +103,8 @@ def compile_outputs(state,scratch,raw,manifest,trace):
     safe.need(receipt["schema"]==1 and receipt["binary"]=="pw3-unpack" and
               receipt["bytes"]==unpack_id["bytes"] and receipt["sha256"]==unpack_id["sha256"] and
               receipt["zstd_archive_sha256"]==package.ZSTD_SHA,"actual unpacker build")
-    for path,digest in receipt["sources_sha256"].items():
-        safe.need(pre.sha(pre.committed(path))==digest,"actual unpacker source")
+    sources={path:pre.sha(pre.committed(path)) for path in observation.UNPACK_SOURCES}
+    observation.unpack_sources(receipt["sources_sha256"],sources)
     run_script(state,scratch,"installer/screens/render_screens.py",
                ["--manifest",scratch/"payload/manifest.json","--profile",ROOT/"boot/profiles/pw3-5.16.2.1.1.json",
                 "--cjk-font",scratch/"fonts/NotoSansCJK-Regular.ttc",
@@ -121,11 +123,25 @@ def compile_outputs(state,scratch,raw,manifest,trace):
         run_script(state,scratch,"boot/build_launcher.py",args+["--output",scratch/name],2<<20,240,trace)
     qemu=scratch/"qemu-unpack"
     qemu.mkdir(mode=0o700)
+    manifest_path=scratch/"payload/manifest.json"
+    manifest_bytes=safe.read(manifest_path,1<<20)
+    safe.need(boundary.same(safe.json_bytes(manifest_bytes),manifest),"QEMU exact manifest")
+    def payload_ids():
+        values={}
+        for k in ("system","data"):
+            f=manifest["files"][k]
+            safe.need(safe.file_digest(scratch/"payload"/f["name"],package.MAX_PACKAGE)==
+                      {x:f[x] for x in ("bytes","sha256")},"QEMU payload bytes")
+            values[k]={x:f[x] for x in ("name","bytes","sha256","unpacked_bytes","unpacked_sha256")}
+        return values
+    before=payload_ids()
     log=run_script(state,scratch,"installer/unpack/test_unpack.py",
                    [binary,"--payload",scratch/"payload","--scratch",qemu],1<<20,240,trace)
     qemu_result=delivery.qemu_log(log,manifest)
     safe.need(not list(qemu.iterdir()) and safe.file_digest(binary,16<<20)==unpack_id,"QEMU cleanup/input")
-    return log,qemu_result,unpack_id
+    after=payload_ids()
+    safe.need(boundary.same(before,after) and safe.read(manifest_path,1<<20)==manifest_bytes,"QEMU posthash")
+    return log,qemu_result,unpack_id,receipt,before,after
 
 
 def compiled_control(scratch,prepared):
@@ -176,6 +192,14 @@ def compiled_control(scratch,prepared):
               receipt["installer"]["payload_urls"]==[url] and
               receipt["installer"]["screen_fonts_sha256"]==package.FONTS and
               receipt["installer"]["screens_sha256"]==pre.sha(screens),"control launcher receipt")
+    safe.need(receipt["module_provenance"]==record and receipt["kernel_sha256"]==record["files"]["zImage"]["sha256"] and
+              receipt["public_initramfs_sha256"]==record["files"]["public-initramfs.cpio.gz"]["sha256"] and
+              pre.sha((receipt["cmdline"]+"\n").encode())==record["files"]["cmdline.txt"]["sha256"] and
+              receipt["data_path"]=="android/data.img" and receipt["data_size"]==1879048192 and
+              receipt["installer"]["screens_manifest_sha256"]==pre.sha(manifest_raw) and
+              receipt["installer"]["screens_payload_name"]==system["name"] and
+              receipt["installer"]["data_template_sha256"]==template["sha256"] and
+              receipt["installer"]["boot_image_sha256"]==control.BOOT,"complete control compiled provenance")
     return identity,receipt
 
 
@@ -201,10 +225,13 @@ def final_zip(scratch,manifest,provenance):
                 else:
                     with safe.regular(members[name],package.MAX_PACKAGE) as (source,st),z.open(info,"w") as dest:
                         shutil.copyfileobj(source,dest,1<<20)
+    # Two 220 MiB archive buffers plus Python/other live data are charged to
+    # the future build memory boundary. Preview-only 512 MiB provider denies.
+    runtime.require_archive_memory()
     data=safe.read(target,package.MAX_PACKAGE)
     inventory=delivery.archive_inventory(data,expected)
     return {"archive":target.name,"bytes":len(data),"sha256":pre.sha(data),
-            "inventory_sha256":safe.canonical(inventory)}
+            "inventory_sha256":safe.canonical(inventory),"inventory":inventory}
 
 
 def drive(stage,checkout,environment,closure,scratch_parent,reference=None,ca=None,zstd=None,
@@ -214,14 +241,13 @@ def drive(stage,checkout,environment,closure,scratch_parent,reference=None,ca=No
     No persistent output or artifact upload. Terminal markers are emitted only
     after the entire private scratch directory has been removed.
     """
+    safe.need(stage=="preview","HOLD: no admitted control/Alpha build supervisor")
     plan=composition.expected_plan()
     state=runtime.admit(stage,checkout,safe.canonical(plan),safe.canonical(environment))
     safe.private_directory(scratch_parent)
     safe.need(Path(scratch_parent)==Path(state["scratch_parent"]),"admitted scratch root")
     trace=[]
-    lines=["ALPHA002_STAGE_ADMISSION "+boundary.canonical_bytes(
-           {"record_sha256":pre.sha(state["record"]),"signature_sha256":pre.sha(state["signature"]),
-            "nonce":state["claims"]["nonce"]}).decode()]
+    lines=["ALPHA002_STAGE_ADMISSION "+boundary.canonical_bytes(native.marker_record(state["record"],state["observed"])).decode()]
     with tempfile.TemporaryDirectory(dir=scratch_parent,prefix="alpha002-stage-") as name:
         scratch=Path(name)
         if stage=="preview":
@@ -236,6 +262,7 @@ def drive(stage,checkout,environment,closure,scratch_parent,reference=None,ca=No
                 for i,at in enumerate(range(0,len(data),3072)):
                     lines.append("ALPHA002_PREVIEW_BYTES "+filename+" "+str(i)+" "+base64.b64encode(data[at:at+3072]).decode())
             lines.append("ALPHA002_RENDER_EVIDENCE "+boundary.canonical_bytes(render).decode())
+            lines.append("ALPHA002_RENDER_OBSERVATION "+safe.read(scratch/"renderer-observation.json",1<<20).decode())
         else:
             if stage=="control":
                 safe.need(control_evidence is None,"control cannot reuse an earlier control")
@@ -245,7 +272,7 @@ def drive(stage,checkout,environment,closure,scratch_parent,reference=None,ca=No
                 prepared=package.prepare(reference,ca,zstd,checkout,environment,closure,control_evidence,scratch,artwork_evidence)
                 raw=scratch/"compose/alpha002.raw"
             manifest=prepared["manifest"]
-            log,qemu,unpack=compile_outputs(state,scratch,raw,manifest,trace)
+            log,qemu,unpack,unpack_receipt,qemu_before,qemu_after=compile_outputs(state,scratch,raw,manifest,trace)
             if stage=="control":
                 identity,launcher=compiled_control(scratch,prepared)
                 verified={"raw_sha256":control.RAW,"launcher_sha256":launcher["launcher_sha256"],
@@ -266,9 +293,27 @@ def drive(stage,checkout,environment,closure,scratch_parent,reference=None,ca=No
             # builder's self-reported receipt. No such observer exists today.
             provenance=runtime.build_trace(state,trace)
             evidence["build_provenance"]=provenance
+            evidence["build_commands"]=trace
             evidence["qemu"]=qemu
             evidence["unpacker"]=unpack
+            evidence["unpack_receipt"]=unpack_receipt
+            actual=observation.checked_build_trace(provenance,checkout,state["observed_build_tools"],
+                                                   [x["argv"] for x in trace])
+            qrows=[r for r in actual if r["path"]=="/usr/bin/qemu-arm-static"]
+            qbinding={"unpacker":unpack,"qemu_sha256":state["observed_build_tools"]["/usr/bin/qemu-arm-static"],
+                      "manifest_sha256":safe.canonical(manifest),"payloads":qemu_before,"post_payloads":qemu_after,
+                      "qemu_argv":[r["argv"] for r in qrows],"qemu_exits":[r["exit"] for r in qrows],
+                      "log_sha256":qemu["log_sha256"]}
+            observation.qemu_binding(qbinding,manifest,unpack,actual,qbinding["qemu_sha256"],qemu["log_sha256"],trace[-1]["argv"])
+            evidence["qemu_binding"]=qbinding
+            manifest_bytes=safe.read(scratch/"payload/manifest.json",1<<20)
+            conf_bytes=safe.read(scratch/"pw3-preinit.conf",16384)
             zipped=final_zip(scratch,manifest,evidence)
+            safe.need(boundary.same(zipped["inventory"],observation.package_inventory(evidence,manifest_bytes,conf_bytes)),
+                      "independent six-member ZIP reconstruction")
+            lines.append("ALPHA002_ARCHIVE_EVIDENCE "+boundary.canonical_bytes({
+                "inventory":zipped["inventory"],"manifest_base64":base64.b64encode(manifest_bytes).decode(),
+                "config_base64":base64.b64encode(conf_bytes).decode()}).decode())
             lines.extend(("ALPHA002_RENDER_EVIDENCE "+boundary.canonical_bytes(prepared["render"]).decode(),
                           "ALPHA002_QEMU_EVIDENCE "+boundary.canonical_bytes({"log_base64":base64.b64encode(log).decode(),
                             "log_sha256":qemu["log_sha256"]}).decode(),
@@ -285,7 +330,7 @@ def drive(stage,checkout,environment,closure,scratch_parent,reference=None,ca=No
         result.update({"system_sha256":verified["raw_sha256"],"launcher_sha256":verified["launcher_sha256"]})
         lines.append(("REFERENCE_CONTROL_REPACK_PASS " if stage=="control" else "ALPHA002_REPACK_VERIFIED ")+
                      boundary.canonical_bytes(result).decode())
-        claims=state["claims"]
+        claims=state["record"]
         terminal={"checkout":checkout,"run_id":claims["run_id"],"job_id":claims["job_id"],
                   "qemu_payload_checks":qemu["checks"],"qemu_log_sha256":qemu["log_sha256"],
                   "launcher_repeat_sha256":result["launcher_sha256"],"zip_readback_sha256":result["sha256"],

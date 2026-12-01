@@ -9,6 +9,9 @@ production adapter supplies this trust input; this module is source-only.
 import re
 import base64
 import alpha002_delivery as delivery
+import alpha002_admission as native
+import alpha002_observation as observation
+import alpha002_runtime as runtime
 
 import alpha002_boundary as boundary
 import alpha002_artwork as art
@@ -17,7 +20,7 @@ import alpha002_preflight as pre
 
 OWNER = 155229451
 REPO = 1473245948
-WORKFLOW = ".github/workflows/phase4-reference-build.yml"
+WORKFLOW = native.WORKFLOWS["control"]
 RAW = "968ca8e2b358107a17757770f80cc4291809d9bda0657753b6b5c3e5de74371a"
 PACKED = "497fc91910211839f83d1bff711ad05325fb6ad2778bcdd973feba58f054fc1f"
 ORIGINAL_INCREMENTAL = "eng.builde.20261104.042050"
@@ -53,13 +56,12 @@ def verify(checkout, approval, trusted_digest, run, jobs, artifacts, log_bytes,
     safe.need(re.fullmatch("[0-9a-f]{40}", checkout) and
               safe.hex256(trusted_digest) and safe.canonical(approval) == trusted_digest,
               "independently authenticated control approval required")
-    boundary.require_signed(authority_record,authority_signature,
-                            {"kind":"alpha002-control-terminal-acceptance","checkout":checkout,
+    runtime.prior_acceptance({"kind":"alpha002-control-terminal-acceptance","checkout":checkout,
                              "approval_sha256":trusted_digest,"artwork_review_sha256":artwork["review_sha256"],
                              "composition_sha256":composition_sha,"environment_sha256":environment_sha})
     keys = {"schema", "kind", "checkout", "workflow_path", "workflow_id", "workflow_blob",
             "run_id", "job_id", "run_sha256", "jobs_sha256", "artifacts_sha256",
-            "log_sha256", "render_receipt_sha256"}
+            "log_sha256", "render_receipt_sha256","supervisor_terminal_sha256","build_tools_sha256"}
     safe.need(set(approval) == keys and type(approval["schema"]) is int and
               approval["schema"] == 1 and approval["kind"] == "alpha002-control-acceptance" and
               approval["checkout"] == checkout and approval["workflow_path"] == WORKFLOW and
@@ -76,7 +78,7 @@ def verify(checkout, approval, trusted_digest, run, jobs, artifacts, log_bytes,
     safe.need(run["id"] == approval["run_id"] and run["workflow_id"] == approval["workflow_id"] and
               type(run["run_attempt"]) is int and run["run_attempt"] == 1 and
               run["event"] == "workflow_dispatch" and run["head_sha"] == checkout and
-              run["head_branch"] == "main" and run["path"] == WORKFLOW and
+              run["head_branch"] == "main" and run["path"].split("@")[0] == WORKFLOW and
               run["repository"]["id"] == run["head_repository"]["id"] == REPO and
               run["actor"]["id"] == run["triggering_actor"]["id"] == OWNER and
               run["status"] == "completed" and run["conclusion"] == "success",
@@ -96,6 +98,20 @@ def verify(checkout, approval, trusted_digest, run, jobs, artifacts, log_bytes,
                   matches[0]["conclusion"] == "success", "mandatory control step")
     safe.need(artifacts == {"total_count": 0, "artifacts": []}, "unexpected control artifacts")
     log = log_bytes.decode("utf-8", errors="strict")
+    supervisor=marker(log,"ALPHA002_SUPERVISOR_TERMINAL")
+    safe.need(set(supervisor)=={"record","observed","exec_trace","worker_sha256","ended_unix",
+                               "scratch_removed","cgroup_removed","retained_artifacts","production_authorized",
+                               "archive","qemu_binding"} and
+              safe.canonical(supervisor)==approval["supervisor_terminal_sha256"] and
+              supervisor["scratch_removed"] is True and supervisor["cgroup_removed"] is True and
+              type(supervisor["retained_artifacts"]) is int and supervisor["retained_artifacts"]==0 and supervisor["production_authorized"] is False,
+              "independent prior control supervisor terminal")
+    stage=native.terminal_scope(supervisor["record"],supervisor["observed"],run,jobs,
+                marker(log,"ALPHA002_STAGE_ADMISSION"),supervisor["ended_unix"],"control",checkout,
+                composition_sha,environment_sha)
+    safe.need(stage["workflow_blob"]==approval["workflow_blob"] and
+              pre.sha(observation.build_worker_bytes(log_bytes))==supervisor["worker_sha256"],
+              "prior control workflow and complete worker transcript")
     evidence = marker(log, "REFERENCE_REPACK_EVIDENCE")
     result = marker(log, "REFERENCE_CONTROL_REPACK_PASS")
     actual_render = marker(log, "ALPHA002_RENDER_EVIDENCE")
@@ -161,9 +177,56 @@ def verify(checkout, approval, trusted_digest, run, jobs, artifacts, log_bytes,
     safe.need(qemu["log_sha256"]==qemu_verified["log_sha256"] and
               boundary.same(evidence["qemu"],qemu_verified),"control actual QEMU records")
     provenance=evidence["build_provenance"]
-    safe.need(type(provenance) is dict and provenance.get("kind")=="authenticated-exec-tree" and
-              provenance.get("checkout")==checkout and safe.hex256(provenance.get("trace_sha256")),
-              "control independent build provenance")
+    safe.need(boundary.same(provenance,supervisor["exec_trace"]) and
+              safe.canonical(provenance["tools"])==approval["build_tools_sha256"],
+              "independent actual build trace")
+    commands=evidence["build_commands"]
+    scripts=["installer/build_unpack.py","installer/screens/render_screens.py",
+             "boot/build_launcher.py","boot/build_launcher.py","installer/unpack/test_unpack.py"]
+    safe.need(len(commands)==len(scripts),"mandatory build command set")
+    for cmd,script in zip(commands,scripts):
+        safe.need(set(cmd)=={"argv","script_sha256","stdout_sha256"} and len(cmd["argv"])>=3 and
+                  cmd["argv"][2].endswith("/"+script) and
+                  cmd["script_sha256"]==pre.sha(pre.committed(script)) and safe.hex256(cmd["stdout_sha256"]),
+                  "actual build source identity")
+    rows=observation.checked_build_trace(provenance,checkout,provenance["tools"],[x["argv"] for x in commands])
+    unpack=evidence["unpacker"]; unpack_receipt=evidence["unpack_receipt"]
+    observation.unpack_sources(unpack_receipt["sources_sha256"],
+                               {path:pre.sha(pre.committed(path)) for path in observation.UNPACK_SOURCES})
+    safe.need(unpack_receipt["schema"]==1 and unpack_receipt["binary"]=="pw3-unpack" and
+              {k:unpack_receipt[k] for k in ("bytes","sha256")}==unpack and
+              unpack_receipt["zstd_archive_sha256"]=="8c29e06cf42aacc1eafc4077ae2ec6c6fcb96a626157e0593d5e82a34fd403c1",
+              "exact compiled unpacker receipt")
+    observation.qemu_binding(evidence["qemu_binding"],manifest,unpack,rows,
+                             provenance["tools"]["/usr/bin/qemu-arm-static"],qemu_verified["log_sha256"],commands[-1]["argv"])
+    archive=marker(log,"ALPHA002_ARCHIVE_EVIDENCE")
+    safe.need(set(archive)=={"inventory","manifest_base64","config_base64"} and
+              len(archive["manifest_base64"])<=2<<20 and len(archive["config_base64"])<=32768,
+              "actual archive evidence bound")
+    manifest_bytes=base64.b64decode(archive["manifest_base64"],validate=True)
+    config_bytes=base64.b64decode(archive["config_base64"],validate=True)
+    expected_inventory=observation.package_inventory(evidence,manifest_bytes,config_bytes)
+    from alpha002_packaging import FONTS
+    safe.need(boundary.same(expected_inventory,archive["inventory"]) and
+              result["bytes"]==observation.stored_archive_size(expected_inventory) and
+              boundary.same(supervisor["archive"],{"inventory":expected_inventory,"sha256":result["sha256"],"bytes":result["bytes"]}) and
+              boundary.same(supervisor["qemu_binding"],evidence["qemu_binding"]) and
+              launcher["module_provenance"]==bindings and
+              launcher["kernel_sha256"]==bindings["files"]["zImage"]["sha256"] and
+              launcher["public_initramfs_sha256"]==bindings["files"]["public-initramfs.cpio.gz"]["sha256"] and
+              pre.sha((launcher["cmdline"]+"\n").encode())==bindings["files"]["cmdline.txt"]["sha256"] and
+              observation.file_id(config_bytes)==bindings["files"]["pw3-preinit-original.conf"] and
+              launcher["data_path"]=="android/data.img" and launcher["data_size"]==1879048192 and
+              launcher["installer"]["screens_manifest_sha256"]==pre.sha(manifest_bytes) and
+              launcher["installer"]["screens_payload_name"]==name and
+              launcher["installer"]["data_template_sha256"]==data["sha256"] and
+              launcher["installer"]["boot_image_sha256"]==BOOT and
+              launcher["installer"]["screen_fonts_sha256"]==FONTS and
+              launcher["installer"]["version"]==manifest["version"] and
+              launcher["installer"]["built_utc"]==manifest["built_utc"] and
+              launcher["installer"]["data_format"]==manifest["data_format"]==1 and
+              safe.hex256(launcher["installer"]["screens_sha256"]) and safe.hex256(launcher["helper_sha256"]),
+              "complete control archive/compiled receipt")
     final = marker(log, "ALPHA002_CONTROL_TERMINAL_EVIDENCE")
     safe.need(set(final)=={"checkout","run_id","job_id","qemu_payload_checks","qemu_log_sha256",
                            "launcher_repeat_sha256","zip_readback_sha256","archive_inventory_sha256",
@@ -173,7 +236,7 @@ def verify(checkout, approval, trusted_digest, run, jobs, artifacts, log_bytes,
                          "qemu_payload_checks":15,"qemu_log_sha256":qemu_verified["log_sha256"],
                          "launcher_repeat_sha256":result["launcher_sha256"],
                          "zip_readback_sha256":result["sha256"],
-                         "archive_inventory_sha256":final["archive_inventory_sha256"],
+                         "archive_inventory_sha256":safe.canonical(expected_inventory),
                          "build_provenance_sha256":safe.canonical(provenance),
                          "cleanup_verified":True,"production_authorized":False}),
               "control terminal evidence")

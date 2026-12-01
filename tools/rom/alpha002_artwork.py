@@ -14,6 +14,9 @@ import xml.etree.ElementTree as ET
 import zlib
 
 import alpha002_boundary as boundary
+import alpha002_runtime as runtime
+import alpha002_admission as native
+import alpha002_observation as observation
 import alpha002_inputs as safe
 import alpha002_preflight as pre
 import candidate_intake as intake
@@ -38,6 +41,9 @@ LOCAL_PATHS = (SOURCE_PATH, CONTRACT_PATH, "tools/rom/alpha002_artwork.py",
                "tools/rom/alpha002_control.py", "tools/rom/alpha002_boundary.py",
                "tools/rom/alpha002_runtime.py", "tools/rom/alpha002_driver.py",
                "tools/rom/alpha002_delivery.py", "tools/rom/alpha002_packaging.py", "tools/rom/candidate_intake.py",
+               "tools/rom/alpha002_admission.py", "tools/rom/alpha002_observation.py",
+               "tools/rom/alpha002_supervisor.py", "tools/rom/alpha002_namespace.py", "tools/rom/alpha002_preview_worker.py",
+               "tools/rom/alpha002_pango_observer.c", native.WORKFLOW,
                "tools/rom/edit_image.py", "docs/ooonana/baseline/verify.py",
                "tools/rom/manifests/alpha-002-composition.json")
 
@@ -208,20 +214,18 @@ def actual_review(plan, environment, checkout, evidence):
     """
     import alpha002_control as control
     a = evidence["approval"]
-    boundary.require_signed(evidence["authority_record"],evidence["authority_signature"],
-                            {"kind":"alpha002-preview-terminal-acceptance","review":a})
+    runtime.prior_acceptance({"kind":"alpha002-preview-terminal-acceptance","review":a})
     safe.need(set(evidence) == {"approval","run","jobs","artifacts","log_bytes","pgm","png","normalized",
-                                    "authority_record","authority_signature","owner_record","rights_record","font_notices",
-                                    "stage_record","stage_signature"} and
+                                    "owner_record","rights_record","font_notices","runtime_manifest"} and
               set(a) == {"kind","composition_sha256","environment_sha256","source_commit",
                          "preview_checkout","workflow_id","workflow_blob","run_id","job_id",
                          "run_sha256","jobs_sha256","artifacts_sha256","log_sha256","receipt",
-                         "owner_approval_sha256","rights_notice_review_sha256","stage_record_sha256","stage_signature_sha256"} and
+                         "owner_approval_sha256","rights_notice_review_sha256","supervisor_terminal_sha256","runtime_manifest_sha256"} and
               a["kind"] == "alpha002-owner-runtime-review" and
               a["composition_sha256"] == safe.canonical(plan) and
               a["environment_sha256"] == safe.canonical(environment) and
               a["source_commit"] == environment["source_commit"] and
-              all(safe.hex256(a[k]) for k in ("owner_approval_sha256","rights_notice_review_sha256","stage_record_sha256","stage_signature_sha256")) and
+              all(safe.hex256(a[k]) for k in ("owner_approval_sha256","rights_notice_review_sha256","supervisor_terminal_sha256","runtime_manifest_sha256")) and
               all(control.positive_id(a[k]) for k in ("workflow_id","run_id","job_id")),
               "exact owner runtime review")
     pre.review("sleep_assets", a)
@@ -235,15 +239,11 @@ def actual_review(plan, environment, checkout, evidence):
         safe.need(pre.git("ls-tree",prior,"--",path) == pre.git("ls-tree",a["source_commit"],"--",path) and
                   pre.git("show",prior+":"+path) == pre.git("show",a["source_commit"]+":"+path),
                   "preview source closure: "+path)
-    prior_review = safe.json_bytes(pre.committed(pre.REVIEW.relative_to(ROOT).as_posix(),revision=prior))
-    admission = {"kind":"alpha002-owner-preview-render-admission","source_commit":a["source_commit"],
-                 "composition_sha256":a["composition_sha256"],"environment_sha256":a["environment_sha256"]}
-    safe.need(set(prior_review)=={"schema","signed_apks","sleep_assets"} and
-              type(prior_review["schema"]) is int and prior_review["schema"]==1 and
-              all(isinstance(prior_review[k],list) for k in ("signed_apks","sleep_assets")) and
-              any(boundary.same(admission,v) for v in prior_review["sleep_assets"]), "preview lacked prior committed render admission")
+    # The prior preview is admitted by the exact protected GitHub run, not
+    # a pre-populated production approval list. Current committed review and
+    # integration approval remain mandatory for subsequent image work.
     safe.need(re.fullmatch("[0-9a-f]{40}",a["workflow_blob"]) and
-              pre.git("rev-parse",prior+":"+control.WORKFLOW).decode().strip() == a["workflow_blob"],
+              pre.git("rev-parse",prior+":"+native.WORKFLOW).decode().strip() == a["workflow_blob"],
               "preview workflow identity")
     run,jobs,artifacts,log = (evidence[k] for k in ("run","jobs","artifacts","log_bytes"))
     safe.need(isinstance(log,bytes) and 0 < len(log) <= 8<<20 and sha(log) == a["log_sha256"] and
@@ -253,7 +253,7 @@ def actual_review(plan, environment, checkout, evidence):
     safe.need(run["id"] == a["run_id"] and run["workflow_id"] == a["workflow_id"] and
               run["run_attempt"] == 1 and type(run["run_attempt"]) is int and
               run["event"] == "workflow_dispatch" and run["head_branch"] == "main" and
-              run["head_sha"] == prior and run["path"] == control.WORKFLOW and
+              run["head_sha"] == prior and run["path"].split("@")[0] == native.WORKFLOW and
               run["repository"]["id"] == run["head_repository"]["id"] == control.REPO and
               run["actor"]["id"] == run["triggering_actor"]["id"] == control.OWNER and
               run["status"] == "completed" and run["conclusion"] == "success" and
@@ -267,24 +267,32 @@ def actual_review(plan, environment, checkout, evidence):
         matches = [s for s in job["steps"] if s["name"] == step]
         safe.need(len(matches)==1 and matches[0]["status"]=="completed" and
                   matches[0]["conclusion"]=="success", "preview required step")
-    stage_raw,stage_sig=evidence["stage_record"],evidence["stage_signature"]
-    safe.need(sha(stage_raw)==a["stage_record_sha256"] and sha(stage_sig)==a["stage_signature_sha256"],
-              "authenticated prior stage admission bytes")
-    stage=boundary.authenticate(stage_raw,stage_sig)
-    from datetime import datetime
-    started=datetime.fromisoformat(run["run_started_at"].replace("Z","+00:00")).timestamp()
-    safe.need(boundary.same(stage,{"kind":"alpha002-stage-admission","stage":"preview","checkout":prior,
-                "composition_sha256":a["composition_sha256"],"environment_sha256":a["environment_sha256"],
-                "repository_id":control.REPO,"actor_id":control.OWNER,"workflow_path":control.WORKFLOW,
-                "workflow_id":a["workflow_id"],"workflow_blob":a["workflow_blob"],"run_id":a["run_id"],
-                "job_id":a["job_id"],"attempt":1,"nonce":stage["nonce"],"expires_unix":stage["expires_unix"],
-                "transport":"terminal-log-only-v1","log_retention_until_unix":stage["log_retention_until_unix"],
-                "scope":"owner-review-only"}) and safe.hex256(stage["nonce"]) and
-              type(stage["expires_unix"]) is int and type(stage["log_retention_until_unix"]) is int and
-              started<stage["expires_unix"]<=stage["log_retention_until_unix"],"prior preview stage scope")
-    safe.need(boundary.same(control.marker(log.decode("utf-8"),"ALPHA002_STAGE_ADMISSION"),
-                           {"record_sha256":sha(stage_raw),"signature_sha256":sha(stage_sig),"nonce":stage["nonce"]}),
-              "actual prior stage marker")
+    terminal=control.marker(log.decode("utf-8"),"ALPHA002_SUPERVISOR_TERMINAL")
+    safe.need(set(terminal)=={"record","observed","exec_trace","worker_sha256","ended_unix","scratch_removed",
+                             "cgroup_removed","retained_artifacts","production_authorized"} and
+              safe.canonical(terminal)==a["supervisor_terminal_sha256"] and terminal["scratch_removed"] is True and
+              terminal["cgroup_removed"] is True and type(terminal["retained_artifacts"]) is int and
+              terminal["retained_artifacts"]==0 and terminal["production_authorized"] is False,
+              "independently reviewed supervisor terminal")
+    record=terminal["record"]
+    native.terminal_scope(record,terminal["observed"],run,jobs,
+                          control.marker(log.decode("utf-8"),"ALPHA002_STAGE_ADMISSION"),
+                          terminal["ended_unix"],"preview",prior,a["composition_sha256"],a["environment_sha256"])
+    raw_manifest=evidence["runtime_manifest"]
+    safe.need(type(raw_manifest) is bytes and sha(raw_manifest)==a["runtime_manifest_sha256"]==
+              record["runtime_manifest_sha256"] and record["workflow_blob"]==a["workflow_blob"],
+              "actual reviewed runtime manifest")
+    manifest=safe.json_bytes(raw_manifest)
+    import base64
+    trace=terminal["exec_trace"]
+    actual_trace=base64.b64decode(trace["trace_base64"],validate=True)
+    safe.need(boundary.same(observation.preview_exec_trace(actual_trace,manifest),trace),
+              "actual preview trace reconciliation")
+    worker=observation.worker_bytes(log)
+    safe.need(sha(worker)==terminal["worker_sha256"],"complete actual worker transcript")
+    obs_state={"record":record,"observed":terminal["observed"],
+               "observer_sha256":manifest["files"][manifest["worker_roles"]["observer"][1:]]["sha256"]}
+    observation.verify_preview_output(worker,obs_state,manifest,trace,environment["source_commit"])
     safe.need(control.marker(log.decode("utf-8"),"ALPHA002_RENDER_EVIDENCE") == a["receipt"],
               "actual preview receipt")
     accepted = receipt_shape(a["receipt"],prior,"preview",a["source_commit"],
@@ -315,6 +323,6 @@ def actual_review(plan, environment, checkout, evidence):
               all(type(rights[k]) is str and 0<len(rights[k])<=256 for k in ("source_license","derived_license")) and
               boundary.same(rights["font_hashes"],environment["fonts"]) and
               rights["font_notices_sha256"]==sha(notices),"actual rights and font notice scope")
-    # The independent HQ signature attests issuer and legal review of these
-    # exact records, not merely the syntax of a caller-provided digest.
+    # Independently accepted exact record in the native sealed stage bundle
+    # attests issuer and legal review, not a caller-generated selfhash.
     return {**accepted,"source_commit":a["source_commit"],"review_sha256":safe.canonical(a)}

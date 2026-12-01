@@ -13,6 +13,9 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
+import alpha002_boundary as boundary
+import alpha002_delivery as delivery
+import alpha002_runtime as runtime
 import alpha002_artwork as art
 import alpha002_compose as compose
 import alpha002_control as control
@@ -100,7 +103,9 @@ class InputTests(unittest.TestCase):
 class ArchiveTests(unittest.TestCase):
     def test_payload_equivalence(self):
         a = safe.apk_payload(archive(), False)
-        b = safe.apk_payload(archive(signed=True), True)
+        signed = archive(signed=True)
+        from test_alpha002_boundary import signed_block
+        b = safe.apk_payload(signed_block(signed,0x7109871a), True)
         self.assertEqual(a, b)
         with self.assertRaises(ValueError):
             safe.apk_payload(archive(signed=True), False)
@@ -181,24 +186,45 @@ class CompositionTests(unittest.TestCase):
                 compose.nonoverlap([(1, b"XX"), (2, b"YY")])
 
     def test_exact_plan_and_empty_approval(self):
-        plan = compose.checked_plan()
-        self.assertEqual(plan, compose.expected_plan())
-        self.assertIsNone(plan["render_source"]["commit"])
-        self.assertIsNone(plan["sleep"]["after_sha256"])
-        self.assertIsNone(plan["sleep"]["asset_commit"])
-        self.assertEqual(plan["render_source"]["svg_sha256"], art.SOURCE_SHA)
-        # Exact empty committed lists must block both prospective and historical routes.
-        with self.assertRaises(ValueError):
-            pre.review("sleep_assets", {"kind": "alpha002-prospective-render"})
-        with self.assertRaises(ValueError):
-            pre.review("signed_apks", {"kind": "synthetic"})
-        with self.assertRaises(ValueError):
-            intake.require_review("sleep_assets", plan["sleep"])
+        # Offline source fixture only; not a trusted Git or execution admission.
+        def committed(path,*args,**kwargs):
+            return safe.read(pre.ROOT/path,1<<20)
+        with patch.object(pre,"committed",side_effect=committed):
+            plan = compose.checked_plan()
+            self.assertEqual(plan, compose.expected_plan())
+            self.assertIsNone(plan["render_source"]["commit"])
+            self.assertIsNone(plan["sleep"]["after_sha256"])
+            self.assertIsNone(plan["sleep"]["asset_commit"])
+            self.assertEqual(plan["render_source"]["svg_sha256"], art.SOURCE_SHA)
+            for lane,item in (("sleep_assets",{"kind":"alpha002-owner-preview-render-admission"}),
+                              ("signed_apks",{"kind":"synthetic"})):
+                with self.assertRaises(ValueError):
+                    pre.review(lane,item)
+            with self.assertRaises(ValueError):
+                pre.require_integration("sleep_assets",plan["sleep"])
 
     def test_keyboard_source_closure(self):
-        checkout = pre.git("rev-parse", "HEAD").decode().strip()
-        self.assertEqual(pre.keyboard_source(checkout, compose.SOURCE),
-                         pre.sha(safe.read(pre.ROOT / pre.SOURCE_MANIFEST, 1 << 20)))
+        # Exact materialized source byte/typed blob verification, synthetic Git
+        # transport; this is not evidence of trusted Git namespace enforcement.
+        checkout="a"*40
+        material={n:safe.read(pre.ROOT/pre.SOURCE/n,1<<20) for n in pre.SOURCE_BLOBS}
+        for n,data in material.items():
+            self.assertEqual(hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest(),
+                             pre.SOURCE_BLOBS[n])
+        entries=b"".join(("100644 blob "+pre.SOURCE_BLOBS[n]+"\t"+pre.SOURCE+"/"+n).encode()+b"\0"
+                         for n in sorted(material))
+        def git(*args):
+            if args[:2]==("rev-parse","HEAD"):
+                return checkout.encode()+b"\n"
+            if args[:2]==("ls-tree","-rz"):
+                return entries
+            if args[0]=="show":
+                return material[args[1].split(":"+pre.SOURCE+"/",1)[1]]
+            raise ValueError("unexpected synthetic Git query")
+        with patch.object(pre,"git",side_effect=git), \
+             patch.object(pre,"pinned_git_blob",side_effect=lambda path,blob:material[path[len(pre.SOURCE)+1:]]), \
+             patch.object(pre,"require_ancestor"):
+            self.assertEqual(pre.keyboard_source(checkout,compose.SOURCE),pre.sha(material["AndroidManifest.xml"]))
 
     def test_keyboard_untrusted_receipt(self):
         with self.assertRaises(ValueError):
@@ -206,54 +232,86 @@ class CompositionTests(unittest.TestCase):
                                        "a"*40, {}, "0"*64)
 
     def test_prospective_provenance(self):
-        plan = compose.checked_plan()
-        head = pre.git("rev-parse", "HEAD").decode().strip()
-        for commit in (None, head, compose.SOURCE, pre.ART_SOURCE):
-            with self.subTest(commit=commit), self.assertRaises((ValueError, OSError, __import__("subprocess").CalledProcessError)):
+        # Production Git/ancestor proof remains unavailable, never mocked as
+        # actual authority. Offline file bytes still check exact owner identity.
+        for commit in (None,"a"*40,compose.SOURCE,pre.ART_SOURCE):
+            with self.subTest(commit=commit),self.assertRaises(ValueError):
                 art.source_provenance(commit)
-        source = art.source_bytes()
-        self.assertEqual(len(source), 1191)
-        self.assertEqual(pre.sha(source), art.SOURCE_SHA)
-        self.assertEqual(plan["render_source"]["svg_sha256"], art.SOURCE_SHA)
+        with patch.object(pre,"pinned_git_blob",side_effect=lambda path,blob:safe.read(pre.ROOT/path,1<<20)):
+            source=art.source_bytes()
+            self.assertEqual(len(source),1191)
+            self.assertEqual(pre.sha(source),art.SOURCE_SHA)
 
     def test_owner_normalization(self):
         import xml.etree.ElementTree as ET
-        source = art.source_bytes()
-        normalized = art.normalize(source)
-        self.assertEqual(normalized, art.normalize(source))
-        root = ET.fromstring(normalized)
-        self.assertEqual((root.get("width"), root.get("height")), ("1072", "1448"))
-        self.assertEqual(root.get("preserveAspectRatio"), "xMidYMid meet")
-        self.assertEqual(root.get("font-family"), "DejaVu Sans")
-        self.assertEqual(len(list(root.iter())), 11)
+        source=safe.read(pre.ROOT/art.SOURCE_PATH,1191,art.SOURCE_SHA)
+        normalized=art.normalize(source)
+        self.assertEqual(normalized,art.normalize(source))
+        original=ET.fromstring(source)
+        revised=ET.fromstring(normalized)
+        self.assertEqual(len(list(original.iter())),11)
+        self.assertEqual(len(list(revised.iter())),11)
+        for index,(a,b) in enumerate(zip(original.iter(),revised.iter())):
+            expected=dict(a.attrib)
+            if index==0:
+                expected.update(width="1072",height="1448",preserveAspectRatio="xMidYMid meet",
+                                **{"font-family":"DejaVu Sans","fill":"#ededed"})
+                del expected["style"]
+                del expected["data-d-component"]
+            elif a.tag.endswith("}text"):
+                expected["font-family"]="DejaVu Sans"
+            self.assertEqual((a.tag,a.text,a.tail,len(a),expected),(b.tag,b.text,b.tail,len(b),dict(b.attrib)))
         with self.assertRaises(ValueError):
-            art.normalize(source + b" ")
+            art.normalize(source+b" ")
 
     def test_owner_preview_codec(self):
-        raw = bytearray(b"\xff" * (art.W * art.H))
-        for y in (400, 830, 940, 1030):
-            raw[y*art.W+100:y*art.W+200] = b"\x00"*100
-        pgm = intake.PGM + bytes(raw)
-        png = art.preview_png(bytes(raw))
-        self.assertEqual(art.decode_preview(png), bytes(raw))
-        self.assertEqual(art.pixels(pgm), bytes(raw))
-        ids = art.output_ids(pgm, png, art.normalize(art.source_bytes()))
-        self.assertEqual(ids["asset_sha256"], pre.sha(pgm))
-        for bad in (png+b"x", png[:-1], png[:20]+b"X"+png[21:]):
+        raw=bytearray(b"\xff"*(art.W*art.H))
+        for y in (400,830,940,1030):
+            raw[y*art.W+100:y*art.W+200]=b"\x00"*100
+        pgm=intake.PGM+bytes(raw)
+        png=art.preview_png(bytes(raw))
+        self.assertEqual(art.decode_preview(png),bytes(raw))
+        self.assertEqual(art.pixels(pgm),bytes(raw))
+        source=safe.read(pre.ROOT/art.SOURCE_PATH,1191,art.SOURCE_SHA)
+        with patch.object(art,"source_bytes",return_value=source):
+            ids=art.output_ids(pgm,png,art.normalize(source))
+        self.assertEqual(ids["asset_sha256"],pre.sha(pgm))
+        for bad in (png+b"x",png[:-1],png[:20]+b"X"+png[21:]):
             with self.assertRaises(ValueError):
                 art.decode_preview(bad)
-        raw[0] = 0
-        with self.assertRaises(ValueError):
-            art.pixels(intake.PGM+bytes(raw))
+        for index in (0,art.W*50+55):
+            changed=bytearray(raw)
+            changed[index]=0
+            with self.assertRaises(ValueError):
+                art.pixels(intake.PGM+bytes(changed))
 
     def test_preview_does_not_grant_edit(self):
-        plan = compose.checked_plan()
-        with self.assertRaises((ValueError, KeyError)):
-            compose.output_admission(plan, {}, "a"*40, {})
+        with self.assertRaises((ValueError,KeyError)):
+            compose.output_admission(compose.expected_plan(),{},"a"*40,{})
         with self.assertRaises(ValueError):
-            pre.review("sleep_assets", {"kind":"alpha002-owner-preview-render-admission"})
+            compose.rendered_asset(Path("/synthetic"),compose.expected_plan(),{},{},"a"*40,"preview",{})
+
+    def test_missing_owner_rights_authority(self):
+        # A caller cannot promote an approval selfhash into authority.
+        fake={"approval":{},"authority_record":b"{}","authority_signature":b"fake"}
         with self.assertRaises(ValueError):
-            pre.review("sleep_assets", {"kind":"alpha002-owner-runtime-review"})
+            art.actual_review(compose.expected_plan(),{},"a"*40,fake)
+
+    def test_dual_base_ranges_and_alias(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            before,alpha,final=(root/n for n in ("original","alpha001","alpha002"))
+            before.write_bytes(b"abcdefghij")
+            alpha.write_bytes(b"aXXdefghij")
+            final.write_bytes(b"aYYdefZZij")
+            rom.exact_diff(before,final,[(1,b"YY"),(6,b"ZZ")])
+            rom.exact_diff(alpha,final,[(1,b"YY"),(6,b"ZZ")])
+            with self.assertRaises(ValueError):
+                compose.nonoverlap([(1,b"YY"),(2,b"ZZ")])
+            final.write_bytes(b"aYYdeQZZij")
+            for base in (before,alpha):
+                with self.assertRaises(ValueError):
+                    rom.exact_diff(base,final,[(1,b"YY"),(6,b"ZZ")])
 
 
 class ControlTests(unittest.TestCase):
@@ -305,9 +363,20 @@ class ControlTests(unittest.TestCase):
                         "template_sha256":template_sha,"ca_sha256":package.CA_SHA}}
         result = {"archive":version+"-NOT-A-RELEASE.zip","bytes":198674006,"sha256":"e"*64,
                   "system_sha256":control.RAW,"launcher_sha256":"d"*64}
+        rows=["ok   "+name+" (exit "+str(code)+")" for name,code in delivery.QEMU_CASES]
+        for key in ("system","data"):
+            f=evidence["manifest"]["files"][key]
+            rows.append("ok   payload "+key+": "+f["name"]+" -> "+str(f["unpacked_bytes"])+" bytes in 1 s under QEMU (exit 0)")
+        qemu_log=("\n".join(rows+["15 of 15 passed"])+"\n").encode()
+        import base64
+        qemu={"log_base64":base64.b64encode(qemu_log).decode(),"log_sha256":pre.sha(qemu_log)}
+        evidence["qemu"]=delivery.qemu_log(qemu_log,evidence["manifest"])
+        evidence["build_provenance"]={"kind":"authenticated-exec-tree","checkout":checkout,"trace_sha256":"9"*64}
         terminal = {"checkout":checkout,"run_id":11,"job_id":12,"qemu_payload_checks":15,
                     "launcher_repeat_sha256":"d"*64,"zip_readback_sha256":"e"*64,
-                    "cleanup_verified":True,"production_authorized":False}
+                    "cleanup_verified":True,"production_authorized":False,
+                    "qemu_log_sha256":qemu["log_sha256"],"archive_inventory_sha256":"8"*64,
+                    "build_provenance_sha256":safe.canonical(evidence["build_provenance"])}
         run = {"id":11,"workflow_id":13,"run_attempt":1,"event":"workflow_dispatch",
                "head_sha":checkout,"head_branch":"main","path":control.WORKFLOW,
                "repository":{"id":control.REPO},"head_repository":{"id":control.REPO},
@@ -319,7 +388,7 @@ class ControlTests(unittest.TestCase):
                         ("Confirm exact reviewed checkout before downloads",
                          "Render prospective sleep artwork","Rebuild and verify installer")]}
         logs = "\n".join(k+" "+json.dumps(v) for k,v in
-                        (("ALPHA002_RENDER_EVIDENCE",render),("REFERENCE_REPACK_EVIDENCE",evidence),
+                        (("ALPHA002_RENDER_EVIDENCE",render),("ALPHA002_QEMU_EVIDENCE",qemu),("REFERENCE_REPACK_EVIDENCE",evidence),
                          ("REFERENCE_CONTROL_REPACK_PASS",result),("ALPHA002_CONTROL_TERMINAL_EVIDENCE",terminal))).encode()
         return {"checkout":checkout,"run":run,"jobs":{"total_count":1,"jobs":[job]},
                 "artifacts":{"total_count":0,"artifacts":[]},"log_bytes":logs,
@@ -332,7 +401,9 @@ class ControlTests(unittest.TestCase):
              "jobs_sha256":safe.canonical(values["jobs"]),"artifacts_sha256":safe.canonical(values["artifacts"]),
              "log_sha256":pre.sha(values["log_bytes"]),"render_receipt_sha256":safe.canonical(values["render_receipt"])}
         with patch.object(pre,"git",return_value=values["checkout"].encode()), \
-             patch.object(pre,"pinned_git_blob",return_value=b"synthetic"):
+             patch.object(pre,"pinned_git_blob",return_value=b"synthetic"), \
+             patch.object(boundary,"require_signed"):
+            # Injected signature authority: synthetic transport only.
             return control.verify(approval=a,trusted_digest=safe.canonical(a),**values)
 
     def test_control_positive_synthetic(self):

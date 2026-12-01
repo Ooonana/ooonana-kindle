@@ -15,6 +15,8 @@ import re
 import shutil
 import sys
 
+import alpha002_runtime as runtime
+import alpha002_delivery as delivery
 import alpha002_compose as composition
 import alpha002_control as control
 import alpha002_inputs as safe
@@ -84,6 +86,7 @@ def prepare(reference, ca, zstd, checkout, environment, closure, evidence, scrat
     Only scratch outputs. Compiled launcher/QEMU/retention remain a separate
     reviewed driver stage. Caller must not substitute untrusted digest authority.
     """
+    runtime.admit("alpha-002",checkout,safe.canonical(composition.expected_plan()),safe.canonical(environment))
     safe.need(os.environ.get("GITHUB_ACTIONS") == "true" and
               os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and
               os.environ.get("GITHUB_SHA") == checkout and os.geteuid() != 0,
@@ -173,6 +176,7 @@ def verify_compiled(scratch, checkout, prepared, environment, evidence, artwork_
     This does not compile, perform QEMU, authorize release or authenticate the
     future driver. A complete final terminal/ZIP/QEMU gate is still required.
     """
+    runtime.admit("alpha-002",checkout,safe.canonical(composition.expected_plan()),safe.canonical(environment))
     safe.private_directory(scratch)
     plan = composition.checked_plan()
     artwork = composition.output_admission(plan, environment, checkout, artwork_evidence)
@@ -235,11 +239,13 @@ def verify_compiled(scratch, checkout, prepared, environment, evidence, artwork_
     safe.need(first == repeat and elf == safe.read(scratch / "repeat/helper", 16 << 20),
               "launcher reproducibility")
     launcher_sha = shell_helper(first, elf)
+    safe.need(first == delivery.expected_shell(pre.committed("boot/launcher/launcher-template.sh"),elf),
+              "exact generated launcher template")
     screens_bin = safe.read(scratch / "screens/screens.bin", 16 << 20)
     screens = safe.json_bytes(safe.read(scratch / "screens/build-result.json", 1 << 20))
     helper.launcher.validate_screen_binding(screens, manifest_bytes, screens_bin)
-    safe.need(screens_bin in elf, "compiled screen bytes")
-    symbols = b.elf_symbols(elf, b.SYMBOLS)
+    symbols = b.elf_symbols(elf, {**b.SYMBOLS,"pw3_screens":"screens.bin"})
+    safe.need(symbols["pw3_screens"]==screens_bin,"compiled screen symbol")
     for key in ("module_payload", "kernel_payload", "public_initramfs_payload", "pw3_data_template"):
         safe.need(symbols[key] == data[b.SYMBOLS[key]], "original boot binding")
     release = symbols["pw3_release"]
@@ -248,7 +254,7 @@ def verify_compiled(scratch, checkout, prepared, environment, evidence, artwork_
                 "template": original["release_fields"]["template"],
                 "data": original["release_fields"]["data"],
                 "boot_image_sha256": boot, "built": manifest["built"]}
-    safe.need(b.release_fields(release) == expected and conf + b"\0" in elf,
+    safe.need(b.release_fields(release) == expected and elf.count(conf + b"\0")==1,
               "compiled release/config")
     identity = b.release_identity(elf, release)
     url = "https://github.com/Ooonana/ooonana-kindle/releases/download/" + manifest["version"] + "/" + name

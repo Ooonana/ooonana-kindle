@@ -15,6 +15,8 @@ import tempfile
 import time
 import struct
 
+import alpha002_boundary as boundary
+import alpha002_runtime as runtime
 import alpha002_artwork as art
 import alpha002_inputs as safe
 import alpha002_preflight as pre
@@ -53,7 +55,7 @@ def run_to(argv, target, limit, cwd, env, timeout):
     # File-backed bounded child output (no unbounded stdout/stderr capture).
     def limits():
         resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
-    with target.open("xb") as out:
+    with safe.exclusive_file(target) as out:
         subprocess.run([str(x) for x in argv], check=True, cwd=cwd, env=env,
                        stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL,
                        timeout=timeout, preexec_fn=limits)
@@ -61,6 +63,7 @@ def run_to(argv, target, limit, cwd, env, timeout):
 
 
 def render_twice(plan, environment, closure, checkout, stage, scratch, artwork_evidence=None):
+    state = runtime.admit(stage,checkout,safe.canonical(plan),safe.canonical(environment))
     safe.private_directory(scratch)
     safe.need(stage in ("preview", "control", "alpha-002") and
               pre.git("rev-parse", "HEAD").decode().strip() == checkout, "render checkout")
@@ -70,11 +73,11 @@ def render_twice(plan, environment, closure, checkout, stage, scratch, artwork_e
         approved = None
     else:
         approved = composition.output_admission(plan, environment, checkout, artwork_evidence)
+    deadline = time.monotonic() + 120
     tools = verify_closure(environment, closure)
     source = art.source_bytes()
     normalized = art.normalize(source)
     results = []
-    deadline = time.monotonic() + 120
     def run(argv, target, limit, cwd, env, timeout):
         remaining = deadline-time.monotonic()
         safe.need(remaining > 0, "render deadline")
@@ -88,19 +91,36 @@ def render_twice(plan, environment, closure, checkout, stage, scratch, artwork_e
             env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TZ": "UTC",
                    "HOME": str(lane), "XDG_CACHE_HOME": str(lane / "cache"),
                    "FONTCONFIG_FILE": str(tools["fontconfig"])}
+            # Exactly two immutable font files; no host search dirs/includes.
+            fonts=tools["DejaVuSans.ttf"].parent
+            safe.need(tools["DejaVuSans-Bold.ttf"].parent==fonts,"exclusive font directory")
+            safe.tree_bytes(fonts,{n:safe.read(tools[n],16<<20,environment["fonts"][n])
+                                   for n in ("DejaVuSans.ttf","DejaVuSans-Bold.ttf")})
+            template=b"<fontconfig><dir>@FONT_DIR@</dir><cachedir>@CACHE_DIR@</cachedir></fontconfig>"
+            safe.need(safe.read(tools["fontconfig"],4096)==template,"approved isolated fontconfig template")
+            config=template.replace(b"@FONT_DIR@",str(fonts).encode()).replace(b"@CACHE_DIR@",str(lane/"cache").encode())
+            # Approved canonical per-lane config is the only config used.
+            cfg=lane/"fonts.conf"
+            with safe.exclusive_file(cfg) as f:
+                f.write(config)
+            env["FONTCONFIG_FILE"]=str(cfg)
+            env["FONTCONFIG_PATH"]=str(lane)
+            # No current actual Pango/librsvg glyph-face observer: deny before
+            # any tool invocation until that separately reviewed provider exists.
+            runtime.require_face_resolution(state,environment,lane)
             for j, (family, role) in enumerate((("DejaVu Sans", "DejaVuSans.ttf"),
                                                 ("DejaVu Sans:style=Bold", "DejaVuSans-Bold.ttf"))):
-                found = run([tools["fc-match"], "-f", "%{file}", family],
-                            lane / ("font" + str(j)), 4096, lane, env, 15)
-                safe.need(found.decode("utf-8") == str(tools[role]), "font resolution")
+                found = run([tools["fc-match"], "-f", "%{file}\n%{family}\n%{style}\n%{charset}\n", family],
+                            lane / ("font" + str(j)), 65536, lane, env, 15)
+                runtime.font_report(found,tools[role],j==1,("Ooonana Kindle","Sleeping","Press the power button to wake"))
             svg = lane / "sleep.svg"
-            svg.write_bytes(art.normalize(source))
+            with safe.exclusive_file(svg) as f:
+                f.write(art.normalize(source))
             safe.need(safe.read(svg,16384) == normalized, "normalized bytes changed")
             raster = lane / "raster.png"
             png = run([tools["rsvg-convert"], "--format=png", "--background-color=white", svg],
                       raster, 8 << 20, lane, env, 30)
-            safe.need(len(png)>=33 and png[:8]==b"\x89PNG\r\n\x1a\n" and png[12:16]==b"IHDR" and
-                      struct.unpack(">II",png[16:24])==(art.W,art.H), "raster viewport")
+            boundary.opaque_raster(png,art.W,art.H)
             raw = run([tools["convert"], "-background", "white", raster, "-alpha", "remove",
                        "-alpha", "off", "-colorspace", "Gray", "-depth", "8", "gray:-"],
                        lane / "pixels", art.W*art.H, lane, env, 45)
@@ -133,7 +153,7 @@ def render_twice(plan, environment, closure, checkout, stage, scratch, artwork_e
         safe.need(time.monotonic() <= deadline, "render deadline")
         for filename,content in (("sleep-en.pgm",pgm),("sleep-preview.png",preview),
                                  ("sleep-normalized.svg",normalized)):
-            with (scratch/filename).open("xb") as out:
+            with safe.exclusive_file(scratch/filename) as out:
                 out.write(content)
                 out.flush()
                 os.fsync(out.fileno())

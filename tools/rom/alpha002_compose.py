@@ -8,6 +8,8 @@ import re
 import shutil
 import tempfile
 
+import alpha002_boundary as boundary
+import alpha002_runtime as runtime
 import alpha002_artwork as art
 import alpha002_inputs as safe
 import alpha002_preflight as pre
@@ -40,9 +42,10 @@ def expected_plan():
 
 
 def checked_plan():
-    plan = safe.json_bytes(safe.read(PLAN, 16384))
-    safe.need(plan == expected_plan() and type(plan["schema"]) is int and
-              safe.read(PLAN, 16384) == pre.git("show", "HEAD:" + PLAN.relative_to(ROOT).as_posix()),
+    raw = pre.committed(PLAN.relative_to(ROOT).as_posix())
+    safe.need(len(raw)<=16384,"plan byte bound")
+    plan = safe.json_bytes(raw)
+    safe.need(boundary.same(plan,expected_plan()),
               "exact committed composition plan")
     return plan
 
@@ -50,7 +53,7 @@ def checked_plan():
 def render_admission(plan, environment):
     # Only source/normalizer/environment review here. First preview must not
     # require a runtime digest that cannot exist before actual rendering.
-    safe.need(plan == expected_plan() and set(environment) ==
+    safe.need(boundary.same(plan,expected_plan()) and set(environment) ==
               {"schema","kind","source_commit","tools","fonts","closure_sha256","adapter_sha256"} and
               type(environment["schema"]) is int and environment["schema"] == 2 and
               environment["kind"] == "alpha002-owner-render-environment" and
@@ -75,11 +78,8 @@ def output_admission(plan, environment, checkout, evidence):
     manifest = dict(plan["sleep"], asset_commit=approved["source_commit"],
                     after_sha256=approved["asset_sha256"])
     safe.need(manifest["after_sha256"] != manifest["before_sha256"], "unchanged sleep asset")
-    path = "tools/rom/manifests/integration-approvals.json"
-    safe.need(safe.read(ROOT / path, 1 << 20) == pre.git("show", "HEAD:" + path),
-              "uncommitted integration approvals")
-    intake.require_review("sleep_assets", manifest)
-    intake.require_ancestor(manifest["asset_commit"])
+    pre.require_integration("sleep_assets",manifest)
+    pre.require_ancestor(manifest["asset_commit"])
     return approved
 
 
@@ -187,6 +187,7 @@ def compose(reference, asset, environment, render_receipt, checkout, scratch, co
     Requires exclusive trusted runner namespace and separately authenticated
     actual render evidence. No device access or persistent artifact publication.
     """
+    runtime.admit("alpha-002",checkout,safe.canonical(expected_plan()),safe.canonical(environment))
     safe.private_directory(scratch)
     safe.need(shutil.disk_usage(scratch).free >= 4 * rom.SYSTEM + (128 << 20), "scratch space")
     plan = checked_plan()
@@ -197,7 +198,7 @@ def compose(reference, asset, environment, render_receipt, checkout, scratch, co
     data = rendered_asset(asset, plan, environment, render_receipt, checkout, "alpha-002", artwork_evidence)
     manifest = safe.json_bytes(pre.pinned_git_blob(ALPHA_MANIFEST, "a4a78f8d9ba48a8cb29b0f65dfdb80548348610d"))
     safe.need(safe.canonical(manifest) == ALPHA_MANIFEST_SHA, "Alpha001 manifest")
-    intake.require_ancestor(manifest["asset_commit"])
+    pre.require_ancestor(manifest["asset_commit"])
     original, alpha, final = (scratch / name for name in ("reference.raw", "alpha001.raw", "alpha002.raw"))
     safe.snapshot(reference, original, rom.SYSTEM, rom.RAW_SHA)
     rom.edit_image(original, manifest, alpha, rom.RAW_SHA, rom.SYSTEM)
@@ -225,5 +226,5 @@ def compose(reference, asset, environment, render_receipt, checkout, scratch, co
         safe.need(safe.read(asset, PGM_BYTES, approved["asset_sha256"]) == data and
                   safe.file_digest(reference, rom.SYSTEM) ==
                   {"bytes": rom.SYSTEM, "sha256": rom.RAW_SHA}, "source recheck")
-        os.link(staged, final)
+        safe.publish(staged,final,rom.SYSTEM,receipt["raw_sha256"])
     return {**receipt, "control": control, "render_receipt_sha256": safe.canonical(render_receipt), "artwork_review_sha256": approved["review_sha256"]}

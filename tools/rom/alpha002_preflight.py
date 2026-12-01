@@ -15,6 +15,8 @@ import subprocess
 import xml.etree.ElementTree as ET
 import zipfile
 
+import alpha002_boundary as boundary
+import alpha002_runtime as runtime
 import alpha002_inputs as safe
 import candidate_intake as intake
 import edit_image as rom
@@ -50,34 +52,57 @@ def sha(data):
 
 
 def canonical(obj):
-    return sha(json.dumps(obj, sort_keys=True, separators=(",", ":")).encode())
+    return safe.canonical(obj)
 
 
 def git(*args):
-    return subprocess.check_output(["git", "-C", str(ROOT), *args], timeout=30)
+    return runtime.git_read(ROOT,*args)
 
 
-def pinned_git_blob(path, expected):
-    # Read only the exact versioned evidence in HEAD, not a mutable caller file.
-    data = git("show", "HEAD:" + path)
-    rom.need(git("rev-parse", "HEAD:" + path).decode().strip() == expected,
-             "wrong evidence blob")
-    rom.need(safe.read(ROOT / path, 1 << 20) == data, "worktree evidence changed")
+def committed(path, expected=None, revision="HEAD"):
+    entry=git("ls-tree",revision,"--",path)
+    match=re.fullmatch(rb"100644 blob ([0-9a-f]{40})\t"+re.escape(path.encode())+rb"\n",entry)
+    rom.need(match is not None,"exact committed regular file")
+    blob=match.group(1).decode()
+    rom.need(expected is None or blob==expected,"wrong evidence blob")
+    size=int(git("cat-file","-s",blob))
+    rom.need(0<=size<=1<<20,"committed blob size")
+    data=git("cat-file","blob",blob)
+    rom.need(len(data)==size,"committed blob length")
+    if revision=="HEAD":
+        rom.need(safe.read(ROOT/path,1<<20)==data,"worktree evidence changed")
     return data
 
 
-def review(lane, item):
-    # Both review lists deliberately empty. Exact committed approval only.
-    path = REVIEW.relative_to(ROOT).as_posix()
-    raw = git("show", "HEAD:" + path)
-    rom.need(safe.read(REVIEW, 1 << 20) == raw, "uncommitted review")
-    value = safe.json_bytes(raw)
-    rom.need(set(value) == {"schema", "signed_apks", "sleep_assets"} and
-             type(value["schema"]) is int and value["schema"] == 1 and
-             all(isinstance(value[k], list) for k in ("signed_apks", "sleep_assets")),
-             "review schema")
-    rom.need(lane in ("signed_apks", "sleep_assets") and
-             item in value[lane], "exact post-trial review absent")
+def pinned_git_blob(path, expected):
+    return committed(path,expected)
+
+
+def require_ancestor(commit):
+    rom.need(isinstance(commit,str) and re.fullmatch("[0-9a-f]{40}",commit),"exact commit required")
+    git("merge-base","--is-ancestor",commit,"HEAD")
+    # Retain the legacy gate as an additional check in the enforced namespace.
+    runtime.isolated()
+    intake.require_ancestor(commit)
+
+
+def approved(path, keys, lane, item):
+    raw=committed(path)
+    value=safe.json_bytes(raw)
+    rom.need(set(value)=={"schema",*keys} and type(value["schema"]) is int and value["schema"]==1 and
+             all(type(value[k]) is list for k in keys) and lane in keys and
+             any(boundary.same(item,v) for v in value[lane]),"exact typed committed approval absent")
+    return value
+
+
+def review(lane,item):
+    approved(REVIEW.relative_to(ROOT).as_posix(),("signed_apks","sleep_assets"),lane,item)
+
+
+def require_integration(lane,item):
+    approved("tools/rom/manifests/integration-approvals.json",("system_apks","sleep_assets"),lane,item)
+    runtime.isolated()
+    intake.require_review(lane,item)
 
 
 def sleep_prerequisites(asset, manifest):
@@ -103,11 +128,8 @@ def sleep_prerequisites(asset, manifest):
     review("sleep_assets", {"manifest": manifest,
                            "render_handoff_sha256": canonical(handoff)})
     # Existing image-edit approval is independent; never repurpose a sidecar gate.
-    approval = "tools/rom/manifests/integration-approvals.json"
-    rom.need(safe.read(ROOT / approval, 1 << 20) == git("show", "HEAD:" + approval),
-             "uncommitted integration approval")
-    intake.require_review("sleep_assets", manifest)
-    intake.require_ancestor(ART_SOURCE)  # Known HOLD on a single-parent main successor.
+    require_integration("sleep_assets",manifest)
+    require_ancestor(ART_SOURCE)  # Historical HOLD, unchanged legacy ancestry.
     rom.need(asset.is_file() and not asset.is_symlink() and
              asset.stat().st_size == 1552273, "sleep file")
     rom.checked(asset, 1552273, ART_SHA)
@@ -143,7 +165,7 @@ def keyboard_source(checkout, build_source=None):
                 for name, blob in SOURCE_BLOBS.items()}
     safe.tree_bytes(ROOT / SOURCE, material)
     if build_source is not None:
-        intake.require_ancestor(build_source)
+        require_ancestor(build_source)
         historical = git("ls-tree", "-rz", build_source, "--", SOURCE).split(b"\0")
         rom.need(historical == entries, "build source tree differs from reviewed materialization")
         for name, value in material.items():
@@ -152,7 +174,7 @@ def keyboard_source(checkout, build_source=None):
     data = material["AndroidManifest.xml"]
     root = ET.fromstring(data)
     rom.need(root.tag == "manifest" and root.get("package") == PACKAGE and
-             root.get(NS+"versionCode") == "1" and
+             root.get(NS+"versionCode") == "1" and root.get(NS+"versionName") == "0.1.0-alpha" and
              set(root.attrib) == {"package", NS+"versionCode", NS+"versionName"} and
              not any(e.tag.startswith("uses-permission") or e.tag in
                      ("permission", "permission-tree", "permission-group", "instrumentation",
@@ -178,7 +200,7 @@ def payload(path, signed):
 
 
 def keyboard_prerequisites(unsigned, signed, receipt, manifest, checkout,
-                           terminal, trusted_terminal_sha256):
+                           terminal, trusted_terminal_sha256, authority_record=None, authority_signature=None):
     # Separate authenticated HQ channel required; no current production adapter.
     # The build SHA is an ancestor of the later approval checkout, never a
     # self-referential build receipt committed into its own source.
@@ -196,14 +218,17 @@ def keyboard_prerequisites(unsigned, signed, receipt, manifest, checkout,
              terminal["compiler_blob"] == "c99f23bacf0955e7e9ae4abd66dc1533aca695ba" and
              safe.hex256(terminal["job_log_sha256"]) and safe.hex256(terminal["artifact_manifest_sha256"]),
              "independently reviewed terminal evidence required")
+    boundary.require_signed(authority_record,authority_signature,
+                            {"kind":"alpha002-keyboard-terminal-acceptance","terminal":terminal})
     build_source = terminal["source_commit"]
-    intake.require_ancestor(build_source)
+    require_ancestor(build_source)
     # Sidecar-only review; never populate or use the system APK insertion list.
     rom.need(set(manifest) == {"schema", "package", "bytes", "sha256",
-                             "certificate_sha256", "source_commit", "version_code"} and
+                             "certificate_sha256", "source_commit", "version_code", "version_name"} and
              type(manifest["schema"]) is int and manifest["schema"] == 1 and
              manifest["package"] == PACKAGE and
              type(manifest["version_code"]) is int and manifest["version_code"] == 1 and
+             manifest["version_name"] == "0.1.0-alpha" and
              manifest["source_commit"] == build_source and
              re.fullmatch(r"[0-9a-f]{64}", manifest["certificate_sha256"]),
              "keyboard-only sidecar manifest")

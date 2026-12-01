@@ -7,7 +7,10 @@ Caller-supplied JSON/digests alone do not establish HQ authority. No current
 production adapter supplies this trust input; this module is source-only.
 """
 import re
+import base64
+import alpha002_delivery as delivery
 
+import alpha002_boundary as boundary
 import alpha002_artwork as art
 import alpha002_inputs as safe
 import alpha002_preflight as pre
@@ -39,7 +42,8 @@ def positive_id(value):
 
 
 def verify(checkout, approval, trusted_digest, run, jobs, artifacts, log_bytes,
-           render_receipt, composition_sha, environment_sha, artwork):
+           render_receipt, composition_sha, environment_sha, artwork,
+           authority_record=None, authority_signature=None):
     """Pure validation of actual future terminal evidence.
 
     The independent approval binds exact raw log bytes, canonical metadata,
@@ -49,6 +53,10 @@ def verify(checkout, approval, trusted_digest, run, jobs, artifacts, log_bytes,
     safe.need(re.fullmatch("[0-9a-f]{40}", checkout) and
               safe.hex256(trusted_digest) and safe.canonical(approval) == trusted_digest,
               "independently authenticated control approval required")
+    boundary.require_signed(authority_record,authority_signature,
+                            {"kind":"alpha002-control-terminal-acceptance","checkout":checkout,
+                             "approval_sha256":trusted_digest,"artwork_review_sha256":artwork["review_sha256"],
+                             "composition_sha256":composition_sha,"environment_sha256":environment_sha})
     keys = {"schema", "kind", "checkout", "workflow_path", "workflow_id", "workflow_blob",
             "run_id", "job_id", "run_sha256", "jobs_sha256", "artifacts_sha256",
             "log_sha256", "render_receipt_sha256"}
@@ -145,13 +153,29 @@ def verify(checkout, approval, trusted_digest, run, jobs, artifacts, log_bytes,
               safe.hex256(result["sha256"]) and safe.hex256(result["launcher_sha256"]) and
               result["system_sha256"] == RAW and result["launcher_sha256"] == launcher["launcher_sha256"],
               "control result binding")
-    # Future driver must emit this distinct actual verification marker after the
-    # original 15/15 QEMU suite, two equal launcher builds and ZIP readback.
+    qemu=marker(log,"ALPHA002_QEMU_EVIDENCE")
+    safe.need(set(qemu)=={"log_base64","log_sha256"} and type(qemu["log_base64"]) is str and
+              len(qemu["log_base64"])<=2<<20,"control QEMU transcript")
+    qemu_bytes=base64.b64decode(qemu["log_base64"],validate=True)
+    qemu_verified=delivery.qemu_log(qemu_bytes,manifest)
+    safe.need(qemu["log_sha256"]==qemu_verified["log_sha256"] and
+              boundary.same(evidence["qemu"],qemu_verified),"control actual QEMU records")
+    provenance=evidence["build_provenance"]
+    safe.need(type(provenance) is dict and provenance.get("kind")=="authenticated-exec-tree" and
+              provenance.get("checkout")==checkout and safe.hex256(provenance.get("trace_sha256")),
+              "control independent build provenance")
     final = marker(log, "ALPHA002_CONTROL_TERMINAL_EVIDENCE")
-    safe.need(final == {"checkout": checkout, "run_id": run["id"], "job_id": job["id"],
-                        "qemu_payload_checks": 15, "launcher_repeat_sha256": result["launcher_sha256"],
-                        "zip_readback_sha256": result["sha256"],
-                        "cleanup_verified": True, "production_authorized": False},
+    safe.need(set(final)=={"checkout","run_id","job_id","qemu_payload_checks","qemu_log_sha256",
+                           "launcher_repeat_sha256","zip_readback_sha256","archive_inventory_sha256",
+                           "build_provenance_sha256","cleanup_verified","production_authorized"} and
+              safe.hex256(final["archive_inventory_sha256"]) and
+              boundary.same(final,{"checkout":checkout,"run_id":run["id"],"job_id":job["id"],
+                         "qemu_payload_checks":15,"qemu_log_sha256":qemu_verified["log_sha256"],
+                         "launcher_repeat_sha256":result["launcher_sha256"],
+                         "zip_readback_sha256":result["sha256"],
+                         "archive_inventory_sha256":final["archive_inventory_sha256"],
+                         "build_provenance_sha256":safe.canonical(provenance),
+                         "cleanup_verified":True,"production_authorized":False}),
               "control terminal evidence")
     return {"checkout": checkout, "control_run_id": run["id"],
             "control_job_id": job["id"], "approval_sha256": trusted_digest,

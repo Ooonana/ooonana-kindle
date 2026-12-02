@@ -39,7 +39,7 @@ REQUIRED_SOURCE = (
         "alpha002_pango_observer.c", "edit_image.py",
         "manifests/alpha-002-composition.json",
         "alpha002_provision.py", "alpha002_git_closure.py",
-        "alpha002_dependency_closure.py")),
+        "alpha002_dependency_closure.py", "alpha002_integration.py")),
     WORKFLOW, "docs/ooonana/baseline/verify.py")
 INPUTS = {"inputs/environment.json", "inputs/closure.json",
           "inputs/public-log-review.json", "inputs/observer-build.json"}
@@ -50,6 +50,7 @@ MAGICK_POLICY = "etc/ImageMagick-6/policy.xml"
 # Actual ImageMagick effective-policy semantics remain a provider gate.
 POLICY = (b'<policymap><policy domain="delegate" rights="none" pattern="*"/>'
           b'<policy domain="filter" rights="none" pattern="*"/>'
+          b'<policy domain="path" rights="none" pattern="@*"/>'
           b'<policy domain="coder" rights="none" pattern="*"/>'
           b'<policy domain="coder" rights="read" pattern="PNG"/>'
           b'<policy domain="coder" rights="write" pattern="GRAY"/></policymap>')
@@ -191,7 +192,8 @@ def package_pins(packages):
                rec["arch"] in ("amd64", "all") and type(rec["url"]) is str and
                re.fullmatch(r"https://(?:archive|security|azure\.archive)\.ubuntu\.com/ubuntu/pool/[A-Za-z0-9_+./~-]+\.deb",
                             rec["url"]) and
-               not any(x in rec["url"] for x in ("/../", "/./", "%2f", "%2F", "%2e", "%2E", "%25")),
+               all(0 < len(part) <= 255 and part not in (".", "..")
+                   for part in rec["url"].split("/ubuntu/pool/", 1)[1].split("/")),
                "pinned Ubuntu package origin/version")
         for key in ("archive", "release", "index", "keyring", "license", "evidence"):
             item = pin(rec[key])
@@ -325,6 +327,49 @@ def evidence_checks(recipe, pool, runner, members):
     # installed-file provenance or collision-detection verification.
 
 
+def expected_observer_argv(observer, build):
+    """Exact ordered source-only compiler contract, not evidence of a build."""
+    compiler = absolute(observer["compiler"])
+    output = absolute(observer["output"])
+    b.need(all("@" not in v for v in (compiler, output)),
+           "literal tool path, not response file")
+    # Only pinned include roots; actual effective search resolution is a
+    # separate provider gate. No caller-controlled arbitrary flag vector.
+    includes = {"/usr/include"}
+    for name in build:
+        if name.startswith("/usr/include/") and name.endswith(".h"):
+            parts = Path(name).relative_to("/usr/include").parts
+            if len(parts) > 1:
+                includes.add("/usr/include/"+parts[0])
+        elif name.startswith("/usr/lib/x86_64-linux-gnu/") and name.endswith(".h"):
+            includes.add(str(Path(name).parent))
+    includes = sorted(includes)
+    b.need(len(includes) <= 128 and all("@" not in name for name in includes),
+           "bounded literal include paths")
+    return [compiler, "-std=c11", "-fPIC", "-shared", "-O2", "-Wall", "-Wextra",
+            "-Werror", "-Wl,-z,relro,-z,now,-z,defs",
+            *("-I"+name for name in includes), "/repo/"+OBSERVER_SOURCE,
+            "-lpangocairo-1.0", "-lpangoft2-1.0", "-lfontconfig", "-ldl",
+            "-o", output]
+
+
+def consumer_caps(manifest):
+    files = manifest["files"]
+    for path, cap in (("inputs/environment.json", 1 << 20),
+                      ("inputs/closure.json", 1 << 20),
+                      ("inputs/public-log-review.json", 16384),
+                      ("inputs/observer-build.json", 16384),
+                      ("repo/tools/rom/manifests/alpha-002-composition.json", 16384)):
+        b.need(path in files and 0 < files[path]["bytes"] <= cap, "consumer input cap")
+    b.need(0 < files[FONTCONFIG]["bytes"] <= 4096, "consumer fontconfig cap")
+    roles = manifest["worker_roles"]
+    for role, cap in (("observer", 16 << 20), ("git", 64 << 20),
+                      ("regular_font", 1 << 20), ("bold_font", 1 << 20)):
+        b.need(0 < files[roles[role][1:]]["bytes"] <= cap, "consumer worker cap")
+    b.need(0 < manifest["host_tools"]["strace"]["bytes"] <= 32 << 20,
+           "consumer static tracer cap")
+
+
 def runtime_checks(recipe, manifest, paths, pool, checkpoint):
     runtime = recipe["runtime"]
     files = manifest["files"]
@@ -363,7 +408,10 @@ def runtime_checks(recipe, manifest, paths, pool, checkpoint):
            "fixed host closure")
     graphs = schema(recipe["graphs"], ("worker", "host", "build"), "dependency graphs")
     worker = {"/"+p: rec for p, rec in runtime.items() if p not in INPUTS}
-    wi = deps.graph(graphs["worker"], worker, pool.load, roles.values(), checkpoint)
+    wi = deps.graph(graphs["worker"], worker, pool.load,
+                    [*roles.values(), "/"+FONTCONFIG], checkpoint)
+    b.need("/"+MAGICK_POLICY in graphs["worker"]["nodes"][roles["convert"]]["extra"],
+           "converter policy dependency")
     hi = deps.graph(graphs["host"], host, pool.load,
                     [x["path"] for x in host_tools.values()], checkpoint)
     for role in ROLE_KEYS-{"regular_font", "bold_font"}:
@@ -384,16 +432,9 @@ def runtime_checks(recipe, manifest, paths, pool, checkpoint):
     b.need(all(bi[p] is not None and bi[p]["kind"] in (2, 3) for p in required), "actual build tool ELF pins")
     argv = observer["argv"]
     b.need(observer["output"] == roles["observer"] and
-           type(argv) is list and 0 < len(argv) <= 256 and
-           all(type(x) is str and 0 < len(x) <= 4096 and
-               all(32 <= ord(c) <= 126 for c in x) for x in argv) and
-           argv[0] == observer["compiler"] and
-           all(x in argv for x in ("-std=c11", "-fPIC", "-shared",
-                                   "-Wl,-z,relro,-z,now,-z,defs", "-ldl",
-                                   "-lpangocairo-1.0", "-lpangoft2-1.0", "-lfontconfig",
-                                   "/repo/"+OBSERVER_SOURCE)) and
-           argv.count("-o") == 1 and argv.index("-o")+1 < len(argv) and
-           argv[argv.index("-o")+1] == observer["output"], "reviewed observer build argv")
+           type(argv) is list and len(argv) <= 256 and
+           argv == expected_observer_argv(observer, build),
+           "reviewed observer build argv")
     source = recipe["repository"]["objects"][paths[OBSERVER_SOURCE][1]]["sha256"]
     binary = runtime[roles["observer"][1:]]["sha256"]
     expected_build = {"schema": 1, "kind": "alpha002-pango-observer-build",
@@ -475,6 +516,11 @@ def runtime_checks(recipe, manifest, paths, pool, checkpoint):
                "runtime file pin/mode")
     for role in ROLE_KEYS-{"regular_font", "bold_font", "observer"}:
         b.need(files[roles[role][1:]]["mode"] in (0o555, 0o755), "worker executable mode")
+    # tree_bytes requires 0644; root ownership and a read-only mount remain
+    # mandatory for live use, not a relaxation of the legacy check.
+    for role in ("regular_font", "bold_font"):
+        b.need(files[roles[role][1:]]["mode"] == 0o644, "exact font mode")
+    consumer_caps(manifest)
 
 
 def require_static_tracer(info):
@@ -569,6 +615,7 @@ def _stage(recipe_raw, manifest_raw, approved, input_pool, parent, deadline_ns):
             b.need(written <= total, "actual materialized byte ceiling")
             dest = root/path
             with safe.directory(dest.parent) as fd:
+                parent_id = os.fstat(fd)
                 out = os.open(dest.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL |
                               os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=fd)
                 with os.fdopen(out, "wb") as stream:
@@ -576,6 +623,14 @@ def _stage(recipe_raw, manifest_raw, approved, input_pool, parent, deadline_ns):
                     stream.flush()
                     os.fchmod(stream.fileno(), rec["mode"])
                     os.fsync(stream.fileno())
+                    written_id = safe.identity(os.fstat(stream.fileno()))
+                    b.need(written_id == safe.identity(os.stat(dest.name, dir_fd=fd,
+                           follow_symlinks=False)), "staged output replaced")
+                    with safe.directory(dest.parent) as again:
+                        current = os.fstat(again)
+                        b.need((current.st_dev, current.st_ino) ==
+                               (parent_id.st_dev, parent_id.st_ino), "staged parent replaced")
+                os.fsync(fd)
             space_guard(parent)
             check()
         for path, rec in sorted(recipe["runtime"].items()):
@@ -589,6 +644,9 @@ def _stage(recipe_raw, manifest_raw, approved, input_pool, parent, deadline_ns):
         write("repo/.git/config", git.CONFIG, 0o444)
         write(MOUNT, b"", 0o444)
         b.need(written == total, "complete root byte count")
+        with safe.directory(root) as fd:
+            os.fchmod(fd, 0o755)
+            os.fsync(fd)
         verify_staged(root, manifest, check)
         pool.check_names()
         for rec in pool.expected.values():
@@ -596,8 +654,6 @@ def _stage(recipe_raw, manifest_raw, approved, input_pool, parent, deadline_ns):
         check()
         # No /opt publication. The future supervisor must atomically seal and
         # revalidate root/host closure under its independently enforced TCB.
-        with safe.directory(root) as fd:
-            os.fchmod(fd, 0o755)
         yield root
     check()
 
@@ -631,19 +687,30 @@ def verify_host_files(manifest, checkpoint):
 
 
 def verify_staged(root, manifest, checkpoint):
-    seen, dirs = set(), set()
-    for current, sub, names in os.walk(root, followlinks=False):
+    """Exact descriptor-checked seal inventory, not a live mount handoff."""
+    root = Path(root)
+    seen, dirs, directory_ids = set(), set(), {}
+    def traversal_error(exc):
+        raise exc
+    with safe.directory(root) as fd:
+        root_id = os.fstat(fd)
+    with safe.directory(root.parent) as fd:
+        b.need(os.fstat(fd).st_dev == root_id.st_dev, "staging device boundary")
+    for current, sub, names in os.walk(root, followlinks=False, onerror=traversal_error):
         checkpoint()
         current = Path(current)
         with safe.directory(current) as fd:
             st = os.fstat(fd)
-            b.need(st.st_uid == os.geteuid() and not st.st_mode & 0o022,
-                   "owned immutable staging directory")
+            b.need(st.st_uid == os.geteuid() and stat.S_IMODE(st.st_mode) == 0o755 and
+                   st.st_dev == root_id.st_dev and not os.path.ismount(current),
+                   "owned exact staging directory")
+            directory_ids[current] = (st.st_dev, st.st_ino)
             for d in sub:
                 p = current/d
                 rel = p.relative_to(root).as_posix()
-                b.need(stat.S_ISDIR(p.lstat().st_mode) and rel in manifest["directories"],
-                       "unexpected staging directory")
+                child = os.stat(d, dir_fd=fd, follow_symlinks=False)
+                b.need(stat.S_ISDIR(child.st_mode) and child.st_dev == root_id.st_dev and
+                       rel in manifest["directories"], "unexpected staging directory")
                 dirs.add(rel)
             for n in names:
                 p = current/n
@@ -651,9 +718,19 @@ def verify_staged(root, manifest, checkpoint):
                 b.need(rel in manifest["files"], "unexpected staging file")
                 rec = manifest["files"][rel]
                 with safe.regular(p, rec["bytes"]) as (f, st):
-                    b.need(st.st_uid == os.geteuid() and stat.S_IMODE(st.st_mode) == rec["mode"] and
+                    b.need(st.st_uid == os.geteuid() and st.st_dev == root_id.st_dev and
+                           stat.S_IMODE(st.st_mode) == rec["mode"] and
                            git.identity(f.read(rec["bytes"]+1)) == ident(rec),
                            "staged identity")
                 seen.add(rel)
     b.need(seen == set(manifest["files"]) and dirs == set(manifest["directories"]),
            "complete staged inventory")
+    for path, expected in directory_ids.items():
+        checkpoint()
+        with safe.directory(path) as fd:
+            st = os.fstat(fd)
+            b.need((st.st_dev, st.st_ino) == expected and
+                   st.st_uid == os.geteuid() and stat.S_IMODE(st.st_mode) == 0o755,
+                   "staged directory replaced")
+    b.need(directory_ids.get(root) == (root_id.st_dev, root_id.st_ino),
+           "staged root replaced")

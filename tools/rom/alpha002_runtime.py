@@ -36,6 +36,8 @@ def mount_options(text,path):
 def isolated():
     # Only the reviewed root supervisor supplies this root-owned bind-mounted
     # record. Worker cannot mount or rewrite it and has no credentials.
+    from alpha002_integration import require_live_provider
+    require_live_provider()
     checks.need(os.geteuid()==65534 and os.getegid()==65534 and os.getpid()==1 and STATE.is_file(),
                 "HOLD: runtime provider unavailable")
     from alpha002_inputs import read
@@ -46,7 +48,7 @@ def isolated():
     status=Path("/proc/self/status").read_text()
     checks.need("ro" in mount_options(mounts,"/") and "ro" in mount_options(mounts,str(STATE)) and
                 {"rw","nosuid","nodev","noexec"}<=mount_options(mounts,"/scratch") and
-                all(re.search(r"^"+k+r":\s+0+$",status,re.M) for k in ("CapEff","CapPrm","CapBnd","CapAmb")) and
+                all(re.search(r"^"+k+r":\s+0+$",status,re.M) for k in ("CapEff","CapPrm","CapBnd","CapAmb","CapInh")) and
                 re.search(r"^NoNewPrivs:\s+1$",status,re.M) and re.search(r"^Seccomp:\s+2$",status,re.M),
                 "immutable unprivileged mount boundary")
     v=os.statvfs("/scratch")
@@ -83,14 +85,18 @@ def prior_acceptance(record):
 def restricted_git_args(args):
     args=tuple(args)
     rev=r"(?:HEAD|[0-9a-f]{40})"
-    path=r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*"
+    path=r"[A-Za-z0-9_.+@-]+(?:/[A-Za-z0-9_.+@-]+)*"
     def revision(s):
         return re.fullmatch(rev,s) is not None
+    def literal_path(value):
+        return (re.fullmatch(path,value) is not None and len(value)<=512 and
+                len(value.split("/"))<=64 and all(0<len(p)<=255 and p not in (".","..")
+                                                for p in value.split("/")))
     def object_path(s):
         if ":" not in s:
             return False
         a,b=s.split(":",1)
-        return revision(a) and re.fullmatch(path,b) and not {".",".."}.intersection(b.split("/"))
+        return revision(a) and literal_path(b)
     if len(args)==2 and args[0] in ("show","rev-parse"):
         ok=object_path(args[1]) or (args[0]=="rev-parse" and revision(args[1]))
     elif len(args)==4 and args[:3]==("show","-s","--format=%ct"):
@@ -98,9 +104,9 @@ def restricted_git_args(args):
     elif len(args)==4 and args[:2]==("merge-base","--is-ancestor"):
         ok=revision(args[2]) and revision(args[3])
     elif len(args)==4 and args[0]=="ls-tree" and args[2]=="--":
-        ok=revision(args[1]) and re.fullmatch(path,args[3]) and not {".",".."}.intersection(args[3].split("/"))
+        ok=revision(args[1]) and literal_path(args[3])
     elif len(args)==5 and args[:2]==("ls-tree","-rz") and args[3]=="--":
-        ok=revision(args[2]) and re.fullmatch(path,args[4]) and not {".",".."}.intersection(args[4].split("/"))
+        ok=revision(args[2]) and literal_path(args[4])
     elif len(args)==3 and args[0]=="cat-file" and args[1] in ("-s","blob"):
         ok=re.fullmatch("[0-9a-f]{40}",args[2])
     else:

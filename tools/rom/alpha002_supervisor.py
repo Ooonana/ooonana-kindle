@@ -233,7 +233,7 @@ def cgroup_empty(cg):
     return "populated 0" in (cg/"cgroup.events").read_text().splitlines()
 
 @contextlib.contextmanager
-def bounded_runtime(record):
+def bounded_runtime(record, hard_end):
     """Actual cgroup and finite tmpfs; fail before child if kernel rejects any."""
     b.need(os.geteuid()==0 and (CGROUP/"cgroup.controllers").is_file(),"cgroup v2 root required")
     controllers=set((CGROUP/"cgroup.subtree_control").read_text().split())
@@ -260,11 +260,16 @@ def bounded_runtime(record):
     finally:
         # Independent cleanup attempts even if an earlier action fails.
         # No success marker on any failure; a killed runner is consumed.
-        signal.alarm(0)
+        # Reserve the remaining deadline for cleanup instead of disabling
+        # the alarm before potentially blocking kernel/filesystem operations.
+        # This cooperative alarm is not an independent whole-job watchdog.
+        remaining = hard_end-time.monotonic()
+        # Even an already expired deadline does not justify skipping kill.
+        signal.setitimer(signal.ITIMER_REAL, max(.001, remaining))
         def kill_tree():
             if not cgroup_empty(cg):
                 put(cg/"cgroup.kill",1)
-            deadline=time.monotonic()+5
+            deadline=min(hard_end,time.monotonic()+5)
             while not cgroup_empty(cg) and time.monotonic()<deadline:
                 time.sleep(.05)
             b.need(cgroup_empty(cg),"process tree cleanup failed")
@@ -276,6 +281,7 @@ def bounded_runtime(record):
             if mountdir is not None:
                 mountdir.rmdir()
         cleanup_all(kill_tree,remove_mount)
+        b.need(time.monotonic()<=hard_end,"cleanup deadline exhausted")
 
 def cleanup_all(*actions):
     failed=False
@@ -289,7 +295,9 @@ def cleanup_all(*actions):
 
 def worker(state,manifest,cg,mountdir,work,deadline):
     state_path=mountdir/"admission.json"
-    state_path.write_bytes(b.canonical_bytes(state))
+    sealed = b.canonical_bytes(state)
+    b.need(len(sealed)<=2<<20,"sealed worker state cap")
+    state_path.write_bytes(sealed)
     state_path.chmod(0o444)
     # State and trace are root-owned; worker sees only read-only state file and
     # its own writable work directory. No token, host network or host device.
@@ -339,6 +347,10 @@ def worker(state,manifest,cg,mountdir,work,deadline):
     return bytes(out),report
 
 def main():
+    # No authenticated live provider, pre-root bootstrap or outer watchdog
+    # exists. Keep this path denied even if called outside the disabled YAML.
+    from alpha002_integration import require_live_provider
+    require_live_provider()
     start=time.monotonic()
     def interrupted(*_):
         raise TimeoutError("supervisor interrupted or wall deadline")
@@ -456,7 +468,7 @@ def main():
     deadline=min(hard_end-CLEANUP_RESERVE,time.monotonic()+max(0,record["expires_unix"]-time.time()-CLEANUP_RESERVE))
     b.need(deadline>time.monotonic(),"admission deadline exhausted")
     try:
-        with bounded_runtime(record) as (cg,mountdir,work):
+        with bounded_runtime(record, hard_end) as (cg,mountdir,work):
             output,trace=worker(state,manifest,cg,mountdir,work,deadline)
     finally:
         signal.alarm(0)

@@ -45,7 +45,9 @@ LOCAL_PATHS = (SOURCE_PATH, CONTRACT_PATH, "tools/rom/alpha002_artwork.py",
                "tools/rom/alpha002_supervisor.py", "tools/rom/alpha002_namespace.py", "tools/rom/alpha002_preview_worker.py",
                "tools/rom/alpha002_pango_observer.c", native.WORKFLOW,
                "tools/rom/edit_image.py", "docs/ooonana/baseline/verify.py",
-               "tools/rom/manifests/alpha-002-composition.json")
+               "tools/rom/manifests/alpha-002-composition.json",
+               "tools/rom/alpha002_provision.py", "tools/rom/alpha002_git_closure.py",
+               "tools/rom/alpha002_dependency_closure.py", "tools/rom/alpha002_integration.py")
 
 
 def sha(data):

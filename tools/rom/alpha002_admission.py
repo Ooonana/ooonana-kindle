@@ -31,7 +31,21 @@ def run_scope(record,run,jobs,workflow,env,history,now,terminal=False):
           "attempt","job_id","owner_id","repository_id","plan_sha256","environment_sha256",
           "runtime_manifest_sha256","supervisor_sha256","expires_unix","log_retention_until_unix",
           "public_log_review_sha256","prior_evidence_sha256","environment_id","retention_days"}
-    b.need(set(record)==keys and type(record["schema"]) is int and record["schema"]==1 and
+    # Schema 1 is retained for historical/synthetic validation only.
+    # Schema 2 binds the future preview provider; neither shape authenticates
+    # caller-supplied API data or supplies the missing trusted bootstrap.
+    version = record.get("schema")
+    if type(version) is int and version == 2:
+        extra = {"recipe_sha256", "ancestor", "provider_evidence_sha256",
+                 "bootstrap_sha256", "metadata_review_sha256", "limits_sha256", "job_seconds"}
+        b.need(record.get("stage") == "preview" and set(record) == keys | extra and
+               type(record["ancestor"]) is str and HEX40.fullmatch(record["ancestor"]) and
+               record["ancestor"] != record["checkout"] and
+               type(record["job_seconds"]) is int and 0 < record["job_seconds"] <= 300 and
+               all(type(record[k]) is str and HEX64.fullmatch(record[k])
+                   for k in extra-{"ancestor", "job_seconds"}), "versioned preview provider scope")
+        keys |= extra
+    b.need(set(record)==keys and type(version) is int and version in (1,2) and
            record["kind"]=="alpha002-github-admission" and record["stage"] in ("preview","control","alpha-002") and
            type(record["attempt"]) is int and record["attempt"]==1 and
            record["owner_id"]==OWNER and type(record["owner_id"]) is int and
@@ -90,6 +104,8 @@ def marker_record(record,observed):
             "run_id":record["run_id"],"job_id":record["job_id"],"attempt":1}
 
 def terminal_scope(record,observed,run,jobs,log_marker,terminal_time,stage,checkout,plan,environment):
+    # The legacy terminal format cannot authorize the new provider lane.
+    b.need(record.get("schema")==1, "HOLD: versioned provider terminal not integrated")
     b.need(record["stage"]==stage and record["checkout"]==checkout and
            record["plan_sha256"]==plan and record["environment_sha256"]==environment and
            record["run_id"]==run["id"] and record["job_id"]==jobs["jobs"][0]["id"],"prior admission binding")

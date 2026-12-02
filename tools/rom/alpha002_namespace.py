@@ -79,6 +79,8 @@ def filter_network_namespace(lib):
         lib.seccomp_release(ctx)
 
 def main():
+    # The legacy direct launcher cannot stand in for a verified handoff.
+    raise ValueError("HOLD: authenticated exclusive runtime handoff unavailable")
     need(sys.platform=="linux" and os.geteuid()==0 and len(sys.argv)==4,"root namespace launch")
     runtime=Path(sys.argv[1])
     need(runtime.parent==Path("/run") and re.fullmatch("alpha002-supervisor-[A-Za-z0-9_-]+",runtime.name),

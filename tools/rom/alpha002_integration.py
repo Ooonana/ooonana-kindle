@@ -37,7 +37,7 @@ IDENTITY = ("checkout", "ancestor", "workflow_blob", "run_id", "job_id", "attemp
 def require_live_provider():
     # No injectable callback, boolean, synthetic record or self-hash is an
     # operational provider. The disabled workflow must not bypass this gate.
-    raise ValueError("HOLD: independently authenticated preview provider unavailable")
+    raise ValueError("HOLD: runtime provider unavailable: independently authenticated preview provider unavailable")
 
 
 def shape(value, keys, label):

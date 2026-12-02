@@ -37,7 +37,7 @@ def canonical(value):
 def absolute(path):
     path = Path(path)
     need(path.is_absolute() and ".." not in path.parts and
-         re.fullmatch(r"/[A-Za-z0-9_./-]+", str(path)), "unsafe input path")
+         re.fullmatch(r"/[A-Za-z0-9_./+@-]+", str(path)), "unsafe input path")
     return path
 
 

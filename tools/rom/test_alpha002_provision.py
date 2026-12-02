@@ -158,7 +158,9 @@ class Fixture:
             self.build_data[path] = raw
             self.build[path] = self.source(raw, path)
         self.observer["argv"] = [self.observer["compiler"], "-std=c11", "-fPIC", "-shared",
-            "-Wl,-z,relro,-z,now,-z,defs", "/repo/"+p.OBSERVER_SOURCE,
+            "-O2", "-Wall", "-Wextra", "-Werror", "-Wl,-z,relro,-z,now,-z,defs",
+            "-I/usr/include", "-I/usr/include/cairo", "-I/usr/include/fontconfig",
+            "-I/usr/include/pango-1.0", "/repo/"+p.OBSERVER_SOURCE,
             "-lpangocairo-1.0", "-lpangoft2-1.0", "-lfontconfig", "-ldl",
             "-o", self.observer["output"]]
         source = self.objects[self.paths[p.OBSERVER_SOURCE]]["sha256"]
@@ -190,14 +192,21 @@ class Fixture:
         for name, value in configs.items():
             self.runtime[name] = self.source(b.canonical_bytes(value), name, "reviewed-config")
         worker_graph = self.graph(self.worker_data)
+        worker_graph["roots"] = sorted([*self.roles.values(), config])
         worker_graph["nodes"][self.roles["observer"]]["needed"] = {"libfontconfig.so.1": lib}
         worker_graph["nodes"][self.roles["convert"]]["extra"] = [policy, plus_lib]
+        build_graph = self.graph(self.build_data)
+        build_graph["roots"] = sorted(self.observer[k] for k in ("compiler", "linker", "pkg_config"))
+        build_graph["nodes"][self.observer["compiler"]]["extra"] = sorted(
+            path for path in p.BUILD_REQUIRED if path.endswith(".h"))
+        build_graph["nodes"][self.observer["pkg_config"]]["extra"] = sorted(
+            path for path in p.BUILD_REQUIRED if path.endswith(".pc"))
         self.recipe = {"schema": 1, "kind": "alpha002-preview-provisioning",
             "runner_image": "20000101.1.1", "repository": self.repository,
             "packages": self.packages, "runtime": self.runtime, "host": self.host,
             "build": self.build, "observer": self.observer, "limits": dict(p.LIMITS),
             "graphs": {"worker": worker_graph, "host": self.graph(self.host_data),
-                       "build": self.graph(self.build_data)},
+                       "build": build_graph},
             "runner_evidence": self.store(b.canonical_bytes({
                 "kind": "alpha002-runner-file-evidence", "image": "20000101.1.1",
                 "files": self.runner})),
@@ -206,7 +215,8 @@ class Fixture:
                 "objects_sha256": safe.canonical(self.objects)}))}
         self.files = {path: {**p.ident(rec), "mode": 0o555 if "/"+path in
                       {self.roles[k] for k in ("python", "git", "convert", "rsvg-convert", "fc-match")}
-                      else 0o444} for path, rec in self.runtime.items()}
+                      else 0o644 if path.startswith("fonts/") else 0o444}
+                      for path, rec in self.runtime.items()}
         self.files.update({"repo/"+name: {**git.identity(raw), "mode": 0o444}
                            for name, raw in self.tracked.items()})
         for oid, rec in self.objects.items():
@@ -557,6 +567,443 @@ class ProvisionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 p.verify_staged(root, self.f.manifest, lambda: None)
         self.assertEqual(list(self.f.parent.iterdir()), [])
+
+
+    def test_exact_font_mode_and_legacy_tree_contract(self):
+        with self.f.stage() as root:
+            files = {name: (root/"fonts"/name).read_bytes()
+                     for name in ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf")}
+            safe.tree_bytes(root/"fonts", files)
+        for mode in (0o444, 0o555, 0o755):
+            self.f.files["fonts/DejaVuSans.ttf"]["mode"] = mode
+            with self.assertRaisesRegex(ValueError, "font mode"):
+                self.f.check_runtime()
+
+    def test_observer_order_and_extra_flags(self):
+        argv = self.f.observer["argv"]
+        self.assertEqual(argv, p.expected_observer_argv(self.f.observer, self.f.build))
+        for extra in ("@args", "-fplugin=bad.so", "-specs=bad", "-B/tmp",
+                      "-I/tmp", "-L/tmp", "-O0", "-Wl,-o,extra", "extra.c"):
+            self.f.observer["argv"] = argv[:-2]+[extra]+argv[-2:]
+            with self.assertRaisesRegex(ValueError, "observer build argv"):
+                self.f.check_runtime()
+        self.f.observer["argv"] = argv[:1]+list(reversed(argv[1:3]))+argv[3:]
+        with self.assertRaisesRegex(ValueError, "observer build argv"):
+            self.f.check_runtime()
+
+    def test_literal_at_and_plus_path(self):
+        path = self.f.parent/"literal+@.txt"
+        path.write_bytes(b"literal")
+        self.assertEqual(safe.read(path, 7), b"literal")
+        self.assertEqual(git.path("lib/a+@.so"), "lib/a+@.so")
+        alias = self.f.parent/"alias+@"
+        alias.symlink_to(path)
+        with self.assertRaises((ValueError, OSError)):
+            safe.read(alias, 7)
+        for bad in ("../a+@", "/a+@", "a//b@", "a/"+"x"*256):
+            with self.assertRaises(ValueError):
+                git.path(bad)
+
+    def test_package_url_canonical_segments(self):
+        self.f.packages["fonts-dejavu-core"]["url"] = (
+            "https://archive.ubuntu.com/ubuntu/pool/main//synthetic.deb")
+        with self.assertRaises(ValueError):
+            p.package_pins(self.f.packages)
+
+    def test_role_graph_rejects_arbitrary_roots(self):
+        self.f.recipe["graphs"]["worker"]["roots"].append("/"+p.MAGICK_POLICY)
+        self.rejected()
+
+    def test_policy_must_be_converter_dependency(self):
+        self.f.recipe["graphs"]["worker"]["nodes"][self.f.roles["convert"]]["extra"].remove(
+            "/"+p.MAGICK_POLICY)
+        self.rejected()
+
+    def test_stricter_consumer_cap(self):
+        self.f.files["inputs/observer-build.json"]["bytes"] = 16385
+        with self.assertRaisesRegex(ValueError, "consumer input cap"):
+            p.consumer_caps(self.f.manifest)
+
+    def test_seal_directory_mode_and_traversal_failure(self):
+        with self.f.stage() as root:
+            (root/"fonts").chmod(0o700)
+            with self.assertRaisesRegex(ValueError, "staging directory"):
+                p.verify_staged(root, self.f.manifest, lambda: None)
+            (root/"fonts").chmod(0o755)
+            def denied(*args, **kwargs):
+                kwargs["onerror"](OSError("synthetic traversal failure"))
+                return iter(())
+            with patch.object(p.os, "walk", side_effect=denied):
+                with self.assertRaisesRegex(OSError, "traversal failure"):
+                    p.verify_staged(root, self.f.manifest, lambda: None)
+
+    def test_cleanup_failure_cannot_be_success(self):
+        with patch.object(p.tempfile.TemporaryDirectory, "cleanup",
+                          side_effect=OSError("synthetic cleanup failure")):
+            with self.assertRaisesRegex(OSError, "cleanup failure"):
+                with self.f.stage():
+                    pass
+        # The enclosing test fixture owns and removes any residual synthetic
+        # directory. An operational provider would have to report HOLD.
+
+
+class IntegrationTests(unittest.TestCase):
+    """Synthetic review records; never a real admission, provider or render."""
+
+    def setUp(self):
+        import alpha002_integration as integration
+        from test_alpha002_boundary import native_fixture
+        self.i = integration
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.f = Fixture(Path(self.tmp.name))
+        f = self.f
+        self.plan = b.canonical_bytes({"synthetic": True})
+        f.files["repo/tools/rom/manifests/alpha-002-composition.json"].update(git.identity(self.plan))
+        from alpha002_artwork import SOURCE_PATH
+        f.files["repo/"+SOURCE_PATH].update(git.identity((ROOT/SOURCE_PATH).read_bytes()))
+        self.env = f.payloads[f.runtime["inputs/environment.json"]["sha256"]]
+        self.rights = f.payloads[f.runtime["inputs/public-log-review.json"]["sha256"]]
+        self.recipe, self.manifest, _ = f.parameters()
+        self.record, self.observed, self.run, self.jobs = native_fixture(
+            checkout=f.repository["checkout"], plan=b.sha(self.plan), environment=b.sha(self.env))
+        self.proofs = {name: ("synthetic review "+name).encode() for name in integration.PROOFS}
+        self.record.update(schema=2, recipe_sha256=b.sha(self.recipe),
+            runtime_manifest_sha256=b.sha(self.manifest), ancestor=f.repository["ancestor"],
+            workflow_blob=p.WORKFLOW_BLOB, job_seconds=300,
+            bootstrap_sha256=b.sha(self.proofs["bootstrap"]),
+            supervisor_sha256=f.files["repo/tools/rom/alpha002_supervisor.py"]["sha256"],
+            limits_sha256=b.sha(b.canonical_bytes(p.LIMITS)),
+            public_log_review_sha256=b.sha(self.rights), log_retention_until_unix=2000000000)
+        self.provider = b.canonical_bytes({"kind": "alpha002-provider-review",
+            "scope": {key: self.record[key] for key in integration.IDENTITY},
+            "recipe_sha256": b.sha(self.recipe), "manifest_sha256": b.sha(self.manifest),
+            "proofs": {key: git.identity(raw) for key, raw in self.proofs.items()}})
+        self.metadata = b.canonical_bytes({"kind": "alpha002-owner-metadata-review",
+            "issuer_id": self.record["owner_id"], "checkout": self.record["checkout"],
+            "run_id": self.record["run_id"], "job_id": self.record["job_id"],
+            "retention_until_unix": self.record["log_retention_until_unix"],
+            "disclosure": list(integration.METADATA), "raw_trace": False, "raw_api": False,
+            "distribution_approved": False})
+        self.record.update(provider_evidence_sha256=b.sha(self.provider),
+                           metadata_review_sha256=b.sha(self.metadata))
+        self.approve_fixture()
+
+    def approve_fixture(self):
+        # Only a synthetic API object used to exercise pure predicates.
+        self.observed["history"][0]["comment"] = "ALPHA002 "+b.sha(b.canonical_bytes(self.record))
+
+    def binding(self, **changes):
+        args = dict(record=self.record, observed=self.observed, recipe_raw=self.recipe,
+                    manifest_raw=self.manifest, provider_raw=self.provider, proofs=self.proofs,
+                    metadata_raw=self.metadata, plan_raw=self.plan, environment_raw=self.env,
+                    rights_raw=self.rights)
+        args.update(changes)
+        return self.i.review_admission(**args)
+
+    def handoff(self):
+        scope = self.i.scope_digest(self.record)
+        seal = {"scope_sha256": scope, "root": "/private/alpha002-stage-synthetic",
+                "dev": 1, "ino": 2, "uid": 0, "mode": 0o755,
+                "manifest_sha256": self.record["runtime_manifest_sha256"],
+                "inventory_sha256": b.sha(b.canonical_bytes(
+                    {"files": self.f.files, "directories": self.f.manifest["directories"]})),
+                "host_sha256": b.sha(b.canonical_bytes(self.f.manifest["host_files"]))}
+        adopted = dict(seal, root="/opt/alpha002/preview-root", mount_id=3, namespace_id=4,
+                       mount_flags=["nodev", "nosuid", "ro"], exclusive_evidence_sha256="3"*64)
+        return seal, adopted
+
+    def resources(self):
+        i = self.i
+        start = 10*i.SECOND
+        phases = []
+        now = start
+        for name, _ in i.PHASES:
+            end = now+(5 if name == "admission" else 1)*i.SECOND
+            phases.append({"name": name, "start_ns": now, "end_ns": end})
+            now = end
+        def group(memory, pids, cpu):
+            return {"memory_max": memory, "memory_peak": 1024, "swap_max": 0, "swap_peak": 0,
+                    "pids_max": pids, "pids_peak": 1, "cpu_max": cpu, "cpu_period": 100000,
+                    "cpu_usec": 10, "oom_kills": 0}
+        return {"scope_sha256": i.scope_digest(self.record), "start_ns": start,
+                "deadline_ns": start+300*i.SECOND, "start_unix": 995, "ended_unix": 1005,
+                "phases": phases, "transport": {"api": 100, "git": 200, "ubuntu": 300},
+                "api_requests": 6, "initial_disk": 4<<30, "initial_inodes": 50000,
+                "residual_disk": 1<<30, "residual_inodes": 8192, "disk_peak": 4096,
+                "inode_peak": 10, "scratch_peak": 4096, "scratch_inodes_peak": 5,
+                "outer": group(2<<30, 128, 100000), "worker": group(512<<20, 48, 50000)}
+
+    def capture_fixture(self):
+        import json
+        import alpha002_artwork as art
+        import alpha002_observation as obs
+        f = self.f
+        roles = f.roles
+        host = f.host_roles["python"]
+        seccomp = f.host_roles["seccomp"]
+        # Invented opaque pixels with the required nonblank bands, never an
+        # actual renderer invocation or owner appearance evidence.
+        source = (ROOT/art.SOURCE_PATH).read_bytes()
+        svg = art.normalize(source)
+        gray = bytearray(b"\xff"*(art.W*art.H))
+        for row in (400, 830, 940, 1030):
+            gray[row*art.W+100:row*art.W+200] = b"\0"*100
+        gray = bytes(gray)
+        rgb = b"".join(b"\0"+b"".join(bytes([p])*3 for p in gray[at:at+art.W])
+                       for at in range(0, len(gray), art.W))
+        raster = (b"\x89PNG\r\n\x1a\n"+art.png_chunk(b"IHDR",
+            struct.pack(">IIBBBBB", art.W, art.H, 8, 2, 0, 0, 0))+
+            art.png_chunk(b"IDAT", zlib.compress(rgb))+
+            art.png_chunk(b"IEND", b""))
+        fonts = {"DejaVuSans.ttf": roles["regular_font"], "DejaVuSans-Bold.ttf": roles["bold_font"]}
+        report = ("\n".join("\t".join(("PANGO_LAYOUT", "show", text.encode().hex(),
+            fonts[font], "0", "0", ",".join(["1"]*len(text)),
+            ",".join(str(j) for j in range(len(text))))) for text, font in obs.TEXTS.items())+"\n").encode()
+        lines, lineage = [], {}
+        def process(pid, argv, parent, opens=(), renderer_lane=None):
+            path = argv[0]
+            inventory = f.manifest["host_files"] if pid == 100 else {
+                "/"+k: v for k, v in f.files.items()}
+            digest = inventory[path]["sha256"]
+            mapped = {path: digest}
+            env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TZ": "UTC"}
+            if pid == 100:
+                mapped[seccomp] = inventory[seccomp]["sha256"]
+            if renderer_lane:
+                mapped[roles["observer"]] = inventory[roles["observer"]]["sha256"]
+                env.update(LD_PRELOAD=roles["observer"],
+                           ALPHA002_FACE_REPORT=renderer_lane+"/face-report.tsv")
+            lineage[str(pid)] = {"parent": parent, "exe_sha256": digest, "environment": env,
+                                 "env_sha256": b.sha(b.canonical_bytes(env)), "mapped": mapped}
+            lines.append(f'{pid} execve({json.dumps(path)}, {json.dumps(argv)}, 0x123 /* 0 vars */) = 0')
+            for name, flags, fd in opens:
+                lines.append(f'{pid} openat(AT_FDCWD, {json.dumps(name)}, {flags}) = {fd}')
+            lines.append(f'{pid} exit_group(0) = ?')
+        process(100, [host, "-I", "-B", "/opt/alpha002/preview-root/repo/tools/rom/alpha002_namespace.py"],
+                0, [(seccomp, "O_RDONLY", 3)])
+        process(101, [roles["python"], "-I", "-B", "/repo/tools/rom/alpha002_preview_worker.py"], 100)
+        process(102, [roles["git"], "--no-replace-objects", "--no-optional-locks", "-c",
+                       "protocol.allow=never", "-c", "safe.directory=/repo", "rev-parse", "HEAD"], 101)
+        lanes, captured = [], []
+        for n in range(2):
+            path = "/scratch/alpha002-stage-synthetic/owner-sleep-render-synthetic/"+str(n)
+            pid = 110+4*n
+            for j, family in enumerate(("DejaVu Sans", "DejaVu Sans:style=Bold")):
+                process(pid+j, [roles["fc-match"], "-f", "%{file}\n%{family}\n%{style}\n%{charset}\n",
+                                family], 101)
+            process(pid+2, [roles["rsvg-convert"], "--format=png", "--background-color=white",
+                            path+"/sleep.svg"], 101,
+                    [(name, "O_RDONLY", 3) for name in (roles["observer"], roles["regular_font"],
+                                                       roles["bold_font"])]+
+                    [(path+"/face-report.tsv", "O_WRONLY|O_APPEND|O_CREAT|O_NOFOLLOW|O_CLOEXEC, 0600", 4)],
+                    renderer_lane=path)
+            process(pid+3, [roles["convert"], "-background", "white", path+"/raster.png", "-alpha",
+                            "off", "-colorspace", "Gray", "-depth", "8", "gray:-"], 101)
+            raw = {"sleep.svg": svg, "raster.png": raster, "pixels": gray, "face-report.tsv": report}
+            files = {}
+            for j, (name, data) in enumerate(raw.items()):
+                writer, fd = {"sleep.svg": (101, 3), "raster.png": (pid+2, 1),
+                              "pixels": (pid+3, 1), "face-report.tsv": (pid+2, 4)}[name]
+                files[name] = {"path": path+"/"+name, "dev": 1, "ino": 20+4*n+j,
+                    "writer_pid": writer, "fd": fd, **git.identity(data),
+                    "writer_evidence_sha256": "a"*64}
+            lanes.append({"path": path, "renderer_pid": pid+2, "converter_pid": pid+3, "files": files})
+            captured.append(raw)
+        published = {"sleep-en.pgm": b"P5\n1072 1448\n255\n"+gray,
+                     "sleep-preview.png": art.preview_png(gray), "sleep-normalized.svg": svg}
+        return dict(record=self.record, manifest=f.manifest, trace_raw=("\n".join(lines)+"\n").encode(),
+                    lineage=lineage, lanes=lanes, captured=captured, published=published, source=source)
+
+    def test_versioned_binding_and_no_live_authority(self):
+        review = self.binding()
+        self.assertEqual(review["scope_sha256"], self.i.scope_digest(self.record))
+        with self.assertRaisesRegex(ValueError, "HOLD"):
+            self.i.require_live_provider()
+        with self.assertRaisesRegex(ValueError, "versioned"):
+            self.binding(record=dict(self.record, schema=1))
+
+    def test_recipe_change_not_covered_by_approval(self):
+        self.record["recipe_sha256"] = "0"*64
+        with self.assertRaises(ValueError):
+            self.binding()
+        self.approve_fixture()
+        with self.assertRaises(ValueError):
+            self.binding()
+
+    def test_ancestor_job_attempt_and_budget_binding(self):
+        old = dict(self.record)
+        for key, value in (("ancestor", old["checkout"]), ("job_id", 99), ("attempt", 2),
+                           ("job_seconds", 480), ("job_seconds", True)):
+            self.record.clear()
+            self.record.update(old, **{key: value})
+            self.approve_fixture()
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                self.binding()
+
+    def test_missing_or_mutated_provider_proof(self):
+        proof = self.proofs.pop("ubuntu_signed_index")
+        with self.assertRaises(ValueError):
+            self.binding()
+        self.proofs["ubuntu_signed_index"] = proof+b"modified"
+        with self.assertRaises(ValueError):
+            self.binding()
+
+    def test_wrong_bootstrap_supervisor_and_metadata(self):
+        old = dict(self.record)
+        for key in ("bootstrap_sha256", "supervisor_sha256", "metadata_review_sha256"):
+            self.record.clear()
+            self.record.update(old, **{key: "0"*64})
+            self.approve_fixture()
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.binding()
+        self.record.clear()
+        self.record.update(old)
+        raw = b.strict_json(self.metadata)
+        raw["raw_trace"] = True
+        self.metadata = b.canonical_bytes(raw)
+        self.record["metadata_review_sha256"] = b.sha(self.metadata)
+        self.approve_fixture()
+        with self.assertRaisesRegex(ValueError, "metadata"):
+            self.binding()
+
+    def test_legacy_terminal_does_not_accept_versioned_record(self):
+        import alpha002_admission as native
+        with self.assertRaisesRegex(ValueError, "versioned"):
+            native.terminal_scope(self.record, {}, {}, {}, {}, 1001, "preview",
+                                  self.record["checkout"], self.record["plan_sha256"],
+                                  self.record["environment_sha256"])
+
+    def test_literal_git_paths_never_become_options(self):
+        import alpha002_runtime as runtime
+        for args in (("show", "HEAD:lib/a+@.so"), ("ls-tree", "HEAD", "--", "lib/a+@.so"),
+                     ("ls-tree", "-rz", "HEAD", "--", "lib/a+@.so")):
+            self.assertEqual(runtime.restricted_git_args(args), args)
+        for args in (("show", "@args"), ("show", "HEAD:../a+@"),
+                     ("ls-tree", "HEAD", "a+@", "--"), ("show", "HEAD:/a+@")):
+            with self.assertRaises(ValueError):
+                runtime.restricted_git_args(args)
+
+    def test_transport_cumulative_and_request_ceiling(self):
+        budget = self.i.TransportBudget()
+        self.assertEqual(budget.begin("api"), 32<<20)
+        budget.charge("api", 20<<20)
+        self.assertEqual(budget.begin("api"), 12<<20)
+        with self.assertRaises(ValueError):
+            budget.charge("api", (12<<20)+1)
+        budget.charge("api", 12<<20)
+        with self.assertRaises(ValueError):
+            budget.begin("api")
+        budget = self.i.TransportBudget()
+        for _ in range(32):
+            budget.begin("api")
+        with self.assertRaises(ValueError):
+            budget.begin("api")
+
+    def test_exclusive_handoff_identity_and_readonly(self):
+        seal, adopted = self.handoff()
+        self.i.review_handoff(self.record, self.manifest, seal, adopted, 10, 11)
+        for key, bad in (("ino", 99), ("manifest_sha256", "0"*64),
+                         ("mount_flags", ["nodev", "nosuid", "rw"]), ("uid", 65534),
+                         ("root", "/tmp/other"), ("namespace_id", 0)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.i.review_handoff(self.record, self.manifest, seal, dict(adopted, **{key: bad}), 10, 11)
+        with self.assertRaises(ValueError):
+            self.i.review_handoff(self.record, self.manifest, seal, adopted, 11, 10)
+
+    def test_resource_deadline_and_cleanup_reserve(self):
+        report = self.resources()
+        self.i.review_resources(self.record, report)
+        report["deadline_ns"] = report["start_ns"]+480*self.i.SECOND
+        with self.assertRaises(ValueError):
+            self.i.review_resources(self.record, report)
+        report = self.resources()
+        report["deadline_ns"] = report["start_ns"]+6*self.i.SECOND
+        with self.assertRaises(ValueError):
+            self.i.review_resources(self.record, report)
+
+    def test_resource_kernel_and_storage_caps(self):
+        for group, key, value in (("outer", "memory_peak", (2<<30)+1),
+                                  ("worker", "swap_peak", 1), ("worker", "pids_peak", 49),
+                                  ("outer", "oom_kills", 1), ("worker", "cpu_usec", 10**9)):
+            report = self.resources()
+            report[group][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.i.review_resources(self.record, report)
+        for key, value in (("scratch_peak", (64<<20)+1), ("scratch_inodes_peak", 4097),
+                           ("disk_peak", (2<<30)+1), ("api_requests", 33), ("residual_inodes", 8191)):
+            report = self.resources()
+            report[key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.i.review_resources(self.record, report)
+
+    def test_independent_capture_reconciles_two_lanes(self):
+        fixture = self.capture_fixture()
+        summary = self.i.review_capture(**fixture)
+        self.assertEqual(summary["outputs"]["sleep-en.pgm"],
+                         git.identity(fixture["published"]["sleep-en.pgm"]))
+
+    def test_capture_rejects_readonly_report_open_and_unmapped_observer(self):
+        fixture = self.capture_fixture()
+        raw = fixture["trace_raw"]
+        fixture["trace_raw"] = raw.replace(
+            b"O_WRONLY|O_APPEND|O_CREAT|O_NOFOLLOW|O_CLOEXEC, 0600", b"O_RDONLY")
+        with self.assertRaises(ValueError):
+            self.i.review_capture(**fixture)
+        fixture["trace_raw"] = raw
+        pid = str(fixture["lanes"][0]["renderer_pid"])
+        del fixture["lineage"][pid]["mapped"][self.f.roles["observer"]]
+        with self.assertRaisesRegex(ValueError, "mapped observer"):
+            self.i.review_capture(**fixture)
+
+    def test_capture_rejects_unaccounted_exit_and_wrong_writer(self):
+        fixture = self.capture_fixture()
+        raw = fixture["trace_raw"]
+        fixture["trace_raw"] = raw+b"999 exit_group(0) = ?\n"
+        with self.assertRaisesRegex(ValueError, "unaccounted"):
+            self.i.review_capture(**fixture)
+        fixture["trace_raw"] = raw
+        fixture["lanes"][0]["files"]["face-report.tsv"]["writer_pid"] = 101
+        with self.assertRaisesRegex(ValueError, "writer"):
+            self.i.review_capture(**fixture)
+
+    def test_capture_rejects_mutated_bytes_and_worker_substitution(self):
+        fixture = self.capture_fixture()
+        original = fixture["captured"][0]["pixels"]
+        fixture["captured"][0]["pixels"] = b"\0"+original[1:]
+        with self.assertRaisesRegex(ValueError, "writer"):
+            self.i.review_capture(**fixture)
+        fixture["captured"][0]["pixels"] = original
+        fixture["published"]["sleep-preview.png"] += b"x"
+        with self.assertRaisesRegex(ValueError, "reconciliation"):
+            self.i.review_capture(**fixture)
+
+    def test_terminal_requires_cleanup_artifact_and_minimal_public_bytes(self):
+        i = self.i
+        fixture = self.capture_fixture()
+        capture = i.review_capture(**fixture)
+        published = fixture["published"]
+        public = i.public_preview_bytes(published)
+        seal, adopted = self.handoff()
+        resources = self.resources()
+        cleanup = {"scope_sha256": i.scope_digest(self.record), "status": "complete",
+                   "before": {key: "1"*64 for key in i.RESOURCES},
+                   "remaining": {key: [] for key in i.RESOURCES}, "ended_unix": 1005,
+                   "watchdog_evidence_sha256": "a"*64}
+        args = dict(record=self.record, observed=self.observed, run=self.run, jobs=self.jobs,
+                    artifacts={"total_count": 0, "artifacts": []}, binding_review=self.binding(),
+                    manifest_raw=self.manifest, seal=seal, adopted=adopted,
+                    capture=capture, resources=resources, cleanup=cleanup, published=published,
+                    public_output=public)
+        self.assertFalse(i.review_terminal(**args)["production_authorized"])
+        for key, bad in (("status", "runner-lost"), ("ended_unix", 2001),
+                         ("remaining", dict(cleanup["remaining"], pool=["residual"]))):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                i.review_terminal(**dict(args, cleanup=dict(cleanup, **{key: bad})))
+        for key, bad in (("public_output", public+b"private trace"),
+                         ("artifacts", {"total_count": 1, "artifacts": [{}]})):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                i.review_terminal(**dict(args, **{key: bad}))
 
 
 if __name__ == "__main__":

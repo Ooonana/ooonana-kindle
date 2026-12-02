@@ -102,7 +102,7 @@ def graph(graph, inventory, load, mandatory_roots, checkpoint):
            0 < len(inventory) <= MAX_NODES and set(graph["nodes"]) == set(inventory) and
            0 < len(graph["roots"]) <= MAX_NODES and
            len(set(graph["roots"])) == len(graph["roots"]) and
-           set(mandatory_roots) <= set(graph["roots"]) <= set(inventory) and
+           set(mandatory_roots) == set(graph["roots"]) <= set(inventory) and
            sum(r["bytes"] for r in inventory.values()) <= MAX_BYTES,
            "exact bounded dependency graph")
     infos, edges = {}, {}

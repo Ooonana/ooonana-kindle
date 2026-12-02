@@ -35,7 +35,7 @@ def digest(value):
 def path(value):
     b.need(type(value) is str and 0 < len(value) <= 512 and
            re.fullmatch(r"[A-Za-z0-9_./+@-]+", value) and
-           all(p not in ("", ".", "..") for p in value.split("/")) and
+           all(0 < len(p) <= 255 and p not in (".", "..") for p in value.split("/")) and
            len(value.split("/")) <= MAX_DEPTH, "canonical relative path")
     return value
 

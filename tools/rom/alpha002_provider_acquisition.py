@@ -33,6 +33,7 @@ MAX_POOL = 1 << 30
 MAX_OBJECTS = 24000
 MAX_OBJECT_BYTES = 512*MIB
 MAX_ENTRIES = 40000
+MAX_PACK_BYTES = 256*MIB-8  # The upload-pack result includes the eight-byte NAK.
 REPO = boot.REPO
 ENV = {"PATH": "/nonexistent", "HOME": "/nonexistent", "LC_ALL": "C",
        "LANG": "C", "TZ": "UTC", "GIT_CONFIG_NOSYSTEM": "1",
@@ -165,8 +166,33 @@ def recheck_loaded(admission):
     return {path: host[path] for path in sorted(actual)}
 
 
+def tool_file_limit(admission, role, argv, input_bytes, output_cap, file_cap,
+                    extra_fds=(), allow_failure=False):
+    """No caller-selected filesystem relaxation; only exact index-pack may differ."""
+    boot.need(role in ("git", "gpgv", "zstd") and
+              boot.integer(output_cap, 1, MAX_OBJECT_BYTES+4*MIB) and
+              boot.integer(file_cap, 1, MAX_OBJECT_BYTES+4*MIB),
+              "explicit bounded tool filesystem limit")
+    if role == "git" and "index-pack" in argv:
+        boot.need(len(argv) == 6 and
+                  argv[:2] == ["--no-replace-objects", "--no-optional-locks"] and
+                  argv[2].startswith("--git-dir=") and len(argv[2]) > len("--git-dir=") and
+                  argv[3:] == ["index-pack", "--strict", "--stdin"] and
+                  output_cap == 4096 and not extra_fds and allow_failure is False,
+                  "exact index-pack operation")
+        repo = admission.recipe["repository"]
+        boot.need(repo["checkout"] == admission.record["checkout"] and
+                  repo["ancestor"] == admission.record["ancestor"], "approved Git scope")
+        expected = git_index_plan(admission.recipe, admission.manifest, input_bytes)["file_cap"]
+    else:
+        # All ordinary roles retain their previous per-file ceiling.
+        expected = output_cap
+    boot.need(file_cap == expected, "tool filesystem limit mismatch")
+    return expected
+
+
 def run_tool(admission, role, argv, input_bytes, output_cap, work, extra_fds=(),
-             allow_failure=False):
+             allow_failure=False, *, file_cap=None):
     """Pinned static tool on verified FD; bounded stdout/stderr, no shell.
 
     File-backed input/output avoid pipe deadlock. A trusted outer process must
@@ -179,6 +205,8 @@ def run_tool(admission, role, argv, input_bytes, output_cap, work, extra_fds=(),
               all(type(x) is str and 0 < len(x) <= 4096 and "\0" not in x for x in argv) and
               type(input_bytes) is bytes and len(input_bytes) <= 256*MIB and
               boot.integer(output_cap, 1, MAX_OBJECT_BYTES+4*MIB), "bounded tool input")
+    filesystem_cap = tool_file_limit(admission, role, argv, input_bytes, output_cap,
+                                     file_cap, extra_fds, allow_failure)
     deadline = admission.deadline
     deadline.remaining("transfer")
     tool = admission.policy["tools"][role]
@@ -198,7 +226,7 @@ def run_tool(admission, role, argv, input_bytes, output_cap, work, extra_fds=(),
                 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
                 resource.setrlimit(resource.RLIMIT_AS, (768*MIB, 768*MIB))
                 resource.setrlimit(resource.RLIMIT_CPU, (45, 55))
-                resource.setrlimit(resource.RLIMIT_FSIZE, (output_cap, output_cap))
+                resource.setrlimit(resource.RLIMIT_FSIZE, (filesystem_cap, filesystem_cap))
                 resource.setrlimit(resource.RLIMIT_NOFILE, (1024, 1024))
             with subprocess.Popen([tool["path"], *argv], executable="/proc/self/fd/"+str(fd),
                                   stdin=inp, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -300,6 +328,60 @@ def object_inventory(repo):
     return total
 
 
+def pack_envelope(pack, repo):
+    """Bound the SHA-1 PACK envelope, not physical object/delta validity."""
+    total = object_inventory(repo)
+    boot.need(type(pack) is bytes and 32 <= len(pack) <= MAX_PACK_BYTES and
+              len(pack)+8 <= boot.CAPS["git"] and pack[:4] == b"PACK",
+              "Git PACK envelope size/magic")
+    version = int.from_bytes(pack[4:8], "big")
+    count = int.from_bytes(pack[8:12], "big")
+    boot.need(version in (2, 3), "Git PACK version")
+    boot.need(0 < count <= MAX_OBJECTS and count == len(repo["objects"]),
+              "Git PACK approved object count")
+    # Each entry needs at least a type/size byte and a zlib stream. This
+    # necessary minimum is not a parser for records or their delta bases.
+    boot.need(len(pack) >= 32+9*count, "Git PACK record extent")
+    # Ordinary SHA-1 checks transport framing only. The pinned collision-aware
+    # index-pack/fsck and exact decoded inventory checks remain mandatory.
+    boot.need(hashlib.sha1(memoryview(pack)[:-20]).digest() == pack[-20:],
+              "Git PACK trailer checksum")
+    # v2 index: magic/version, fanout, SHA-1 names, CRCs, offsets, worst-case
+    # large offsets, pack checksum and index checksum. Also bounds v1.
+    index_bytes = 8+1024+36*count+40
+    file_cap = max(len(pack), index_bytes)
+    boot.need(file_cap <= MAX_PACK_BYTES, "Git PACK/index per-file ceiling")
+    return {"pack_bytes": len(pack), "index_bytes": index_bytes,
+            "object_count": count, "raw_bytes": total, "file_cap": file_cap}
+
+
+def git_index_plan(recipe, manifest, pack):
+    """Conservative logical peak reservation; not a hard quota or fit proof."""
+    plan = pack_envelope(pack, recipe["repository"])
+    pool = expected_pool(recipe)
+    boot.need(type(manifest) is dict and type(manifest.get("files")) is dict and
+              type(manifest.get("directories")) is list and
+              all(type(rec) is dict and boot.integer(rec.get("bytes"), 0, 2<<30)
+                  for rec in manifest["files"].values()), "Git work budget inventory")
+    pool_bytes = sum(rec["bytes"] for rec in pool.values())
+    root_bytes = sum(rec["bytes"] for rec in manifest["files"].values())
+    entries = len(pool)+len(manifest["files"])+len(manifest["directories"])+4
+    # Reserve four files at the actual shared child ceiling (pack/index and
+    # one temporary pair), the input spool, stdout/stderr, later batch
+    # input/output spools, a normal Git output spool and bare-store metadata.
+    # Sum phases conservatively rather than assuming early deletion.
+    count = plan["object_count"]
+    work_bytes = (4*plan["file_cap"]+plan["pack_bytes"]+4096+65536+
+                  plan["raw_bytes"]+128*count+41*count+4*MIB+2*4096)
+    work_entries = 32
+    boot.need(pool_bytes+root_bytes+work_bytes <= 2<<30 and
+              entries+work_entries <= MAX_ENTRIES, "Git combined work/pool/root ceiling")
+    plan.update(work_bytes=work_bytes, work_entries=work_entries,
+                combined_bytes=pool_bytes+root_bytes+work_bytes,
+                combined_entries=entries+work_entries)
+    return plan
+
+
 def object_edges(kind, body):
     if kind == "blob":
         return 0
@@ -366,12 +448,12 @@ def verify_git(admission, pool, work):
     # SHA1DC feature. The fixture must be independently reviewed for Git's
     # typed blob framing; an ordinary raw SHA1 collision is insufficient.
     code, out, err = run_tool(admission, "git", ["hash-object", "-t", "blob", "--stdin"],
-                              fixture, 4096, work, allow_failure=True)
+                              fixture, 4096, work, allow_failure=True, file_cap=4096)
     boot.need(code != 0 and not out and b"collision" in err.lower(),
               "HOLD: collision-aware Git negative probe failed")
     ordinary = b"alpha002 synthetic positive hash probe\n"
     code, out, err = run_tool(admission, "git", ["hash-object", "-t", "blob", "--stdin"],
-                              ordinary, 4096, work)
+                              ordinary, 4096, work, file_cap=4096)
     expected = hashlib.sha1(b"blob "+str(len(ordinary)).encode()+b"\0"+ordinary).hexdigest()
     boot.need(out == expected.encode()+b"\n" and not err, "Git positive hash probe")
     raw, headers = admission.transport.request("git", "github.com",
@@ -386,6 +468,7 @@ def verify_git(admission, pool, work):
     boot.need(headers.get(b"content-type") == b"application/x-git-upload-pack-result" and
               pack_raw.startswith(b"0008NAK\nPACK"), "HOLD: unsupported Git pack framing")
     pack = pack_raw[8:]
+    plan = git_index_plan(admission.recipe, admission.manifest, pack)
     pack_sha256 = boot.sha(pack)
     advertisement_sha256 = boot.sha(raw)
     del pack_raw
@@ -399,10 +482,12 @@ def verify_git(admission, pool, work):
         (gitdir/"config").write_bytes(b"[core]\n\trepositoryformatversion = 0\n\tbare = true\n")
         prefix = ["--no-replace-objects", "--no-optional-locks", "--git-dir="+name]
         def git(args, inp=b"", cap=4*MIB, quiet=True):
-            _, out, err = run_tool(admission, "git", prefix+args, inp, cap, work)
+            _, out, err = run_tool(admission, "git", prefix+args, inp, cap, work,
+                                   file_cap=cap)
             boot.need(not quiet or not err, "Git unexpected stderr")
             return out
-        packed = git(["index-pack", "--strict", "--stdin"], pack, 4096, quiet=False)
+        _, packed, _ = run_tool(admission, "git", prefix+["index-pack", "--strict", "--stdin"],
+                                pack, 4096, work, file_cap=plan["file_cap"])
         del pack
         boot.need(re.fullmatch(rb"pack\t[0-9a-f]{40}\n", packed), "strict Git pack identity")
         boot.need(git(["fsck", "--strict", "--full", "--no-reflogs", "--no-dangling"]) == b"",
@@ -663,7 +748,7 @@ def verify_ubuntu(admission, pool, work, name):
             _, clear, status = run_tool(admission, "gpgv",
                 ["--homedir", home, "--keyring", "/proc/self/fd/"+str(keyfd),
                  "--status-fd", "2", "--output", "-", "-"], signed, MIB, work,
-                extra_fds=(keyfd,))
+                extra_fds=(keyfd,), file_cap=MIB)
         verified_signature(status, external["signing_fingerprint"])
     finally:
         os.close(keyfd)
@@ -672,7 +757,8 @@ def verify_ubuntu(admission, pool, work, name):
     pool.put(signed, package["release"])
     idx = get(root+idx_path, package["index"])
     def zstd(raw, cap):
-        _, out, err = run_tool(admission, "zstd", ["-d", "-c", "--no-progress"], raw, cap, work)
+        _, out, err = run_tool(admission, "zstd", ["-d", "-c", "--no-progress"], raw, cap, work,
+                               file_cap=cap)
         boot.need(not err, "zstd unexpected stderr")
         return out
     index = inflate(idx, idx_path.rsplit(".", 1)[1], MAX_FILE, zstd)

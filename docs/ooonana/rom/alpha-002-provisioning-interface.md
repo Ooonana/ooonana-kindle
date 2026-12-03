@@ -213,3 +213,107 @@ authenticated pre-root bootstrap, exclusive handoff, independent recorder,
 hard enclosing enforcement and external cleanup watchdog remain unavailable
 and hard-denied, pending independently reviewed implementation and evidence.
 No activation, acquisition, compilation, rendering or ROM access.
+
+## Detached provider-side primitives (source only)
+
+The provider bootstrap and acquisition modules implement real I/O and byte
+verification algorithms, but have no entrypoint and are not imported by any
+live preview, supervisor, namespace or worker path. All existing unconditional
+denials remain. The following is a contract for an independently trusted
+future launcher, not approval to launch one.
+
+* An external immutable launcher must verify its own reviewed executable,
+  interpreter, standard library, loader, bootstrap and acquisition source
+  identities **before Python starts**. No in-repository self-hash can establish
+  that root of trust. Supply the independently approved canonical policy pin,
+  actual runner/startup inventory, trusted CA bytes and endpoint addresses,
+  dedicated pre-root service identity and fixed private service directories.
+  Start with isolated/no-site/no-bytecode interpreter flags, clean environment
+  and an independently enforced outer quota/watchdog already active. The
+  bootstrap checks actual file descriptors, hashes, ownership, loaded mappings
+  and imports; these post-start checks alone do not prove pre-import safety.
+  The future launcher must import the acquisition module only after bootstrap
+  authentication and with independently verified bytes.
+* Authenticated HTTPS GETs obtain the actual run, attempt job, workflow,
+  environment, owner approval history, branch policies, deployment and
+  deployment statuses, main and workflow source. Exact schema 2 scope,
+  owner/repository identities, job, approval digest, rights, expiry, raw
+  recipe/manifest/provider/metadata pins and approved source ancestor are
+  bound before acquisition. Exact deployment-to-job link and independently
+  pinned deployment actor/app identities are required; unavailable fields,
+  missing permissions or unproved GitHub deployment semantics deny. No
+  schema 1 fallback. The service exclusively creates and fsyncs a durable
+  one-use marker before Git or Ubuntu transfer. Independent cross-run
+  durability and failure/restart consumption remain launcher prerequisites.
+* HTTPS uses independently pinned CA bytes, reviewed literal endpoint
+  addresses, TLS hostname verification, fixed origins, no ambient proxy or
+  redirect/retry. Strict HTTP framing, content length or chunk bounds,
+  header and body caps, bounded actual socket reads, failed-request accounting
+  and a private request ledger precede ingestion. API 32 MiB/32 requests,
+  Git 256 MiB and Ubuntu 128 MiB ceilings remain. These are decrypted HTTP
+  ingress counts, including response framing; TLS/kernel overhead and hard
+  blocking-I/O termination need external enforcement. No token is placed in
+  pool, state, request ledger or public output. No real credentials are present.
+* Actual authoritative job start clips the original setup monotonic deadline,
+  earlier expiry and 300-second maximum, including pre-root work; UTC drift
+  denies. Admission <=30 seconds, transfer <=120 seconds, with 80 seconds
+  reserved for inner and outer cleanup. The legacy recipe constant of 480
+  seconds is only a review ceiling. No schedule that exceeds the actual job
+  deadline is authorized. The outer watchdog is required, not implemented.
+* Git transport uses a narrow smart HTTP full-history pack request (no shallow,
+  promisor, alternate or thin repair fallback). A separately pinned static
+  collision-aware Git executable must reject an independently reviewed
+  Git-framed collision fixture and pass a positive hash probe. In an exclusive
+  temporary bare store, strict index-pack and fsck, actual all-object and
+  reachable inventories, tree, ancestry and workflow identity are checked.
+  Each unframed object is checked against the approved SHA-256 and typed Git
+  ID; canonical tree paths/modes, graph ceilings and deterministic loose
+  object bytes/mode must agree. The provider source bytes must match an
+  independently reviewed prior ancestor and the checkout. The pack is only
+  temporary verification input, not a packed runtime store. The independently
+  approved Git binary, valid Git-framed collision fixture and history fit
+  are not supplied or established here.
+* Ubuntu acquisition checks independently pinned local keyring bytes and
+  uses a pinned static gpgv executable to verify InRelease, an exact approved
+  signing fingerprint and strong hash. Signed suite/codename/component,
+  architecture, freshness, index path/size/SHA-256 and exact package
+  Version/Architecture/Filename/Size/SHA256 are mandatory. Bounded xz/gzip
+  or pinned static zstd decompression, strict Debian ar framing and selected
+  regular tar members bind actual archive bytes and notices. Nothing is
+  installed or extracted by pathname; no scripts are executed. Installed
+  host/build member bytes and independently pinned runner files are checked.
+  Unsupported metadata (including absent Valid-Until), keyring, aliases,
+  signatures, package formats or tools deny. Shared metadata may be requested
+  for each package; actual transfer and resource fit remain unproved.
+* The acquisition service writes exact raw payloads under approved SHA-256
+  filenames in an exclusive private pool, with stable single-link file
+  checks, fsync and residual-space/inode checks. The existing pool and
+  root-size/combined-entry caps remain; actual allocated peak storage, copies,
+  memory, pids and CPU require the enclosing quota. Private actual API bytes,
+  request ledger, tool/result identities, job start/deadline and acquisition
+  evidence remain separate from the prior owner-approved 14-role proof index.
+  Legacy pool provenance statements are constructed only after corresponding
+  actual checks; they are not independent proof or runtime authorization.
+  The exact eight-field staging binding and canonical twelve-field schema 2
+  state bytes (<=2 MiB) are retained privately for future consumer review.
+  No mount, adoption, worker start, terminal acceptance or publication occurs.
+  Missing pool payloads are explicitly reported: reviewed configuration and
+  observer/build outputs still require separately approved producers. No
+  successful acquisition return is a staging or execution capability.
+
+The previous 28-path runtime source closure remains unchanged. Future
+integration must consistently extend it to include the provider modules and
+verify the independently authenticated pre-root launch, complete actual
+loader and startup closure, tool provenance, effective converter policy,
+observer build, exclusive handoff, complete independent recorder, resource
+and terminal/cleanup evidence. In particular the current legacy runtime and
+terminal consumers remain incompatible with live schema 2 state. No hard
+denial has been removed. The exact disabled workflow and empty approvals
+are unchanged.
+
+All 125 original definitions and fixtures are retained byte-for-byte. The
+new mandatory provider synthetic suite adds 28 definitions. Synthetic API,
+transport, archive, hash, signature-status and clock fixtures are not real
+trust anchors or actual acquisition evidence. No tests or syntax execution,
+network acquisition, live credential access or operational action have been
+performed for this detached successor.

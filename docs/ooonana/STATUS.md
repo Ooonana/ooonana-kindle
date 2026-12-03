@@ -12,7 +12,7 @@ No complete source-built Android image, Ooonana hardware boot, runtime display/r
 
 ## December 3 engineering checkpoint
 
-The repository is public. At the audit there were 48 branches, 15 open draft PRs (14 original frozen drafts plus failed PR #51), 42 total PR records, nine open non-PR issues and no GitHub Releases. This is an inventory snapshot, not a requirement to delete branches or issue history. All 15 historical manual runs are terminal; none active. Manual planning balance remains 42 of 70 minutes, zero reserved; actual billing and settings are not verified.
+The repository is public. At the audit there were 48 branches, 15 open draft PRs (14 original frozen drafts plus failed PR #51), 43 total PR records, eight open non-PR issues and no GitHub Releases. This is an inventory snapshot, not a requirement to delete branches or issue history. All 15 historical manual runs are terminal; none active. Manual planning balance remains 42 of 70 minutes, zero reserved; actual billing and settings are not verified.
 
 | Milestone | Exact evidence and disposition |
 | --- | --- |

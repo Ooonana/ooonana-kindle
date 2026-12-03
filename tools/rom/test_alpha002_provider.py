@@ -6,6 +6,7 @@ import datetime
 import hashlib
 import io
 import lzma
+import os
 from pathlib import Path
 import struct
 import tarfile
@@ -343,6 +344,47 @@ class ProviderTests(unittest.TestCase):
                 "index-pack", "--strict", "--stdin"]
         return admission, pack, argv
 
+    def synthetic_work_binding(self, admission):
+        # Local synthetic fixtures only. The bootstrap's root-owned ancestor
+        # walk is separately tested/reviewed, not asserted for a CI temp dir.
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        work = str(Path(temporary.name).resolve())
+        fd = boot.private_directory(work)
+        self.addCleanup(os.close, fd)
+        policy = admission.policy if type(admission.policy) is dict else {}
+        admission.policy = {**policy, "work_dir": work}
+        admission.policy_raw = boot.canonical(admission.policy)
+        admission.record["bootstrap_sha256"] = boot.sha(admission.policy_raw)
+        admission.admitted_scope_sha256 = boot.sha(boot.canonical(admission.record))
+        def local_service_directory(path, expected):
+            boot.need(str(path) == expected, "unapproved synthetic work directory")
+            return boot.private_directory(path)
+        patcher = mock.patch.object(boot, "service_directory", side_effect=local_service_directory)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return acq.GitWork(admission, work, fd)
+
+    def synthetic_store(self, admission):
+        binding = self.synthetic_work_binding(admission)
+        store = acq.new_git_store(binding, admission.record["checkout"])
+        store.__enter__()
+        self.addCleanup(store.close)
+        return binding, store
+
+    def synthetic_index_outputs(self, binding, pack):
+        # An envelope/extent fixture, not a real Git index or compressed pack.
+        root = Path(binding.path)/acq.GIT_STORE_NAME/"objects"/"pack"
+        oid = pack[-20:].hex()
+        packed = b"pack\t"+oid.encode("ascii")+b"\n"
+        n = int.from_bytes(pack[8:12], "big")
+        body = b"\xfftOc\0\0\0\2"+struct.pack(">I", n)*256+b"x"*(28*n)+pack[-20:]
+        index = body+hashlib.sha1(body).digest()
+        p, i = root/("pack-"+oid+".pack"), root/("pack-"+oid+".idx")
+        p.write_bytes(pack)
+        i.write_bytes(index)
+        return p, i, index, packed
+
     def test_git_index_plan_independent_stdout_and_file_bounds(self):
         for version in (2, 3):
             admission, pack, argv = self.synthetic_index_inputs(version=version)
@@ -354,8 +396,11 @@ class ProviderTests(unittest.TestCase):
             self.assertGreaterEqual(plan["work_bytes"], 4*len(pack)+len(pack)+4096+65536)
             self.assertLessEqual(plan["combined_bytes"], 2<<30)
             self.assertLessEqual(plan["combined_entries"], acq.MAX_ENTRIES)
+            binding, store = self.synthetic_store(admission)
+            argv = store.prefix+["index-pack", "--strict", "--stdin"]
             self.assertEqual(acq.tool_file_limit(admission, "git", argv, pack, 4096,
-                                                 plan["file_cap"]), len(pack))
+                                                 plan["file_cap"], work=binding.path,
+                                                 git_work=binding, git_store=store), len(pack))
         admission, pack, argv = self.synthetic_index_inputs(body=b"x"*9)
         plan = acq.git_index_plan(admission.recipe, admission.manifest, pack)
         self.assertEqual(plan["file_cap"], plan["index_bytes"])
@@ -363,9 +408,12 @@ class ProviderTests(unittest.TestCase):
 
     def test_tool_filesystem_limits_reject_missing_wrong_and_oversize(self):
         admission, pack, argv = self.synthetic_index_inputs()
+        binding, store = self.synthetic_store(admission)
+        argv = store.prefix+["index-pack", "--strict", "--stdin"]
         for cap in (None, False, 0, 4096, len(pack)-1, len(pack)+1, 1<<30):
             with self.subTest(cap=cap), self.assertRaises(ValueError):
-                acq.tool_file_limit(admission, "git", argv, pack, 4096, cap)
+                acq.tool_file_limit(admission, "git", argv, pack, 4096, cap,
+                                    work=binding.path, git_work=binding, git_store=store)
         for args, stdout, fds, failure in (
                 (argv, 8192, (), False),
                 (argv+["--fix-thin"], 4096, (), False),
@@ -374,7 +422,8 @@ class ProviderTests(unittest.TestCase):
                 (argv, 4096, (), True)):
             with self.subTest(args=args, stdout=stdout, fds=fds, failure=failure):
                 with self.assertRaises(ValueError):
-                    acq.tool_file_limit(admission, "git", args, pack, stdout, len(pack), fds, failure)
+                    acq.tool_file_limit(admission, "git", args, pack, stdout, len(pack), fds, failure,
+                                        work=binding.path, git_work=binding, git_store=store)
         for role, args, cap in (
                 ("git", ["hash-object", "-t", "blob", "--stdin"], 4096),
                 ("git", ["cat-file", "--batch"], 4*acq.MIB),
@@ -434,28 +483,42 @@ class ProviderTests(unittest.TestCase):
         pin = boot.identity(b"synthetic static tool")
         admission.policy = {"tools": {"git": {"path": "/synthetic/git", **pin}},
                             "host_files": {"/synthetic/git": pin}}
+        binding, store = self.synthetic_store(admission)
+        argv = store.prefix+["index-pack", "--strict", "--stdin"]
         with mock.patch.object(boot, "open_trusted") as opened:
             with self.assertRaisesRegex(ValueError, "filesystem limit"):
-                acq.run_tool(admission, "git", argv, pack, 4096, "/synthetic")
+                acq.run_tool(admission, "git", argv, pack, 4096, binding.path,
+                             git_work=binding, git_store=store)
             with self.assertRaisesRegex(ValueError, "filesystem limit"):
-                acq.run_tool(admission, "git", argv, pack, 4096, "/synthetic", file_cap=4096)
+                acq.run_tool(admission, "git", argv, pack, 4096, binding.path, file_cap=4096,
+                             git_work=binding, git_store=store)
             opened.assert_not_called()
         def no_child(*args, **kwargs):
             kwargs["preexec_fn"]()
             raise ValueError("synthetic stop before child")
-        with mock.patch.object(boot, "open_trusted", return_value=(7, b"synthetic static tool")), \
-             mock.patch.object(boot, "static_elf"), \
-             mock.patch.object(acq.os, "fstat", return_value=mock.Mock(st_mode=0o700)), \
-             mock.patch.object(acq.os, "close"), \
-             mock.patch.object(acq.tempfile, "TemporaryFile", side_effect=lambda **kw: io.BytesIO()), \
-             mock.patch.object(acq.resource, "setrlimit") as limits, \
-             mock.patch.object(acq.subprocess, "Popen", side_effect=no_child) as child:
-            with self.assertRaisesRegex(ValueError, "synthetic stop before child"):
-                acq.run_tool(admission, "git", argv, pack, 4096, "/synthetic", file_cap=len(pack))
-            child.assert_called_once()
-            limits.assert_any_call(acq.resource.RLIMIT_FSIZE, (len(pack), len(pack)))
-            limits.assert_any_call(acq.resource.RLIMIT_AS, (768*acq.MIB, 768*acq.MIB))
-            limits.assert_any_call(acq.resource.RLIMIT_CPU, (45, 55))
+        # A local inert FD avoids mocking fstat/close on the real directory
+        # descriptors. Popen and every setrlimit remain mocked.
+        with tempfile.TemporaryFile() as inert:
+            os.fchmod(inert.fileno(), 0o700)
+            tool_fd = os.dup(inert.fileno())
+            with mock.patch.object(boot, "open_trusted", return_value=(tool_fd, b"synthetic static tool")), \
+                 mock.patch.object(boot, "static_elf"), \
+                 mock.patch.object(acq.tempfile, "TemporaryFile", side_effect=lambda **kw: io.BytesIO()) as spool, \
+                 mock.patch.object(acq.resource, "setrlimit") as limits, \
+                 mock.patch.object(acq.subprocess, "Popen", side_effect=no_child) as child:
+                with self.assertRaisesRegex(ValueError, "synthetic stop before child"):
+                    acq.run_tool(admission, "git", argv, pack, 4096, binding.path, file_cap=len(pack),
+                                 git_work=binding, git_store=store)
+                child.assert_called_once()
+                limits.assert_any_call(acq.resource.RLIMIT_FSIZE, (len(pack), len(pack)))
+                limits.assert_any_call(acq.resource.RLIMIT_AS, (768*acq.MIB, 768*acq.MIB))
+                limits.assert_any_call(acq.resource.RLIMIT_CPU, (45, 55))
+                self.assertEqual(child.call_args.kwargs["cwd"], binding.fd_path)
+                self.assertEqual(child.call_args.kwargs["pass_fds"], (tool_fd, binding.fd, store.fd))
+                self.assertEqual(child.call_args.args[0][1:], argv)
+                self.assertEqual(spool.call_args_list, [mock.call(dir=binding.fd_path)]*2)
+            with self.assertRaises(OSError):
+                os.fstat(tool_fd)
 
     def test_verify_git_preflight_and_index_pack_call_fail_closed(self):
         for invalid in (True, False):
@@ -473,25 +536,305 @@ class ProviderTests(unittest.TestCase):
                 (advertisement, {b"content-type": b"application/x-git-upload-pack-advertisement"}),
                 (b"0008NAK\n"+(pack[:-1] if invalid else pack),
                  {b"content-type": b"application/x-git-upload-pack-result"})]
+            binding = self.synthetic_work_binding(admission)
             with mock.patch.object(boot, "trusted_bytes", return_value=b"fixture"), \
-                 mock.patch.object(acq, "Path"), \
-                 mock.patch.object(acq.tempfile, "TemporaryDirectory") as temporary, \
+                 mock.patch.object(acq, "new_git_store", wraps=acq.new_git_store) as temporary, \
                  mock.patch.object(acq, "run_tool", side_effect=[
                      (1, b"", b"collision"), (0, oid.encode()+b"\n", b""),
                      ValueError("synthetic index failure")]) as tool:
-                temporary.return_value.__enter__.return_value = "/synthetic"
                 pool = mock.Mock()
                 with self.assertRaisesRegex(ValueError, "PACK trailer" if invalid else "synthetic index failure"):
-                    acq.verify_git(admission, pool, "/work")
+                    acq.verify_git(admission, pool, binding.path, work_fd=binding.fd)
                 self.assertEqual(tool.call_count, 2 if invalid else 3)
                 for call in tool.call_args_list[:2]:
                     self.assertEqual(call.kwargs["file_cap"], 4096)
+                    self.assertEqual(call.kwargs["git_work"].fd, binding.fd)
                 if invalid:
                     temporary.assert_not_called()
                 else:
-                    tool.assert_called_with(admission, "git", argv, pack, 4096, "/work",
-                                            file_cap=len(pack))
+                    actual_binding = tool.call_args.kwargs["git_work"]
+                    store = tool.call_args.kwargs["git_store"]
+                    argv = store.prefix+["index-pack", "--strict", "--stdin"]
+                    tool.assert_called_with(admission, "git", argv, pack, 4096, binding.path,
+                                            file_cap=len(pack), git_work=actual_binding, git_store=store)
+                    temporary.assert_called_once_with(actual_binding, repo["checkout"])
+                    self.assertEqual(actual_binding.fd, binding.fd)
+                    self.assertTrue(store.closed)
+                    for fd in store.dirs.values():
+                        with self.assertRaises(OSError):
+                            os.fstat(fd)
+                self.assertEqual(os.listdir(binding.fd), [])
                 pool.put.assert_not_called()
+
+    def test_git_destination_denies_wrong_work_store_path_and_identity_before_open(self):
+        admission, pack, _ = self.synthetic_index_inputs()
+        binding, store = self.synthetic_store(admission)
+        other, _, _ = self.synthetic_index_inputs()
+        other_binding, other_store = self.synthetic_store(other)
+        argv = store.prefix+["index-pack", "--strict", "--stdin"]
+        with mock.patch.object(boot, "open_trusted") as opened:
+            for args, work, bound, dest in (
+                    (argv, binding.path+"/.", binding, store),
+                    (argv, other_binding.path, binding, store),
+                    (argv, binding.path, other_binding, store),
+                    (argv, binding.path, binding, other_store),
+                    (argv, binding.path, binding, None),
+                    (argv, binding.path, None, None),
+                    (argv[:2]+["--git-dir="+other_binding.path]+argv[3:],
+                     binding.path, binding, store),
+                    (other_store.prefix+argv[3:], binding.path, binding, store)):
+                with self.subTest(args=args, work=work), self.assertRaises(ValueError):
+                    acq.run_tool(admission, "git", args, pack, 4096, work,
+                                 file_cap=len(pack), git_work=bound, git_store=dest)
+            original = binding.fd
+            binding.fd = other_binding.fd
+            try:
+                with self.assertRaisesRegex(ValueError, "retained Git work identity"):
+                    acq.run_tool(admission, "git", argv, pack, 4096, binding.path,
+                                 file_cap=len(pack), git_work=binding, git_store=store)
+            finally:
+                binding.fd = original
+            old = admission.policy["work_dir"]
+            admission.policy["work_dir"] = other_binding.path
+            try:
+                with self.assertRaisesRegex(ValueError, "admitted Git work scope"):
+                    acq.run_tool(admission, "git", argv, pack, 4096, binding.path,
+                                 file_cap=len(pack), git_work=binding, git_store=store)
+            finally:
+                admission.policy["work_dir"] = old
+            opened.assert_not_called()
+
+    def test_git_destination_rejects_store_and_child_substitution_alias_and_mount_drift(self):
+        admission, pack, _ = self.synthetic_index_inputs()
+        binding, store = self.synthetic_store(admission)
+        root = Path(binding.path)/acq.GIT_STORE_NAME
+        # Replace the actual store name and the pack directory in turn.
+        for path in (root, root/"objects"/"pack"):
+            saved = path.with_name(path.name+"-saved")
+            path.rename(saved)
+            try:
+                path.symlink_to(saved, target_is_directory=True)
+                with self.assertRaises((ValueError, OSError)):
+                    store.check()
+                path.unlink()
+                path.mkdir(mode=0o700)
+                with self.assertRaises(ValueError):
+                    store.check()
+                path.rmdir()
+            finally:
+                if path.is_symlink():
+                    path.unlink()
+                elif path.exists():
+                    path.rmdir()
+                saved.rename(path)
+            store.check()
+        identity = acq.directory_identity
+        def changed_mount(fd):
+            actual = identity(fd)
+            if fd == store.dirs["objects/pack"]:
+                return actual[:4]+(actual[4]+1,)
+            return actual
+        with mock.patch.object(acq, "directory_identity", side_effect=changed_mount):
+            with self.assertRaisesRegex(ValueError, "retained private Git directory identity"):
+                store.check()
+
+    def test_git_destination_rejects_existing_store_and_unexpected_metadata_layout(self):
+        admission, _, _ = self.synthetic_index_inputs()
+        binding = self.synthetic_work_binding(admission)
+        root = Path(binding.path)/acq.GIT_STORE_NAME
+        root.mkdir(mode=0o700)
+        with self.assertRaisesRegex(ValueError, "exclusive empty Git work"):
+            with acq.new_git_store(binding, admission.record["checkout"]):
+                self.fail("existing store accepted")
+        self.assertTrue(root.is_dir())
+        root.rmdir()
+        with acq.new_git_store(binding, admission.record["checkout"]) as store:
+            for name in ("objects/info/alternates", "objects/pack/unexpected",
+                         "refs/heads/main", "shallow", "config.worktree"):
+                path = root/name
+                path.write_bytes(b"synthetic unexpected bytes")
+                try:
+                    with self.assertRaisesRegex(ValueError, "layout/output inventory"):
+                        store.check()
+                finally:
+                    path.unlink()
+                store.check()
+            (root/"config").write_bytes(acq.GIT_CONFIG+b"# unexpected configuration\n")
+            with self.assertRaises(ValueError):
+                store.check()
+        self.assertEqual(os.listdir(binding.fd), [])
+
+    def test_git_destination_validates_exact_pack_and_index_output_inventory(self):
+        admission, pack, _ = self.synthetic_index_inputs()
+        binding, store = self.synthetic_store(admission)
+        p, i, index, packed = self.synthetic_index_outputs(binding, pack)
+        with self.assertRaisesRegex(ValueError, "strict Git pack identity"):
+            store.accept_outputs(pack, b"pack\t"+b"0"*40+b"\n")
+        extra = p.with_suffix(".rev")
+        extra.write_bytes(b"x")
+        try:
+            with self.assertRaisesRegex(ValueError, "layout/output inventory"):
+                store.accept_outputs(pack, packed)
+        finally:
+            extra.unlink()
+        i.unlink()
+        with self.assertRaisesRegex(ValueError, "layout/output inventory"):
+            store.accept_outputs(pack, packed)
+        i.write_bytes(index)
+        for bad in (pack[:-1], pack+b"x", pack[:-1]+bytes([pack[-1]^1])):
+            p.write_bytes(bad)
+            with self.assertRaises(ValueError):
+                store.accept_outputs(pack, packed)
+        p.write_bytes(pack)
+        for bad in (index[:-1], index+b"x"*64, index[:-1]+bytes([index[-1]^1])):
+            i.write_bytes(bad)
+            with self.assertRaises(ValueError):
+                store.accept_outputs(pack, packed)
+        i.write_bytes(index)
+        with tempfile.TemporaryDirectory() as outside:
+            alias = Path(outside)/"alias"
+            os.link(p, alias)
+            try:
+                with self.assertRaisesRegex(ValueError, "file identity/size"):
+                    store.accept_outputs(pack, packed)
+            finally:
+                alias.unlink()
+            alias.write_bytes(pack)
+            p.unlink()
+            p.symlink_to(alias)
+            try:
+                with self.assertRaises((ValueError, OSError)):
+                    store.accept_outputs(pack, packed)
+            finally:
+                p.unlink()
+                p.write_bytes(pack)
+        self.assertFalse(store.indexed)
+        store.accept_outputs(pack, packed)
+        self.assertTrue(store.indexed)
+        store.check()
+        self.assertEqual(set(store.outputs), {p.name, i.name})
+
+    def test_git_destination_denies_post_index_substitution_and_unreviewed_commands(self):
+        admission, pack, _ = self.synthetic_index_inputs()
+        binding, store = self.synthetic_store(admission)
+        p, _, _, packed = self.synthetic_index_outputs(binding, pack)
+        store.accept_outputs(pack, packed)
+        fsck = store.prefix+["fsck", "--strict", "--full", "--no-reflogs", "--no-dangling"]
+        kw = dict(work=binding.path, git_work=binding, git_store=store)
+        self.assertEqual(acq.tool_file_limit(admission, "git", fsck, b"", 4096, 4096, **kw), 4096)
+        with self.assertRaisesRegex(ValueError, "unreviewed private Git store command"):
+            acq.tool_file_limit(admission, "git", store.prefix+["config", "--list"], b"",
+                                4096, 4096, **kw)
+        with self.assertRaisesRegex(ValueError, "store operation/destination"):
+            acq.tool_file_limit(admission, "git", store.prefix+["index-pack", "--strict", "--stdin"],
+                                pack, 4096, len(pack), **kw)
+        new = p.with_suffix(".replacement")
+        new.write_bytes(pack)
+        new.replace(p)
+        with self.assertRaisesRegex(ValueError, "substituted private Git output"):
+            store.check()
+
+    def test_git_destination_closes_descriptors_on_partial_creation_and_failure(self):
+        admission, _, _ = self.synthetic_index_inputs()
+        binding = self.synthetic_work_binding(admission)
+        store = acq.new_git_store(binding, admission.record["checkout"])
+        create = store.create_dir
+        def partial(key):
+            if key == "objects/info":
+                raise ValueError("synthetic creation failure")
+            create(key)
+        with mock.patch.object(store, "create_dir", side_effect=partial):
+            with self.assertRaisesRegex(ValueError, "synthetic creation failure"):
+                with store:
+                    self.fail("partial store accepted")
+        self.assertTrue(store.closed)
+        self.assertIsNone(binding.store)
+        self.assertEqual(os.listdir(binding.fd), [])
+        for fd in store.dirs.values():
+            with self.assertRaises(OSError):
+                os.fstat(fd)
+        with self.assertRaisesRegex(ValueError, "synthetic index failure"):
+            with acq.new_git_store(binding, admission.record["checkout"]) as second:
+                raise ValueError("synthetic index failure")
+        self.assertTrue(second.closed)
+        self.assertIsNone(binding.store)
+        self.assertEqual(os.listdir(binding.fd), [])
+        for fd in second.dirs.values():
+            with self.assertRaises(OSError):
+                os.fstat(fd)
+
+    def test_git_destination_cleanup_refuses_foreign_directory_without_following(self):
+        admission, _, _ = self.synthetic_index_inputs()
+        binding = self.synthetic_work_binding(admission)
+        store = acq.new_git_store(binding, admission.record["checkout"])
+        store.__enter__()
+        with tempfile.TemporaryDirectory() as outside:
+            marker = Path(outside)/"marker"
+            marker.write_bytes(b"do not touch")
+            alias = Path(binding.path)/acq.GIT_STORE_NAME/"refs"/"tags"/"alias"
+            alias.symlink_to(outside, target_is_directory=True)
+            with self.assertRaises((OSError, ValueError)):
+                store.close()
+            self.assertTrue(store.closed)
+            self.assertIsNone(binding.store)
+            self.assertEqual(marker.read_bytes(), b"do not touch")
+            self.assertTrue(alias.is_symlink())
+            for fd in store.dirs.values():
+                with self.assertRaises(OSError):
+                    os.fstat(fd)
+            alias.unlink()
+
+    def test_git_destination_rejects_substituted_work_name(self):
+        admission, _, _ = self.synthetic_index_inputs()
+        binding, store = self.synthetic_store(admission)
+        path = Path(binding.path)
+        saved = path.with_name(path.name+"-saved")
+        path.rename(saved)
+        try:
+            path.symlink_to(saved, target_is_directory=True)
+            with self.assertRaises((OSError, ValueError)):
+                store.check()
+            path.unlink()
+            path.mkdir(mode=0o700)
+            with self.assertRaisesRegex(ValueError, "substituted Git work destination"):
+                store.check()
+            path.rmdir()
+        finally:
+            if path.is_symlink():
+                path.unlink()
+            elif path.exists():
+                path.rmdir()
+            saved.rename(path)
+        store.check()
+
+    def test_git_destination_unverified_index_success_cannot_reach_pool(self):
+        admission, pack, _ = self.synthetic_index_inputs()
+        repo = admission.recipe["repository"]
+        admission.policy = {"git_collision": {"path": "/synthetic/collision",
+                                              **boot.identity(b"fixture")}}
+        binding = self.synthetic_work_binding(admission)
+        head = repo["checkout"].encode()
+        advertisement = (acq.packet(b"# service=git-upload-pack\n")+b"0000"+
+                         acq.packet(head+b" HEAD\0ofs-delta\n")+
+                         acq.packet(head+b" refs/heads/main\n")+b"0000")
+        ordinary = b"alpha002 synthetic positive hash probe\n"
+        oid = hashlib.sha1(b"blob "+str(len(ordinary)).encode()+b"\0"+ordinary).hexdigest()
+        admission.transport.request.side_effect = [
+            (advertisement, {b"content-type": b"application/x-git-upload-pack-advertisement"}),
+            (b"0008NAK\n"+pack, {b"content-type": b"application/x-git-upload-pack-result"})]
+        packed = b"pack\t"+pack[-20:].hex().encode("ascii")+b"\n"
+        pool = mock.Mock()
+        with mock.patch.object(boot, "trusted_bytes", return_value=b"fixture"), \
+             mock.patch.object(acq, "run_tool", side_effect=[
+                 (1, b"", b"collision"), (0, oid.encode()+b"\n", b""), (0, packed, b"")]) as tool:
+            with self.assertRaisesRegex(ValueError, "strict Git pack identity"):
+                acq.verify_git(admission, pool, binding.path, work_fd=binding.fd)
+            self.assertEqual(tool.call_count, 3)
+            store = tool.call_args.kwargs["git_store"]
+            self.assertFalse(store.indexed)
+            self.assertTrue(store.closed)
+            pool.put.assert_not_called()
+        self.assertEqual(os.listdir(binding.fd), [])
 
     def test_git_batch_verifies_raw_and_typed_identity(self):
         raw = b"synthetic object"

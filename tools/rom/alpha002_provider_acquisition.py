@@ -1,0 +1,822 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
+"""Bounded acquisition primitives for the future independently launched provider.
+
+No entrypoint. Import only from a separately authenticated bootstrap after its
+startup checks. No renderer, compiler, mount, installer, worker or live provider
+handoff. All external tools must be independently pinned static executables;
+no ambient dynamic executable, PATH lookup, shell, helper or package install.
+"""
+import email.utils
+import hashlib
+import io
+import lzma
+import os
+from pathlib import Path
+import re
+import resource
+import selectors
+import signal
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import zlib
+
+import alpha002_provider_bootstrap as boot
+
+MIB = boot.MIB
+MAX_FILE = 128*MIB
+MAX_POOL = 1 << 30
+MAX_OBJECTS = 24000
+MAX_OBJECT_BYTES = 512*MIB
+MAX_ENTRIES = 40000
+REPO = boot.REPO
+ENV = {"PATH": "/nonexistent", "HOME": "/nonexistent", "LC_ALL": "C",
+       "LANG": "C", "TZ": "UTC", "GIT_CONFIG_NOSYSTEM": "1",
+       "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
+       "GIT_CONFIG_COUNT": "0", "GIT_NO_REPLACE_OBJECTS": "1",
+       "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "",
+       "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
+
+
+def ident(rec):
+    return {k: rec[k] for k in ("bytes", "sha256")}
+
+
+def check_pin(rec, cap=MAX_FILE):
+    boot.keys(rec, ("bytes", "sha256"), "exact acquisition pin")
+    boot.need(boot.integer(rec["bytes"], 0, cap) and boot.hexid(rec["sha256"]),
+              "acquisition pin bound")
+    return rec
+
+
+def package_url(value):
+    boot.need(type(value) is str and re.fullmatch(
+        r"https://(?:archive|security|azure\.archive)\.ubuntu\.com/ubuntu/pool/[A-Za-z0-9_+./~-]+\.deb",
+        value), "Ubuntu package URL")
+    host, path = value[8:].split("/", 1)
+    boot.relative(path)
+    return host, "/"+path
+
+
+def expected_pool(recipe):
+    """Existing provision.Pool input inventory, without approving any bytes."""
+    records = []
+    for group in ("runtime", "host", "build"):
+        records.extend(ident(v) for v in recipe[group].values())
+    records.extend(ident(v) for v in recipe["repository"]["objects"].values())
+    for package in recipe["packages"].values():
+        records.extend(package[k] for k in
+                       ("archive", "release", "index", "keyring", "license", "evidence"))
+    records.extend((recipe["runner_evidence"], recipe["git_evidence"],
+                    recipe["observer"]["evidence"]))
+    expected = {}
+    for rec in records:
+        check_pin(rec)
+        old = expected.setdefault(rec["sha256"], rec)
+        boot.need(old == rec, "ambiguous pool pin")
+    boot.need(0 < len(expected) <= MAX_ENTRIES and
+              sum(v["bytes"] for v in expected.values()) <= MAX_POOL,
+              "pool inventory ceiling")
+    return expected
+
+
+class PoolWriter:
+    """Exclusive private content-addressed writes; no publication or handoff.
+
+    Enclosing independently enforced quota includes all temporary copies,
+    filesystem-rounded storage, inodes and the acquisition service itself.
+    """
+    def __init__(self, path, recipe, deadline):
+        self.path = Path(path)
+        self.fd = boot.private_directory(self.path)
+        try:
+            boot.need(not os.listdir(self.fd), "new empty input pool required")
+            self.expected = expected_pool(recipe)
+            self.deadline = deadline
+            self.written = set()
+        except BaseException:
+            os.close(self.fd)
+            raise
+
+    def put(self, raw, rec):
+        self.deadline.remaining("transfer")
+        boot.pin(raw, rec)
+        digest = rec["sha256"]
+        boot.need(self.expected.get(digest) == rec, "unapproved pool payload")
+        if digest in self.written:
+            fd = os.open(digest, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK |
+                         os.O_CLOEXEC, dir_fd=self.fd)
+            with os.fdopen(fd, "rb") as f:
+                st = os.fstat(f.fileno())
+                boot.need(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and
+                          st.st_uid == os.geteuid() and stat.S_IMODE(st.st_mode) == 0o400 and
+                          f.read(rec["bytes"]+1) == raw, "pool duplicate identity")
+            return
+        space = os.fstatvfs(self.fd)
+        block = space.f_frsize
+        boot.need(block > 0 and space.f_bavail*block >= (1<<30)+
+                  ((len(raw)+block-1)//block)*block and space.f_favail >= 8193,
+                  "pool residual space/inode floor")
+        fd = os.open(digest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW |
+                     os.O_CLOEXEC, 0o400, dir_fd=self.fd)
+        with os.fdopen(fd, "wb") as f:
+            boot.need(f.write(raw) == len(raw), "short pool write")
+            f.flush()
+            os.fchmod(f.fileno(), 0o400)
+            os.fsync(f.fileno())
+        os.fsync(self.fd)
+        self.written.add(digest)
+        self.deadline.remaining("transfer")
+
+    def missing(self):
+        boot.need(set(os.listdir(self.fd)) == self.written, "unexpected pool entry")
+        return sorted(set(self.expected)-self.written)
+
+    def close(self):
+        os.close(self.fd)
+
+
+def recheck_loaded(admission):
+    """Actual acquired process mappings/imports, not a proof of pre-import safety."""
+    actual = {str(Path(sys.executable).resolve()), str(Path(__file__).resolve()),
+              str(Path(boot.__file__).resolve())}
+    boot.need(not any(k.startswith("alpha002_") and k not in (__name__, boot.__name__)
+                      for k in sys.modules), "unexpected project module in provider")
+    for line in Path("/proc/self/maps").read_text().splitlines():
+        fields = line.split(None, 5)
+        if len(fields) == 6 and fields[5].startswith("/"):
+            boot.need(not fields[5].endswith(" (deleted)"), "deleted provider mapping")
+            actual.add(fields[5])
+    for module in tuple(sys.modules.values()):
+        name = getattr(module, "__file__", None)
+        if name and os.path.isabs(name):
+            actual.add(str(Path(name).resolve()))
+        cached = getattr(module, "__cached__", None)
+        if cached and Path(cached).is_file():
+            actual.add(str(Path(cached).resolve()))
+    host = admission.policy["host_files"]
+    boot.need(actual <= set(host), "actual provider import/loader closure")
+    for path in sorted(actual):
+        boot.trusted_bytes(path, host[path])
+    return {path: host[path] for path in sorted(actual)}
+
+
+def run_tool(admission, role, argv, input_bytes, output_cap, work, extra_fds=(),
+             allow_failure=False):
+    """Pinned static tool on verified FD; bounded stdout/stderr, no shell.
+
+    File-backed input/output avoid pipe deadlock. A trusted outer process must
+    enforce whole-job quotas, no-network child policy and hard kill/reap even
+    if filesystem or kernel I/O blocks. This cooperative limit is not that TCB.
+    """
+    boot.need(admission.record is not None and not admission.failed and
+              not admission.transport.budget.failed and role in ("git", "gpgv", "zstd") and
+              type(argv) is list and len(argv) <= 32 and
+              all(type(x) is str and 0 < len(x) <= 4096 and "\0" not in x for x in argv) and
+              type(input_bytes) is bytes and len(input_bytes) <= 256*MIB and
+              boot.integer(output_cap, 1, MAX_OBJECT_BYTES+4*MIB), "bounded tool input")
+    deadline = admission.deadline
+    deadline.remaining("transfer")
+    tool = admission.policy["tools"][role]
+    boot.keys(tool, ("path", "bytes", "sha256"), "independent tool pin")
+    expected = check_pin(ident(tool), 64*MIB if role == "git" else 32*MIB)
+    boot.need(admission.policy["host_files"].get(tool["path"]) == expected,
+              "tool outside authenticated host closure")
+    fd, raw = boot.open_trusted(tool["path"], expected, expected["bytes"])
+    try:
+        boot.static_elf(raw)
+        boot.need(os.fstat(fd).st_mode & 0o111, "tool executable mode")
+        del raw
+        with tempfile.TemporaryFile(dir=work) as inp, tempfile.TemporaryFile(dir=work) as out:
+            boot.need(inp.write(input_bytes) == len(input_bytes), "tool input write")
+            inp.seek(0)
+            def limits():
+                resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+                resource.setrlimit(resource.RLIMIT_AS, (768*MIB, 768*MIB))
+                resource.setrlimit(resource.RLIMIT_CPU, (45, 55))
+                resource.setrlimit(resource.RLIMIT_FSIZE, (output_cap, output_cap))
+                resource.setrlimit(resource.RLIMIT_NOFILE, (1024, 1024))
+            with subprocess.Popen([tool["path"], *argv], executable="/proc/self/fd/"+str(fd),
+                                  stdin=inp, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  cwd=work, env=ENV, pass_fds=(fd, *extra_fds),
+                                  start_new_session=True, preexec_fn=limits) as proc:
+                err, total = bytearray(), 0
+                try:
+                    with selectors.DefaultSelector() as sel:
+                        sel.register(proc.stdout, selectors.EVENT_READ, "out")
+                        sel.register(proc.stderr, selectors.EVENT_READ, "err")
+                        while sel.get_map():
+                            for key, _ in sel.select(deadline.remaining("transfer")):
+                                data = os.read(key.fileobj.fileno(), 65536)
+                                if not data:
+                                    sel.unregister(key.fileobj)
+                                    continue
+                                if key.data == "out":
+                                    total += len(data)
+                                    boot.need(total <= output_cap and out.write(data) == len(data),
+                                              "tool stdout bound")
+                                else:
+                                    boot.need(len(err)+len(data) <= 65536, "tool stderr bound")
+                                    err.extend(data)
+                    code = proc.wait(timeout=deadline.remaining("transfer"))
+                    boot.need(code == 0 or allow_failure, "pinned tool failure")
+                    out.seek(0)
+                    result = out.read(output_cap+1)
+                    boot.need(len(result) == total, "tool output stability")
+                    deadline.remaining("transfer")
+                    return code, result, bytes(err)
+                except BaseException:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    proc.wait(timeout=5)
+                    raise
+    finally:
+        os.close(fd)
+
+
+def packet(payload):
+    boot.need(type(payload) is bytes and 0 < len(payload) <= 65516, "Git packet bound")
+    return ("%04x" % (len(payload)+4)).encode("ascii")+payload
+
+
+def packets(raw):
+    at = 0
+    while at < len(raw):
+        head = raw[at:at+4]
+        boot.need(re.fullmatch(rb"[0-9a-f]{4}", head), "Git packet length")
+        count = int(head, 16)
+        at += 4
+        if count == 0:
+            yield None
+            continue
+        boot.need(4 < count <= 65520 and at+count-4 <= len(raw), "Git packet framing")
+        yield raw[at:at+count-4]
+        at += count-4
+
+
+def advertised(raw, checkout):
+    rows = list(packets(raw))
+    boot.need(len(rows) >= 4 and rows[:2] == [b"# service=git-upload-pack\n", None] and
+              rows[-1] is None and all(x is not None for x in rows[2:-1]),
+              "Git smart HTTP advertisement")
+    refs = {}
+    for i, row in enumerate(rows[2:-1]):
+        if i == 0:
+            row, sep, caps = row.partition(b"\0")
+            boot.need(sep and b"ofs-delta" in caps.split(), "reviewed Git capability")
+        boot.need(row.endswith(b"\n"), "Git ref framing")
+        oid, sep, ref = row[:-1].partition(b" ")
+        boot.need(sep and re.fullmatch(rb"[0-9a-f]{40}", oid) and
+                  ref not in refs, "Git advertised ref")
+        refs[ref] = oid
+    boot.need(refs.get(b"refs/heads/main") == checkout.encode("ascii"),
+              "actual advertised main changed")
+
+
+def object_inventory(repo):
+    boot.keys(repo, ("checkout", "ancestor", "tree", "objects", "zlib_version"), "repository scope")
+    boot.need(type(repo["objects"]) is dict and 0 < len(repo["objects"]) <= MAX_OBJECTS and
+              boot.hexid(repo["checkout"], 40) and boot.hexid(repo["ancestor"], 40) and
+              boot.hexid(repo["tree"], 40) and repo["checkout"] != repo["ancestor"],
+              "exact Git object inventory")
+    total = 0
+    for oid, rec in repo["objects"].items():
+        boot.keys(rec, ("type", "bytes", "sha256"), "Git object record")
+        boot.need(boot.hexid(oid, 40) and rec["type"] in ("commit", "tree", "blob"),
+                  "Git object identity")
+        check_pin(ident(rec), MAX_FILE if rec["type"] == "blob" else MIB)
+        total += rec["bytes"]
+        boot.need(total <= MAX_OBJECT_BYTES, "Git payload ceiling")
+    return total
+
+
+def object_edges(kind, body):
+    if kind == "blob":
+        return 0
+    if kind == "commit":
+        header, sep, _ = body.partition(b"\n\n")
+        rows = header.splitlines()
+        boot.need(sep and rows and re.fullmatch(rb"tree [0-9a-f]{40}", rows[0]),
+                  "Git commit tree")
+        parents = [row for row in rows if row.startswith(b"parent ")]
+        boot.need(len(parents) <= 16 and len(set(parents)) == len(parents) and
+                  all(re.fullmatch(rb"parent [0-9a-f]{40}", row) for row in parents),
+                  "Git commit parent ceiling")
+        return 1+len(parents)
+    at, count, previous, names = 0, 0, None, set()
+    while at < len(body):
+        end = body.find(b"\0", at, min(at+522, len(body)))
+        boot.need(end > at and end+21 <= len(body), "Git tree entry framing")
+        mode, sep, name = body[at:end].partition(b" ")
+        boot.need(sep and mode in (b"40000", b"100644", b"100755") and
+                  re.fullmatch(rb"[A-Za-z0-9_.+@-]{1,255}", name) and
+                  name not in (b".", b"..") and name.lower() != b".git",
+                  "Git tree literal path/mode")
+        order = name+(b"/" if mode == b"40000" else b"")
+        boot.need(name not in names and (previous is None or previous < order),
+                  "canonical Git tree order")
+        names.add(name)
+        previous = order
+        at = end+21
+        count += 1
+        boot.need(count <= 200000, "Git tree edge ceiling")
+    return count
+
+
+def parse_object_batch(raw, objects, put, loose_check=None):
+    stream = io.BytesIO(raw)
+    edges = 0
+    for oid, rec in sorted(objects.items()):
+        head = stream.readline(128)
+        expected = (oid+" "+rec["type"]+" "+str(rec["bytes"])+"\n").encode("ascii")
+        boot.need(head == expected, "exact Git cat-file object header")
+        body = stream.read(rec["bytes"])
+        boot.pin(body, ident(rec))
+        framed = (rec["type"]+" "+str(len(body))).encode("ascii")+b"\0"+body
+        boot.need(hashlib.sha1(framed).hexdigest() == oid and stream.read(1) == b"\n",
+                  "typed Git object identity/framing")
+        edges += object_edges(rec["type"], body)
+        boot.need(edges <= 200000, "complete Git edge ceiling")
+        if loose_check is not None:
+            loose_check(oid, framed)
+        put(body, ident(rec))
+    boot.need(stream.read(1) == b"", "extra Git object bytes")
+
+
+def verify_git(admission, pool, work):
+    repo = admission.recipe["repository"]
+    total = object_inventory(repo)
+    boot.need(repo["checkout"] == admission.record["checkout"] and
+              repo["ancestor"] == admission.record["ancestor"], "approved Git scope")
+    collision = admission.policy["git_collision"]
+    boot.keys(collision, ("path", "bytes", "sha256"), "independent SHA1DC test fixture")
+    fixture = boot.trusted_bytes(collision["path"], ident(collision), MIB)
+    boot.need(fixture, "HOLD: reviewed Git-framed SHA1 collision fixture missing")
+    # Verify the actual pinned executable, not a version string or a claimed
+    # SHA1DC feature. The fixture must be independently reviewed for Git's
+    # typed blob framing; an ordinary raw SHA1 collision is insufficient.
+    code, out, err = run_tool(admission, "git", ["hash-object", "-t", "blob", "--stdin"],
+                              fixture, 4096, work, allow_failure=True)
+    boot.need(code != 0 and not out and b"collision" in err.lower(),
+              "HOLD: collision-aware Git negative probe failed")
+    ordinary = b"alpha002 synthetic positive hash probe\n"
+    code, out, err = run_tool(admission, "git", ["hash-object", "-t", "blob", "--stdin"],
+                              ordinary, 4096, work)
+    expected = hashlib.sha1(b"blob "+str(len(ordinary)).encode()+b"\0"+ordinary).hexdigest()
+    boot.need(out == expected.encode()+b"\n" and not err, "Git positive hash probe")
+    raw, headers = admission.transport.request("git", "github.com",
+        "/"+REPO+".git/info/refs?service=git-upload-pack", MIB, "transfer")
+    boot.need(headers.get(b"content-type") == b"application/x-git-upload-pack-advertisement",
+              "actual Git advertisement media")
+    advertised(raw, repo["checkout"])
+    want = packet(("want "+repo["checkout"]+" ofs-delta\n").encode())+b"0000"+packet(b"done\n")
+    pack_raw, headers = admission.transport.request("git", "github.com",
+        "/"+REPO+".git/git-upload-pack", 256*MIB, "transfer", body=want,
+        media="application/x-git-upload-pack-request")
+    boot.need(headers.get(b"content-type") == b"application/x-git-upload-pack-result" and
+              pack_raw.startswith(b"0008NAK\nPACK"), "HOLD: unsupported Git pack framing")
+    pack = pack_raw[8:]
+    pack_sha256 = boot.sha(pack)
+    advertisement_sha256 = boot.sha(raw)
+    del pack_raw
+    # No shallow/deepen/filter/sideband/promisor/alternate request, no thin
+    # repair and no ambient config. The temporary bare store is exclusive.
+    with tempfile.TemporaryDirectory(prefix="alpha002-git-", dir=work) as name:
+        gitdir = Path(name)
+        for part in ("objects", "objects/pack", "objects/info", "refs", "refs/heads", "refs/tags"):
+            (gitdir/part).mkdir(mode=0o700)
+        (gitdir/"HEAD").write_text(repo["checkout"]+"\n", encoding="ascii")
+        (gitdir/"config").write_bytes(b"[core]\n\trepositoryformatversion = 0\n\tbare = true\n")
+        prefix = ["--no-replace-objects", "--no-optional-locks", "--git-dir="+name]
+        def git(args, inp=b"", cap=4*MIB, quiet=True):
+            _, out, err = run_tool(admission, "git", prefix+args, inp, cap, work)
+            boot.need(not quiet or not err, "Git unexpected stderr")
+            return out
+        packed = git(["index-pack", "--strict", "--stdin"], pack, 4096, quiet=False)
+        del pack
+        boot.need(re.fullmatch(rb"pack\t[0-9a-f]{40}\n", packed), "strict Git pack identity")
+        boot.need(git(["fsck", "--strict", "--full", "--no-reflogs", "--no-dangling"]) == b"",
+                  "strict complete Git fsck")
+        listed = git(["cat-file", "--batch-all-objects",
+                      "--batch-check=%(objectname) %(objecttype) %(objectsize)"])
+        expected_rows = [(oid+" "+rec["type"]+" "+str(rec["bytes"])).encode()
+                         for oid, rec in repo["objects"].items()]
+        boot.need(sorted(listed.splitlines()) == sorted(expected_rows),
+                  "exact all-object inventory")
+        reachable = git(["rev-list", "--objects", "--no-object-names", "HEAD"])
+        boot.need(sorted(reachable.splitlines()) ==
+                  sorted(oid.encode() for oid in repo["objects"]), "complete reachable history")
+        boot.need(git(["rev-parse", "HEAD^{tree}"]) == repo["tree"].encode()+b"\n" and
+                  git(["merge-base", "--is-ancestor", repo["ancestor"], repo["checkout"]]) == b"" and
+                  git(["rev-parse", "HEAD:"+boot.WORKFLOW]) == boot.WORKFLOW_BLOB.encode()+b"\n",
+                  "exact Git tree/ancestor/workflow")
+        req = b"".join(oid.encode()+b"\n" for oid in sorted(repo["objects"]))
+        batch = git(["cat-file", "--batch"], req, total+128*len(repo["objects"]))
+        boot.need(repo["zlib_version"] == zlib.ZLIB_RUNTIME_VERSION,
+                  "approved loose-object codec")
+        def loose_check(oid, framed):
+            path = "repo/.git/objects/"+oid[:2]+"/"+oid[2:]
+            expected = admission.manifest["files"][path]
+            boot.pin(zlib.compress(framed, level=6), ident(expected))
+            boot.need(expected["mode"] == 0o444, "exact loose-object mode")
+        parse_object_batch(batch, repo["objects"], pool.put, loose_check)
+        # The bootstrap must come from an independently reviewed prior source
+        # ancestor too, not from a self-authorizing checkout or mutable copy.
+        for module in (boot, sys.modules[__name__]):
+            path = "tools/rom/"+Path(module.__file__).name
+            entry = git(["ls-tree", repo["checkout"], "--", path])
+            boot.need(entry.startswith(b"100644 blob ") and
+                      entry == git(["ls-tree", repo["ancestor"], "--", path]),
+                      "provider source ancestor identity")
+            payload = git(["show", repo["checkout"]+":"+path], cap=MIB)
+            boot.need(payload == boot.trusted_bytes(str(Path(module.__file__).resolve()),
+                      admission.policy["host_files"][str(Path(module.__file__).resolve())], MIB),
+                      "actual installed provider source identity")
+    # Pool declaration required by the old staging contract is NOT the
+    # independent transport/fsck evidence. Keep actual evidence separately.
+    old = boot.canonical({"kind": "alpha002-git-object-evidence", "checkout": repo["checkout"],
+        "ancestor": repo["ancestor"], "tree": repo["tree"],
+        "objects_sha256": boot.sha(boot.canonical(repo["objects"]))})
+    pool.put(old, admission.recipe["git_evidence"])
+    return {"pack": packed.decode("ascii").strip(), "pack_sha256": pack_sha256,
+            "advertisement_sha256": advertisement_sha256, "inventory_sha256": boot.sha(listed),
+            "reachability_sha256": boot.sha(reachable), "raw_objects": len(repo["objects"]),
+            "raw_bytes": total, "collision_fixture_sha256": collision["sha256"],
+            "git_sha256": admission.policy["tools"]["git"]["sha256"]}
+
+
+def paragraphs(raw, cap):
+    """Strict deb822 field parser (no duplicate fields or ignored paragraphs)."""
+    boot.need(type(raw) is bytes and 0 < len(raw) <= cap and b"\0" not in raw and
+              b"\r" not in raw, "deb822 byte bound")
+    rows = raw.decode("utf-8").split("\n")
+    out = {}
+    field = None
+    for line in rows:
+        if not line:
+            if out:
+                yield out
+                out, field = {}, None
+            continue
+        if line[0] in " \t":
+            boot.need(field is not None, "orphan deb822 continuation")
+            out[field] += "\n"+line[1:]
+        else:
+            name, sep, value = line.partition(":")
+            field = name.lower()
+            boot.need(sep and re.fullmatch(r"[A-Za-z0-9-]+", name) and
+                      field not in out, "duplicate or invalid deb822 field")
+            out[field] = value.strip()
+    if out:
+        yield out
+
+
+def utc_date(value):
+    value = email.utils.parsedate_to_datetime(value)
+    boot.need(value.tzinfo is not None, "signed release timezone")
+    return int(value.timestamp())
+
+
+def release_index(release, index_path, index_pin, suite, codename, component, now):
+    rows = list(paragraphs(release, MIB))
+    boot.need(len(rows) == 1, "single signed Release")
+    r = rows[0]
+    boot.need(r["suite"] == suite and r["codename"] == codename and
+              "amd64" in r["architectures"].split() and component in r["components"].split() and
+              utc_date(r["date"]) <= now < utc_date(r["valid-until"]),
+              "HOLD: signed Release scope or freshness unavailable")
+    found = {}
+    for line in r["sha256"].splitlines():
+        if not line:
+            continue
+        fields = line.split()
+        boot.need(len(fields) == 3 and boot.hexid(fields[0]) and
+                  re.fullmatch(r"(?:0|[1-9][0-9]{0,9})", fields[1]),
+                  "signed Release SHA256 record")
+        path = boot.relative(fields[2])
+        boot.need(path not in found, "duplicate signed index path")
+        found[path] = {"sha256": fields[0], "bytes": int(fields[1])}
+    boot.need(found.get(index_path) == index_pin, "index absent from signed Release")
+
+
+def selected_package(index, name, package, base_host):
+    selected = []
+    for row in paragraphs(index, MAX_FILE):
+        if (row.get("package"), row.get("version"), row.get("architecture")) == (
+                name, package["version"], package["arch"]):
+            selected.append(row)
+            boot.need(len(selected) == 1, "ambiguous package index record")
+    boot.need(len(selected) == 1, "package absent from authenticated index")
+    row = selected[0]
+    filename = boot.relative(row["filename"])
+    boot.need(filename.startswith("pool/") and filename.endswith(".deb") and
+              re.fullmatch(r"(?:0|[1-9][0-9]{0,9})", row["size"]) and
+              {"bytes": int(row["size"]), "sha256": row["sha256"]} == package["archive"] and
+              package["url"] == "https://"+base_host+"/ubuntu/"+filename,
+              "signed package Filename/size/hash mismatch")
+    return filename
+
+
+def inflate(raw, kind, cap, zstd=None):
+    boot.need(type(raw) is bytes and len(raw) <= MAX_FILE and boot.integer(cap, 1, MAX_FILE),
+              "compressed input bound")
+    if kind == "zst":
+        boot.need(zstd is not None, "HOLD: pinned static zstd unavailable")
+        result = zstd(raw, cap)
+        boot.need(type(result) is bytes and len(result) <= cap, "zstd output ceiling")
+        return result
+    if kind == "xz":
+        d = lzma.LZMADecompressor(format=lzma.FORMAT_XZ, memlimit=64*MIB)
+        result = d.decompress(raw, max_length=cap+1)
+        boot.need(d.eof and not d.unused_data and len(result) <= cap, "xz stream/expansion bound")
+        return result
+    if kind == "gz":
+        d = zlib.decompressobj(16+zlib.MAX_WBITS)
+        result = d.decompress(raw, cap+1)
+        boot.need(d.eof and not d.unused_data and not d.unconsumed_tail and len(result) <= cap,
+                  "gzip stream/expansion bound")
+        return result
+    raise ValueError("unsupported archive compression")
+
+
+def deb_ar(raw):
+    boot.need(type(raw) is bytes and raw.startswith(b"!<arch>\n") and len(raw) <= MAX_FILE,
+              "Debian archive framing")
+    at, entries = 8, {}
+    while at < len(raw):
+        head = raw[at:at+60]
+        boot.need(len(head) == 60 and head[58:] == b"\x60\n", "ar header")
+        name = head[:16].decode("ascii").rstrip()
+        if name.endswith("/"):
+            name = name[:-1]
+        size = head[48:58].strip()
+        boot.need(name not in entries and re.fullmatch(
+            r"debian-binary|(?:control|data)\.tar\.(?:xz|gz|zst)", name) and
+            re.fullmatch(rb"(?:0|[1-9][0-9]{0,9})", size), "ar member identity")
+        count = int(size)
+        at += 60
+        boot.need(at+count <= len(raw), "ar member extent")
+        entries[name] = raw[at:at+count]
+        at += count
+        if count & 1:
+            boot.need(raw[at:at+1] == b"\n", "ar padding")
+            at += 1
+    boot.need(len(entries) == 3 and list(entries)[0] == "debian-binary" and
+              entries["debian-binary"] == b"2.0\n" and
+              list(entries)[1].startswith("control.") and list(entries)[2].startswith("data."),
+              "exact Debian archive members")
+    return entries
+
+
+def tar_members(raw, wanted):
+    """Read selected regular bytes only. Never extract paths or run scripts."""
+    boot.need(type(raw) is bytes and 0 < len(raw) <= MAX_FILE and
+              type(wanted) is set and len(wanted) <= MAX_OBJECTS, "member selection")
+    result, seen, directories = {}, set(), set()
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
+        for entry in archive:
+            name = entry.name
+            if name in (".", "./") and entry.isdir():
+                continue
+            if name.startswith("./"):
+                name = name[2:]
+            if entry.isdir():
+                name = name.rstrip("/")
+            boot.relative(name)
+            boot.need(name not in seen and len(seen) < MAX_ENTRIES and
+                      not entry.pax_headers and not getattr(entry, "sparse", None) and
+                      (entry.isfile() or entry.isdir() or entry.issym() or entry.islnk()),
+                      "unexpected archive member type/path")
+            seen.add(name)
+            if entry.isdir():
+                directories.add(name)
+            if name in wanted:
+                boot.need(entry.isfile() and entry.type in (tarfile.REGTYPE, tarfile.AREGTYPE) and
+                          boot.integer(entry.size, 0, MAX_FILE), "selected member not regular")
+                with archive.extractfile(entry) as stream:
+                    value = stream.read(entry.size+1)
+                boot.need(len(value) == entry.size, "truncated archive member")
+                result[name] = value
+    boot.need(set(result) == wanted, "missing selected archive member")
+    for name in wanted:
+        parts = name.split("/")
+        boot.need(all("/".join(parts[:i]) not in seen or "/".join(parts[:i]) in directories
+                      for i in range(1, len(parts))), "selected member has non-directory ancestor")
+    return result
+
+
+def verified_signature(status, fingerprint):
+    """Check actual gpgv status (successful process exit checked by caller)."""
+    boot.need(type(status) is bytes and len(status) <= 65536 and
+              re.fullmatch(r"[0-9A-F]{40}", fingerprint), "signature status bound")
+    statuses = [line.split() for line in status.splitlines() if line.startswith(b"[GNUPG:] ")]
+    valid = [line for line in statuses if len(line) >= 3 and line[1] == b"VALIDSIG"]
+    boot.need(len(valid) == 1 and len(valid[0]) in (11, 12) and
+              valid[0][2] == fingerprint.encode() and valid[0][9] in (b"8", b"9", b"10") and
+              sum(line[1] == b"NEWSIG" for line in statuses if len(line) >= 2) == 1 and
+              not any(line[1] in (b"BADSIG", b"ERRSIG", b"NO_PUBKEY", b"EXPSIG",
+                  b"EXPKEYSIG", b"REVKEYSIG", b"KEYEXPIRED", b"SIGEXPIRED")
+                  for line in statuses if len(line) >= 2), "actual trusted Ubuntu signature")
+
+
+def verify_ubuntu(admission, pool, work, name):
+    recipe = admission.recipe
+    package = recipe["packages"][name]
+    external = admission.policy["ubuntu"][name]
+    boot.keys(external, ("host", "suite", "codename", "component", "index_path",
+                         "keyring_path", "signing_fingerprint", "license_member"),
+              "independent Ubuntu acquisition policy")
+    host, archive_path = package_url(package["url"])
+    boot.need(host == external["host"] and
+              all(re.fullmatch(r"[a-z0-9-]+", external[k]) for k in ("suite", "codename", "component")) and
+              re.fullmatch(r"[0-9A-F]{40}", external["signing_fingerprint"]) and
+              package["arch"] in ("amd64", "all"), "approved Ubuntu origin/signing identity")
+    idx_path = boot.relative(external["index_path"])
+    boot.need(re.fullmatch(re.escape(external["component"])+r"/binary-amd64/Packages\.(?:xz|gz|zst)",
+                           idx_path), "exact signed index path")
+    root = "/ubuntu/dists/"+external["suite"]+"/"
+    def get(path, pin):
+        check_pin(pin)
+        raw, _ = admission.transport.request("ubuntu", host, path, max(1, pin["bytes"]), "transfer")
+        boot.pin(raw, pin)
+        return raw
+    # Independent local keyring, NOT downloaded from the package or approved by
+    # the same untrusted Release. Verify its actual bytes before gpgv.
+    keypin = package["keyring"]
+    boot.need(admission.policy["host_files"].get(external["keyring_path"]) == keypin,
+              "HOLD: independently anchored Ubuntu keyring absent")
+    keyfd, keyraw = boot.open_trusted(external["keyring_path"], keypin, MIB)
+    try:
+        pool.put(keyraw, keypin)
+        signed = get(root+"InRelease", package["release"])
+        with tempfile.TemporaryDirectory(prefix="alpha002-gpg-", dir=work) as home:
+            _, clear, status = run_tool(admission, "gpgv",
+                ["--homedir", home, "--keyring", "/proc/self/fd/"+str(keyfd),
+                 "--status-fd", "2", "--output", "-", "-"], signed, MIB, work,
+                extra_fds=(keyfd,))
+        verified_signature(status, external["signing_fingerprint"])
+    finally:
+        os.close(keyfd)
+    release_index(clear, idx_path, package["index"], external["suite"], external["codename"],
+                  external["component"], int(time.time()))
+    pool.put(signed, package["release"])
+    idx = get(root+idx_path, package["index"])
+    def zstd(raw, cap):
+        _, out, err = run_tool(admission, "zstd", ["-d", "-c", "--no-progress"], raw, cap, work)
+        boot.need(not err, "zstd unexpected stderr")
+        return out
+    index = inflate(idx, idx_path.rsplit(".", 1)[1], MAX_FILE, zstd)
+    selected_package(index, name, package, host)
+    pool.put(idx, package["index"])
+    del index, idx
+    archive = get(archive_path, package["archive"])
+    ar = deb_ar(archive)
+    control_name, data_name = list(ar)[1:]
+    control = tar_members(inflate(ar.pop(control_name), control_name.rsplit(".", 1)[1],
+                                  8*MIB, zstd), {"control"})
+    rows = list(paragraphs(control["control"], MIB))
+    boot.need(len(rows) == 1 and
+              (rows[0]["package"], rows[0]["version"], rows[0]["architecture"]) ==
+              (name, package["version"], package["arch"]), "actual archive control identity")
+    selected, installed = {}, {}
+    for group in ("runtime", "host", "build"):
+        for path, rec in recipe[group].items():
+            if rec["origin"] == "ubuntu-member" and rec["package"] == name:
+                member = boot.relative(rec["locator"])
+                expected = ident(rec)
+                boot.need(selected.setdefault(member, expected) == expected, "member alias pin")
+                if group in ("host", "build"):
+                    installed[path] = member
+    boot.need(selected, "unused package")
+    license_name = boot.relative(external["license_member"])
+    wanted = set(selected)|{license_name}
+    content = tar_members(inflate(ar.pop(data_name), data_name.rsplit(".", 1)[1],
+                                  MAX_FILE, zstd), wanted)
+    boot.pin(content[license_name], package["license"])
+    for member, expected in selected.items():
+        boot.pin(content[member], expected)
+    pool.put(archive, package["archive"])
+    del archive
+    pool.put(content[license_name], package["license"])
+    for member, expected in selected.items():
+        pool.put(content[member], expected)
+    for path, member in installed.items():
+        boot.need(boot.trusted_bytes(path, selected[member]) == content[member],
+                  "installed host/build member provenance")
+    old = boot.canonical({"kind": "alpha002-ubuntu-member-evidence", "package": name,
+        **{k: package[k] for k in ("version", "arch", "url", "archive", "release", "index",
+                                  "keyring", "license")}, "members": selected})
+    pool.put(old, package["evidence"])
+    admission.acquisition_evidence["ubuntu:"+name+":gpg-status"] = status
+    return {"signed_release_sha256": boot.sha(signed), "clear_release_sha256": boot.sha(clear),
+            "gpg_status_sha256": boot.sha(status), "signing_fingerprint": external["signing_fingerprint"],
+            "index_sha256": package["index"]["sha256"], "archive_sha256": package["archive"]["sha256"],
+            "selected_members": selected, "installed": installed,
+            "license_sha256": package["license"]["sha256"]}
+
+
+def collect_runner(admission, pool):
+    recipe = admission.recipe
+    runner = {}
+    for group in ("runtime", "host", "build"):
+        for path, rec in recipe[group].items():
+            if rec["origin"] != "runner-file":
+                continue
+            locator, expected = boot.absolute(rec["locator"]), ident(rec)
+            boot.need(rec["package"] is None and (group == "runtime" or path == locator) and
+                      runner.setdefault(locator, expected) == expected and
+                      admission.policy["host_files"].get(locator) == expected,
+                      "independently pinned actual runner file")
+            pool.put(boot.trusted_bytes(locator, expected), expected)
+    old = boot.canonical({"kind": "alpha002-runner-file-evidence",
+                          "image": recipe["runner_image"], "files": runner})
+    pool.put(old, recipe["runner_evidence"])
+    return runner
+
+
+def acquire(admission, pool_path, work):
+    """Produce verified subset of the existing pool and private evidence.
+
+    No success/permission marker. Observer output, effective loader policy,
+    build evidence, reviewed configuration and full independent provider
+    proofs still require their separately authorized producers. Pool is not
+    handed to staging; it is incomplete until those exact pins are supplied.
+    """
+    boot.need(type(admission) is boot.Admission and admission.record is not None and
+              not admission.failed and not admission.transport.budget.failed and
+              not getattr(admission, "acquisition_started", False), "authenticated one-use acquisition")
+    admission.acquisition_started = True
+    fd = None
+    pool = None
+    try:
+        boot.need(boot.sha(boot.canonical(admission.record)) == admission.admitted_scope_sha256 and
+                  boot.canonical(admission.recipe) == admission.recipe_raw and
+                  boot.canonical(admission.manifest) == admission.manifest_raw,
+                  "unchanged authenticated acquisition scope")
+        fd = boot.service_directory(work, admission.policy["work_dir"])
+        pfd = boot.service_directory(pool_path, admission.policy["pool_dir"])
+        try:
+            boot.need(os.fstat(fd).st_dev == os.fstat(pfd).st_dev, "single accounted filesystem")
+        finally:
+            os.close(pfd)
+        v = os.fstatvfs(fd)
+        boot.need(v.f_bavail*v.f_frsize >= 4<<30 and v.f_favail >= 50000,
+                  "initial storage/inode floor")
+        boot.need(Path(work).resolve() != Path(pool_path).resolve() and
+                  Path(work).resolve() not in Path(pool_path).resolve().parents and
+                  Path(pool_path).resolve() not in Path(work).resolve().parents,
+                  "separate private work and pool")
+        startup_files = recheck_loaded(admission)
+        admission.acquisition_evidence = {}
+        pool = PoolWriter(pool_path, admission.recipe, admission.deadline)
+        manifest = admission.manifest
+        boot.need(len(pool.expected)+len(manifest["files"])+len(manifest["directories"])+4
+                  <= MAX_ENTRIES and
+                  sum(x["bytes"] for x in pool.expected.values())+
+                  sum(x["bytes"] for x in manifest["files"].values()) <= 2<<30,
+                  "combined pool/root ceiling")
+        for path, raw in admission.config_inputs.items():
+            rec = admission.recipe["runtime"][path]
+            boot.need(rec["origin"] == "reviewed-config" and rec["locator"] == path and
+                      rec["package"] is None, "approved config input")
+            pool.put(raw, ident(rec))
+        git = verify_git(admission, pool, work)
+        boot.need(set(admission.recipe["packages"]) == set(admission.policy["ubuntu"]) and
+                  len(admission.recipe["packages"]) <= 128, "exact Ubuntu selection")
+        packages = {name: verify_ubuntu(admission, pool, work, name)
+                    for name in sorted(admission.recipe["packages"])}
+        runner = collect_runner(admission, pool)
+        missing = pool.missing()
+        loaded = recheck_loaded(admission)
+        budget = admission.transport.budget
+        return {"kind": "private-acquisition-evidence-not-runtime-authority",
+                "scope_sha256": boot.sha(boot.canonical(admission.record)),
+                "recipe_sha256": boot.sha(admission.recipe_raw),
+                "manifest_sha256": boot.sha(admission.manifest_raw),
+                "ancestor": admission.record["ancestor"], "git": git, "ubuntu": packages,
+                "runner_files": runner, "startup_files": startup_files,
+                "final_loaded_files": loaded, "pool_missing": missing,
+                "request_ledger": list(admission.transport.ledger),
+                "private_evidence": {k: boot.identity(v) for k, v in admission.acquisition_evidence.items()},
+                "api_bytes": {key: boot.identity(raw) for key, raw in admission.api_evidence.items()},
+                "transport": dict(budget.used), "api_requests": budget.api_requests,
+                "job_started_unix": admission.deadline.job_started_unix,
+                "setup_wall_ns": admission.deadline.setup_wall_ns,
+                "setup_mono_ns": admission.deadline.setup_mono_ns,
+                "start_ns": admission.deadline.origin_ns,
+                "deadline_ns": admission.deadline.end_ns, "production_authorized": False}
+    except BaseException:
+        admission.failed = True
+        admission.transport.budget.failed = True
+        raise
+    finally:
+        if pool is not None:
+            pool.close()
+        if fd is not None:
+            os.close(fd)

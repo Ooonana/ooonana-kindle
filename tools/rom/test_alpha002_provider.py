@@ -659,10 +659,17 @@ class ProviderTests(unittest.TestCase):
                 finally:
                     path.unlink()
                 store.check()
-            (root/"config").write_bytes(acq.GIT_CONFIG+b"# unexpected configuration\n")
+            altered = acq.GIT_CONFIG+b"# unexpected configuration\n"
+            (root/"config").write_bytes(altered)
             with self.assertRaises(ValueError):
                 store.check()
-        self.assertEqual(os.listdir(binding.fd), [])
+            # A changed recorded file is no longer authorized cleanup residue.
+            with self.assertRaises(ValueError):
+                store.close()
+            self.assertEqual((root/"config").read_bytes(), altered)
+        self.assertEqual(os.listdir(binding.fd), [acq.GIT_STORE_NAME])
+        self.assertTrue(store.closed)
+        self.assertTrue(admission.failed)
 
     def test_git_destination_validates_exact_pack_and_index_output_inventory(self):
         admission, pack, _ = self.synthetic_index_inputs()
@@ -691,6 +698,16 @@ class ProviderTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.accept_outputs(pack, packed)
         i.write_bytes(index)
+        # The verified pack has a recorded identity; the invalid index has
+        # not been attributed. Do not reuse this failed cleanup namespace.
+        self.assertFalse(store.indexed)
+        with self.assertRaisesRegex(ValueError, "unattributed private Git cleanup"):
+            store.close()
+        self.assertEqual(p.read_bytes(), pack)
+        self.assertEqual(i.read_bytes(), index)
+        admission, pack, _ = self.synthetic_index_inputs()
+        binding, store = self.synthetic_store(admission)
+        p, i, index, packed = self.synthetic_index_outputs(binding, pack)
         with tempfile.TemporaryDirectory() as outside:
             alias = Path(outside)/"alias"
             os.link(p, alias)
@@ -733,6 +750,12 @@ class ProviderTests(unittest.TestCase):
         new.replace(p)
         with self.assertRaisesRegex(ValueError, "substituted private Git output"):
             store.check()
+        with self.assertRaisesRegex(ValueError, "substituted private Git cleanup file"):
+            store.close()
+        self.assertEqual(p.read_bytes(), pack)
+        self.assertTrue(store.closed)
+        self.assertTrue(admission.failed)
+        self.assertTrue(admission.transport.budget.failed)
 
     def test_git_destination_closes_descriptors_on_partial_creation_and_failure(self):
         admission, _, _ = self.synthetic_index_inputs()
@@ -835,6 +858,347 @@ class ProviderTests(unittest.TestCase):
             self.assertTrue(store.closed)
             pool.put.assert_not_called()
         self.assertEqual(os.listdir(binding.fd), [])
+
+    def test_git_cleanup_foreign_regular_and_primary_failure(self):
+        for name in ("refs/tags/foreign", "objects/pack/temporary-pack"):
+            with self.subTest(name=name):
+                admission, _, _ = self.synthetic_index_inputs()
+                binding = self.synthetic_work_binding(admission)
+                store = acq.new_git_store(binding, admission.record["checkout"])
+                root = Path(binding.path)/acq.GIT_STORE_NAME
+                with self.assertRaisesRegex(ValueError, "synthetic primary failure"):
+                    with store:
+                        (root/name).write_bytes(b"foreign regular")
+                        raise ValueError("synthetic primary failure")
+                self.assertEqual((root/name).read_bytes(), b"foreign regular")
+                self.assertEqual(store.cleanup_state, "inspection-or-removal-incomplete")
+                self.assertTrue(store.closed)
+                self.assertIsNone(binding.store)
+                self.assertTrue(admission.failed)
+                self.assertTrue(admission.transport.budget.failed)
+                for fd in store.dirs.values():
+                    with self.assertRaises(OSError):
+                        os.fstat(fd)
+
+    def test_git_cleanup_refuses_replaced_pack_index_and_config(self):
+        for which in ("pack", "index", "config"):
+            with self.subTest(which=which):
+                admission, pack, _ = self.synthetic_index_inputs()
+                binding, store = self.synthetic_store(admission)
+                p, i, _, packed = self.synthetic_index_outputs(binding, pack)
+                store.accept_outputs(pack, packed)
+                path = {"pack": p, "index": i,
+                        "config": Path(binding.path)/acq.GIT_STORE_NAME/"config"}[which]
+                raw = path.read_bytes()
+                new = path.with_name(path.name+"-replacement")
+                new.write_bytes(raw)
+                new.replace(path)
+                with self.assertRaises(ValueError):
+                    store.check()
+                with self.assertRaisesRegex(ValueError, "substituted private Git cleanup file"):
+                    store.close()
+                self.assertEqual(path.read_bytes(), raw)
+                self.assertTrue(store.closed)
+                self.assertTrue(admission.failed)
+                self.assertTrue(admission.transport.budget.failed)
+                for fd in store.dirs.values():
+                    with self.assertRaises(OSError):
+                        os.fstat(fd)
+
+    def test_git_cleanup_partial_mkdir_open_and_identity_failure(self):
+        for key in ("", "objects/info"):
+            for failure in ("open", "identity"):
+                with self.subTest(key=key, failure=failure):
+                    admission, _, _ = self.synthetic_index_inputs()
+                    binding = self.synthetic_work_binding(admission)
+                    store = acq.new_git_store(binding, admission.record["checkout"])
+                    leaf = key.rpartition("/")[2] if key else acq.GIT_STORE_NAME
+                    original_open = os.open
+                    original_identity = acq.directory_identity
+                    def fail_open(path, flags, *args, **kw):
+                        if (failure == "open" and path == leaf and
+                                store.dir_stages.get(key) == "mkdir"):
+                            raise OSError("synthetic post-mkdir open failure")
+                        return original_open(path, flags, *args, **kw)
+                    def fail_identity(fd):
+                        if (failure == "identity" and store.dirs.get(key) == fd and
+                                store.dir_stages.get(key) == "opened"):
+                            raise ValueError("synthetic post-open identity failure")
+                        return original_identity(fd)
+                    with mock.patch.object(acq.os, "open", side_effect=fail_open), \
+                         mock.patch.object(acq, "directory_identity", side_effect=fail_identity):
+                        with self.assertRaisesRegex((OSError, ValueError), "synthetic post-"):
+                            with store:
+                                self.fail("incomplete directory accepted")
+                    root = Path(binding.path)/acq.GIT_STORE_NAME
+                    self.assertTrue((root/key).is_dir())
+                    self.assertEqual(store.dir_stages[key], "mkdir" if failure == "open" else "opened")
+                    self.assertNotIn(key, store.identities)
+                    self.assertTrue(store.closed)
+                    self.assertIsNone(binding.store)
+                    self.assertTrue(admission.failed)
+                    self.assertTrue(admission.transport.budget.failed)
+                    for fd in store.dirs.values():
+                        with self.assertRaises(OSError):
+                            os.fstat(fd)
+
+    def test_git_cleanup_attributed_metadata_short_write_and_unknown_registration(self):
+        for failure in ("short", "write", "registration"):
+            with self.subTest(failure=failure):
+                admission, _, _ = self.synthetic_index_inputs()
+                binding = self.synthetic_work_binding(admission)
+                store = acq.new_git_store(binding, admission.record["checkout"])
+                original_write, original_open = os.write, os.open
+                opened = []
+                def capture_open(path, flags, *args, **kw):
+                    fd = original_open(path, flags, *args, **kw)
+                    if path == "HEAD" and flags & os.O_EXCL:
+                        opened.append(fd)
+                    return fd
+                def write(fd, raw):
+                    if failure == "registration":
+                        return original_write(fd, raw)
+                    count = original_write(fd, raw[:3])
+                    if failure == "write":
+                        raise OSError("synthetic metadata write failure")
+                    return count
+                original_record = store.record_file
+                def record(key, name, identity):
+                    if failure == "registration":
+                        raise ValueError("synthetic registration failure")
+                    return original_record(key, name, identity)
+                with mock.patch.object(acq.os, "open", side_effect=capture_open), \
+                     mock.patch.object(acq.os, "write", side_effect=write), \
+                     mock.patch.object(store, "record_file", side_effect=record):
+                    with self.assertRaisesRegex((OSError, ValueError), "metadata write|registration failure"):
+                        with store:
+                            self.fail("failed metadata accepted")
+                self.assertEqual(len(opened), 1)
+                for fd in (*opened, *store.dirs.values()):
+                    with self.assertRaises(OSError):
+                        os.fstat(fd)
+                self.assertTrue(store.closed)
+                self.assertIsNone(binding.store)
+                if failure == "registration":
+                    self.assertEqual(store.metadata_stages["HEAD"], "identified")
+                    self.assertNotIn(("", "HEAD"), store.owned)
+                    self.assertTrue((Path(binding.path)/acq.GIT_STORE_NAME/"HEAD").is_file())
+                    self.assertTrue(admission.failed)
+                    self.assertTrue(admission.transport.budget.failed)
+                else:
+                    self.assertEqual(store.metadata_stages["HEAD"], "recorded")
+                    self.assertIn(("", "HEAD"), store.owned)
+                    self.assertEqual(store.cleanup_state, "complete")
+                    self.assertEqual(os.listdir(binding.fd), [])
+
+    def test_git_cleanup_verified_partial_pack_and_unattributed_child_output(self):
+        for remove_unknown in (False, True):
+            with self.subTest(remove_unknown=remove_unknown):
+                admission, pack, _ = self.synthetic_index_inputs()
+                binding, store = self.synthetic_store(admission)
+                p, i, index, packed = self.synthetic_index_outputs(binding, pack)
+                i.write_bytes(index[:-1])
+                with self.assertRaises(ValueError):
+                    store.accept_outputs(pack, packed)
+                self.assertFalse(store.indexed)
+                self.assertEqual(store.output_stage, "pack-verified")
+                self.assertIn(("objects/pack", p.name), store.owned)
+                self.assertNotIn(("objects/pack", i.name), store.owned)
+                if remove_unknown:
+                    # Fixture-only removal, not a production cleanup allowance.
+                    i.unlink()
+                    store.close()
+                    self.assertEqual(store.cleanup_state, "complete")
+                    self.assertEqual(os.listdir(binding.fd), [])
+                else:
+                    with self.assertRaisesRegex(ValueError, "unattributed private Git cleanup"):
+                        store.close()
+                    self.assertEqual(p.read_bytes(), pack)
+                    self.assertEqual(i.read_bytes(), index[:-1])
+                    self.assertTrue(admission.failed)
+                    self.assertTrue(admission.transport.budget.failed)
+
+    def test_git_reverse_index_policy_is_exact_and_sidefile_is_not_cleaned(self):
+        admission, pack, _ = self.synthetic_index_inputs()
+        binding, store = self.synthetic_store(admission)
+        root = Path(binding.path)/acq.GIT_STORE_NAME
+        self.assertEqual((root/"config").read_bytes(),
+                         b"[core]\n\trepositoryformatversion = 0\n\tbare = true\n"
+                         b"[pack]\n\twriteReverseIndex = false\n")
+        argv = store.prefix+["index-pack", "--strict", "--stdin"]
+        kw = dict(work=binding.path, git_work=binding, git_store=store)
+        self.assertEqual(acq.tool_file_limit(admission, "git", argv, pack, 4096, len(pack), **kw),
+                         len(pack))
+        with mock.patch.object(boot, "open_trusted") as opened:
+            for extra in ("--rev-index", "--no-rev-index"):
+                with self.assertRaisesRegex(ValueError, "exact index-pack operation"):
+                    acq.run_tool(admission, "git", argv+[extra], pack, 4096, binding.path,
+                                 file_cap=len(pack), git_work=binding, git_store=store)
+            opened.assert_not_called()
+        p, i, _, packed = self.synthetic_index_outputs(binding, pack)
+        rev = p.with_suffix(".rev")
+        rev.write_bytes(b"unexpected sidefile")
+        with self.assertRaisesRegex(ValueError, "layout/output inventory"):
+            store.accept_outputs(pack, packed)
+        with self.assertRaisesRegex(ValueError, "unattributed private Git cleanup"):
+            store.close()
+        self.assertEqual(rev.read_bytes(), b"unexpected sidefile")
+        self.assertTrue(p.is_file())
+        self.assertTrue(i.is_file())
+        self.assertFalse(store.indexed)
+
+    def test_git_cleanup_refuses_directory_and_mount_substitution(self):
+        for failure in ("directory", "mount"):
+            with self.subTest(failure=failure):
+                admission, _, _ = self.synthetic_index_inputs()
+                binding, store = self.synthetic_store(admission)
+                path = Path(binding.path)/acq.GIT_STORE_NAME/"objects"/"pack"
+                if failure == "directory":
+                    saved = path.with_name("saved-pack")
+                    path.rename(saved)
+                    path.mkdir(mode=0o700)
+                    (path/"marker").write_bytes(b"foreign directory")
+                    with self.assertRaises(ValueError):
+                        store.close()
+                    self.assertEqual((path/"marker").read_bytes(), b"foreign directory")
+                    self.assertTrue(saved.is_dir())
+                else:
+                    identity = acq.directory_identity
+                    def changed_mount(fd):
+                        result = identity(fd)
+                        if fd == store.dirs["objects/pack"]:
+                            return result[:4]+(result[4]+1,)
+                        return result
+                    with mock.patch.object(acq, "directory_identity", side_effect=changed_mount):
+                        with self.assertRaisesRegex(ValueError, "retained private Git directory identity"):
+                            store.close()
+                    self.assertTrue(path.is_dir())
+                self.assertTrue(store.closed)
+                self.assertTrue(admission.failed)
+                self.assertTrue(admission.transport.budget.failed)
+                for fd in store.dirs.values():
+                    with self.assertRaises(OSError):
+                        os.fstat(fd)
+
+    def test_git_inspection_enumeration_and_hash_deadline(self):
+        deadline = FakeDeadline()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            (path/"a").write_bytes(b"x"*131072)
+            (path/"b").write_bytes(b"y")
+            fd = boot.private_directory(tmp)
+            try:
+                with mock.patch.object(deadline, "remaining",
+                                       side_effect=[1.0, 1.0, ValueError("synthetic deadline")]):
+                    with self.assertRaisesRegex(ValueError, "synthetic deadline"):
+                        acq.git_names(fd, deadline)
+                for n in range(acq.GIT_ENTRY_CAP):
+                    (path/("extra-"+str(n))).write_bytes(b"")
+                with self.assertRaisesRegex(ValueError, "inventory ceiling"):
+                    acq.git_names(fd, deadline)
+                actual_read = os.read
+                reads = []
+                def read_once(child_fd, count):
+                    reads.append(child_fd)
+                    return actual_read(child_fd, count)
+                def remaining(phase):
+                    if reads:
+                        raise ValueError("synthetic hash deadline")
+                    return 1.0
+                with mock.patch.object(acq.os, "read", side_effect=read_once), \
+                     mock.patch.object(deadline, "remaining", side_effect=remaining):
+                    with self.assertRaisesRegex(ValueError, "synthetic hash deadline"):
+                        acq.git_file(fd, "a", 131072, deadline=deadline, read=True)
+                self.assertEqual(len(reads), 1)
+                with self.assertRaises(OSError):
+                    os.fstat(reads[0])
+                with mock.patch.object(deadline, "remaining",
+                                       side_effect=[1.0, ValueError("synthetic digest deadline")]):
+                    with self.assertRaisesRegex(ValueError, "synthetic digest deadline"):
+                        acq.git_digest(b"x"*131072, "sha256", deadline)
+            finally:
+                os.close(fd)
+
+    def test_git_fresh_prelaunch_deadline_after_final_identity_check(self):
+        admission, pack, _ = self.synthetic_index_inputs()
+        pin = boot.identity(b"synthetic static tool")
+        admission.policy = {"tools": {"git": {"path": "/synthetic/git", **pin}},
+                            "host_files": {"/synthetic/git": pin}}
+        binding, store = self.synthetic_store(admission)
+        argv = store.prefix+["index-pack", "--strict", "--stdin"]
+        authorize = store.authorize
+        calls = []
+        def checked(*args, **kw):
+            authorize(*args, **kw)
+            calls.append(True)
+        def remaining(phase):
+            if len(calls) == 2:
+                raise ValueError("synthetic prelaunch deadline")
+            return 1.0
+        with tempfile.TemporaryFile() as inert:
+            os.fchmod(inert.fileno(), 0o700)
+            tool_fd = os.dup(inert.fileno())
+            with mock.patch.object(store, "authorize", side_effect=checked), \
+                 mock.patch.object(admission.deadline, "remaining", side_effect=remaining), \
+                 mock.patch.object(boot, "open_trusted", return_value=(tool_fd, b"synthetic static tool")), \
+                 mock.patch.object(boot, "static_elf"), \
+                 mock.patch.object(acq.tempfile, "TemporaryFile", side_effect=lambda **kw: io.BytesIO()), \
+                 mock.patch.object(acq.subprocess, "Popen") as child:
+                with self.assertRaisesRegex(ValueError, "synthetic prelaunch deadline"):
+                    acq.run_tool(admission, "git", argv, pack, 4096, binding.path,
+                                 file_cap=len(pack), git_work=binding, git_store=store)
+                child.assert_not_called()
+            self.assertEqual(len(calls), 2)
+            with self.assertRaises(OSError):
+                os.fstat(tool_fd)
+
+    def test_git_expired_cleanup_closes_fds_without_new_phase_or_unlink(self):
+        admission, _, _ = self.synthetic_index_inputs()
+        binding, store = self.synthetic_store(admission)
+        root = Path(binding.path)/acq.GIT_STORE_NAME
+        with mock.patch.object(admission.deadline, "remaining",
+                               side_effect=ValueError("synthetic expired transfer")) as remaining, \
+             mock.patch.object(acq.os, "unlink") as unlink, \
+             mock.patch.object(acq.os, "rmdir") as rmdir:
+            with self.assertRaisesRegex(ValueError, "synthetic expired transfer"):
+                store.close()
+            remaining.assert_called_once_with("transfer")
+            unlink.assert_not_called()
+            rmdir.assert_not_called()
+        self.assertTrue((root/"HEAD").is_file())
+        self.assertTrue(store.closed)
+        self.assertIsNone(binding.store)
+        self.assertTrue(admission.failed)
+        self.assertTrue(admission.transport.budget.failed)
+        self.assertEqual(store.cleanup_state, "inspection-or-removal-incomplete")
+        for fd in store.dirs.values():
+            with self.assertRaises(OSError):
+                os.fstat(fd)
+
+    def test_git_cleanup_attempts_all_descriptor_closes_after_failure(self):
+        admission, _, _ = self.synthetic_index_inputs()
+        binding, store = self.synthetic_store(admission)
+        actual_close = os.close
+        fds = list(reversed(tuple(store.dirs.values())))
+        calls = []
+        def close(fd):
+            actual_close(fd)
+            if fd in fds:
+                calls.append(fd)
+                if fd == fds[0]:
+                    raise OSError("synthetic descriptor close failure")
+        with mock.patch.object(acq.os, "close", side_effect=close):
+            with self.assertRaisesRegex(OSError, "synthetic descriptor close failure"):
+                store.close()
+        self.assertEqual(calls, fds)
+        self.assertTrue(store.closed)
+        self.assertIsNone(binding.store)
+        self.assertTrue(admission.failed)
+        self.assertTrue(admission.transport.budget.failed)
+        self.assertEqual(store.cleanup_state, "descriptor-close-incomplete")
+        for fd in fds:
+            with self.assertRaises(OSError):
+                os.fstat(fd)
 
     def test_git_batch_verifies_raw_and_typed_identity(self):
         raw = b"synthetic object"

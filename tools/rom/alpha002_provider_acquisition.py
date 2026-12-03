@@ -166,8 +166,316 @@ def recheck_loaded(admission):
     return {path: host[path] for path in sorted(actual)}
 
 
+# These bindings are consistency checks inside the already admitted private
+# service, not capabilities that authorize an arbitrary Python caller.
+# A trusted mount namespace, /proc and exclusive service UID remain required.
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+GIT_STORE_NAME = "alpha002-git"
+GIT_CONFIG = b"[core]\n\trepositoryformatversion = 0\n\tbare = true\n"
+GIT_LAYOUT = (("objects", "objects"), ("objects/info", "info"),
+              ("objects/pack", "pack"), ("refs", "refs"),
+              ("refs/heads", "heads"), ("refs/tags", "tags"))
+
+
+def mount_identity(fd):
+    with open("/proc/self/fdinfo/"+str(fd), "rb") as stream:
+        raw = stream.read(4097)
+    rows = re.findall(rb"(?m)^mnt_id:\s*([0-9]+)$", raw)
+    boot.need(len(raw) <= 4096 and len(rows) == 1, "private Git mount identity")
+    return int(rows[0])
+
+
+def directory_identity(fd):
+    st = os.fstat(fd)
+    boot.need(stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid() and
+              stat.S_IMODE(st.st_mode) == 0o700, "private Git directory identity")
+    return (st.st_dev, st.st_ino, st.st_uid, st.st_mode, mount_identity(fd))
+
+
+def file_identity(st):
+    return (st.st_dev, st.st_ino, st.st_uid, st.st_gid, st.st_mode, st.st_nlink,
+            st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def git_file(parent, name, cap, *, read=False, sha256=None):
+    """Read/check one literal file relative to a retained directory descriptor."""
+    boot.need("/" not in name and name not in ("", ".", ".."), "private Git file name")
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                 dir_fd=parent)
+    try:
+        st = os.fstat(fd)
+        boot.need(stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid() and
+                  st.st_nlink == 1 and not st.st_mode & 0o7022 and
+                  st.st_dev == os.fstat(parent).st_dev and
+                  mount_identity(fd) == mount_identity(parent) and
+                  boot.integer(st.st_size, 0, cap), "private Git file identity/size")
+        before = file_identity(st)
+        data = bytearray()
+        if read or sha256 is not None:
+            digest = hashlib.sha256()
+            left = st.st_size
+            while left:
+                chunk = os.read(fd, min(left, 65536))
+                boot.need(chunk, "truncated private Git file")
+                left -= len(chunk)
+                digest.update(chunk)
+                if read:
+                    data.extend(chunk)
+            boot.need(not os.read(fd, 1) and
+                      (sha256 is None or digest.hexdigest() == sha256),
+                      "private Git file content")
+        boot.need(file_identity(os.fstat(fd)) == before and
+                  file_identity(os.stat(name, dir_fd=parent, follow_symlinks=False)) == before,
+                  "substituted private Git file")
+        return before, bytes(data)
+    finally:
+        os.close(fd)
+
+
+class GitWork:
+    """Borrow acquire's retained, verified work FD; never reopen as authority."""
+    def __init__(self, admission, work, fd):
+        boot.need(boot.integer(fd, 0), "retained admitted Git work descriptor")
+        self.admission, self.path, self.fd = admission, str(work), fd
+        self.policy_raw = admission.policy_raw
+        self.scope = boot.sha(boot.canonical(admission.record))
+        self.identity = directory_identity(fd)
+        self.store = None
+        self.check(admission, work)
+
+    @property
+    def fd_path(self):
+        return "/proc/self/fd/"+str(self.fd)
+
+    def check(self, admission, work):
+        boot.need(admission is self.admission and str(work) == self.path and
+                  admission.policy_raw == self.policy_raw and
+                  boot.canonical(admission.policy) == self.policy_raw and
+                  boot.sha(self.policy_raw) == admission.record["bootstrap_sha256"] and
+                  self.scope == admission.admitted_scope_sha256 ==
+                  boot.sha(boot.canonical(admission.record)) and
+                  admission.policy["work_dir"] == self.path,
+                  "exact admitted Git work scope")
+        boot.need(directory_identity(self.fd) == self.identity,
+                  "retained Git work identity")
+        # Rewalk the approved name, compare with the retained descriptor.
+        check = boot.service_directory(self.path, self.path)
+        try:
+            boot.need(directory_identity(check) == self.identity,
+                      "substituted Git work destination")
+        finally:
+            os.close(check)
+
+
+class GitStore:
+    """Exclusive service-created bare store, with no pathname fallback."""
+    def __init__(self, work, checkout):
+        self.work, self.checkout = work, checkout
+        self.dirs, self.identities, self.metadata, self.outputs = {}, {}, {}, {}
+        self.indexed = False
+        self.closed = False
+
+    @property
+    def fd(self):
+        return self.dirs[""]
+
+    @property
+    def prefix(self):
+        return ["--no-replace-objects", "--no-optional-locks",
+                "--git-dir=/proc/self/fd/"+str(self.fd)]
+
+    def parent(self, key):
+        if not key:
+            return self.work.fd, GIT_STORE_NAME
+        parent, _, leaf = key.rpartition("/")
+        return self.dirs[parent], leaf
+
+    def create_dir(self, key):
+        parent, name = self.parent(key)
+        os.mkdir(name, mode=0o700, dir_fd=parent)
+        fd = os.open(name, DIR_FLAGS, dir_fd=parent)
+        self.dirs[key] = fd
+        identity = directory_identity(fd)
+        boot.need(identity[0] == self.work.identity[0] and
+                  identity[4] == self.work.identity[4] and
+                  identity[:2] != self.work.identity[:2] and
+                  all(identity[:2] != x[:2] for x in self.identities.values()),
+                  "aliased private Git directory")
+        self.identities[key] = identity
+
+    def check_dir(self, key):
+        parent, name = self.parent(key)
+        boot.need(key in self.identities, "incomplete private Git directory identity")
+        identity = self.identities[key]
+        boot.need(directory_identity(self.dirs[key]) == identity,
+                  "retained private Git directory identity")
+        fd = os.open(name, DIR_FLAGS, dir_fd=parent)
+        try:
+            boot.need(directory_identity(fd) == identity,
+                      "substituted private Git directory")
+        finally:
+            os.close(fd)
+
+    def __enter__(self):
+        self.work.check(self.work.admission, self.work.path)
+        boot.need(boot.hexid(self.checkout, 40) and
+                  self.checkout == self.work.admission.record["checkout"], "exact private Git HEAD scope")
+        boot.need(self.work.store is None and not self.closed and
+                  not os.listdir(self.work.fd), "exclusive empty Git work namespace")
+        self.work.store = self
+        try:
+            self.create_dir("")
+            for key, _ in GIT_LAYOUT:
+                self.create_dir(key)
+            for name, raw in (("HEAD", self.checkout.encode("ascii")+b"\n"),
+                              ("config", GIT_CONFIG)):
+                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL |
+                             os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=self.fd)
+                with os.fdopen(fd, "wb") as stream:
+                    boot.need(stream.write(raw) == len(raw), "private Git metadata write")
+                    stream.flush()
+                    os.fchmod(stream.fileno(), 0o600)
+                identity, actual = git_file(self.fd, name, len(raw), read=True)
+                boot.need(actual == raw, "private Git metadata content")
+                self.metadata[name] = (identity, raw)
+            self.check()
+            return self
+        except BaseException:
+            self.close()
+            raise
+
+    def layout(self, pack_names):
+        self.work.check(self.work.admission, self.work.path)
+        boot.need(not self.closed and self.work.store is self and
+                  set(os.listdir(self.work.fd)) == {GIT_STORE_NAME},
+                  "exclusive private Git store destination")
+        boot.need(set(self.dirs) == {"", *(key for key, _ in GIT_LAYOUT)},
+                  "private Git directory inventory")
+        for key in self.dirs:
+            self.check_dir(key)
+        expected = {"": {"HEAD", "config", "objects", "refs"},
+                    "objects": {"info", "pack"}, "refs": {"heads", "tags"},
+                    "objects/info": set(), "objects/pack": set(pack_names),
+                    "refs/heads": set(), "refs/tags": set()}
+        for key, names in expected.items():
+            boot.need(set(os.listdir(self.dirs[key])) == names,
+                      "unexpected private Git layout/output inventory")
+        boot.need(set(self.metadata) == {"HEAD", "config"}, "private Git metadata inventory")
+        for name, (identity, raw) in self.metadata.items():
+            boot.need(git_file(self.fd, name, len(raw), read=True) == (identity, raw),
+                      "unexpected private Git configuration/HEAD")
+
+    def check(self):
+        self.layout(self.outputs)
+        for name, identity in self.outputs.items():
+            actual, _ = git_file(self.dirs["objects/pack"], name, identity[6])
+            boot.need(actual == identity, "substituted private Git output identity")
+
+    def authorize(self, admission, work, binding, argv, indexing):
+        boot.need(binding is self.work and admission is self.work.admission and
+                  str(work) == self.work.path and self.work.store is self and
+                  not self.closed and argv[:3] == self.prefix and
+                  self.checkout == admission.record["checkout"] and
+                  self.indexed is not indexing, "exact private Git store operation/destination")
+        if not indexing:
+            args = argv[3:]
+            repo = admission.recipe["repository"]
+            sources = ("tools/rom/alpha002_provider_bootstrap.py",
+                       "tools/rom/alpha002_provider_acquisition.py")
+            fixed = (["fsck", "--strict", "--full", "--no-reflogs", "--no-dangling"],
+                     ["cat-file", "--batch-all-objects",
+                      "--batch-check=%(objectname) %(objecttype) %(objectsize)"],
+                     ["rev-list", "--objects", "--no-object-names", "HEAD"],
+                     ["rev-parse", "HEAD^{tree}"],
+                     ["merge-base", "--is-ancestor", repo["ancestor"], repo["checkout"]],
+                     ["rev-parse", "HEAD:"+boot.WORKFLOW], ["cat-file", "--batch"])
+            boot.need(args in fixed or
+                      any(args == ["ls-tree", commit, "--", path]
+                          for commit in (repo["checkout"], repo["ancestor"]) for path in sources) or
+                      any(args == ["show", repo["checkout"]+":"+path] for path in sources),
+                      "unreviewed private Git store command")
+        self.check()
+
+    def accept_outputs(self, pack, packed):
+        """Check the exact pair, received pack bytes and bounded SHA-1 index."""
+        boot.need(not self.indexed, "private Git store already indexed")
+        oid = pack[-20:].hex()
+        boot.need(packed == b"pack\t"+oid.encode("ascii")+b"\n", "strict Git pack identity")
+        base = "pack-"+oid
+        pack_name, index_name = base+".pack", base+".idx"
+        self.layout({pack_name, index_name})
+        parent = self.dirs["objects/pack"]
+        n = int.from_bytes(pack[8:12], "big")
+        index_cap = 8+1024+36*n+40
+        p, _ = git_file(parent, pack_name, len(pack), sha256=boot.sha(pack))
+        boot.need(p[6] == len(pack), "private Git pack size")
+        i, index = git_file(parent, index_name, index_cap, read=True)
+        boot.need(len(index) >= 1024+40 and index[-40:-20] == pack[-20:] and
+                  hashlib.sha1(index[:-20]).digest() == index[-20:], "private Git index identity")
+        if index.startswith(b"\xfftOc"):
+            boot.need(len(index) >= 8+1024+40 and index[4:8] == b"\0\0\0\2",
+                      "private Git index version")
+            fanout = index[8:1032]
+            extra = len(index)-(8+1024+28*n+40)
+            boot.need(0 <= extra <= 8*n and extra % 8 == 0, "private Git index size")
+        else:
+            fanout = index[:1024]
+            boot.need(len(index) == 1024+24*n+40, "private Git index size")
+        counts = [int.from_bytes(fanout[j:j+4], "big") for j in range(0, 1024, 4)]
+        boot.need(counts == sorted(counts) and counts[-1] == n, "private Git index count")
+        self.outputs = {pack_name: p, index_name: i}
+        self.indexed = True
+        self.check()
+
+    def close(self):
+        """Bounded, descriptor-relative cleanup; never recurse into foreign dirs.
+
+        On identity drift or unrecognized layout leave residue for the
+        independent cleanup supervisor; never report successful acquisition.
+        """
+        if self.closed:
+            return
+        try:
+            if self.dirs:
+                self.work.check(self.work.admission, self.work.path)
+                for key in self.dirs:
+                    self.check_dir(key)
+            for key in reversed(tuple(self.dirs)):
+                self.check_dir(key)
+                fd = self.dirs[key]
+                names = os.listdir(fd)
+                boot.need(len(names) <= 32, "private Git cleanup inventory ceiling")
+                for name in names:
+                    # The only possible regular outputs are under this
+                    # exclusively created store. Never follow links or mounts.
+                    git_file(fd, name, MAX_PACK_BYTES)
+                    os.unlink(name, dir_fd=fd)
+                parent, name = self.parent(key)
+                self.check_dir(key)
+                os.rmdir(name, dir_fd=parent)
+        finally:
+            self.closed = True
+            self.work.store = None
+            error = None
+            for fd in reversed(tuple(self.dirs.values())):
+                try:
+                    os.close(fd)
+                except OSError as exc:
+                    error = error or exc
+            if error is not None:
+                raise error
+
+    def __exit__(self, *_):
+        self.close()
+
+
+def new_git_store(work, checkout):
+    return GitStore(work, checkout)
+
+
 def tool_file_limit(admission, role, argv, input_bytes, output_cap, file_cap,
-                    extra_fds=(), allow_failure=False):
+                    extra_fds=(), allow_failure=False, *, work=None,
+                    git_work=None, git_store=None):
     """No caller-selected filesystem relaxation; only exact index-pack may differ."""
     boot.need(role in ("git", "gpgv", "zstd") and
               boot.integer(output_cap, 1, MAX_OBJECT_BYTES+4*MIB) and
@@ -188,11 +496,23 @@ def tool_file_limit(admission, role, argv, input_bytes, output_cap, file_cap,
         # All ordinary roles retain their previous per-file ceiling.
         expected = output_cap
     boot.need(file_cap == expected, "tool filesystem limit mismatch")
+    indexing = role == "git" and "index-pack" in argv
+    if indexing or git_store is not None:
+        boot.need(role == "git" and type(git_work) is GitWork and
+                  type(git_store) is GitStore and not extra_fds and
+                  allow_failure is False, "required private Git destination binding")
+        git_store.authorize(admission, work, git_work, argv, indexing)
+    elif git_work is not None:
+        boot.need(type(git_work) is GitWork and role == "git" and not extra_fds and
+                  argv == ["hash-object", "-t", "blob", "--stdin"] and
+                  git_work.store is None, "exact bound Git probe")
+        git_work.check(admission, work)
+        boot.need(not os.listdir(git_work.fd), "exclusive empty Git work namespace")
     return expected
 
 
 def run_tool(admission, role, argv, input_bytes, output_cap, work, extra_fds=(),
-             allow_failure=False, *, file_cap=None):
+             allow_failure=False, *, file_cap=None, git_work=None, git_store=None):
     """Pinned static tool on verified FD; bounded stdout/stderr, no shell.
 
     File-backed input/output avoid pipe deadlock. A trusted outer process must
@@ -206,7 +526,13 @@ def run_tool(admission, role, argv, input_bytes, output_cap, work, extra_fds=(),
               type(input_bytes) is bytes and len(input_bytes) <= 256*MIB and
               boot.integer(output_cap, 1, MAX_OBJECT_BYTES+4*MIB), "bounded tool input")
     filesystem_cap = tool_file_limit(admission, role, argv, input_bytes, output_cap,
-                                     file_cap, extra_fds, allow_failure)
+                                     file_cap, extra_fds, allow_failure, work=work,
+                                     git_work=git_work, git_store=git_store)
+    # Only internally validated bindings extend child inheritance. No caller
+    # can add arbitrary FDs to a store operation; no pathname fallback.
+    child_work = git_work.fd_path if git_work is not None else work
+    binding_fds = (() if git_work is None else (git_work.fd,)) + (
+        () if git_store is None else (git_store.fd,))
     deadline = admission.deadline
     deadline.remaining("transfer")
     tool = admission.policy["tools"][role]
@@ -219,7 +545,7 @@ def run_tool(admission, role, argv, input_bytes, output_cap, work, extra_fds=(),
         boot.static_elf(raw)
         boot.need(os.fstat(fd).st_mode & 0o111, "tool executable mode")
         del raw
-        with tempfile.TemporaryFile(dir=work) as inp, tempfile.TemporaryFile(dir=work) as out:
+        with tempfile.TemporaryFile(dir=child_work) as inp, tempfile.TemporaryFile(dir=child_work) as out:
             boot.need(inp.write(input_bytes) == len(input_bytes), "tool input write")
             inp.seek(0)
             def limits():
@@ -228,9 +554,14 @@ def run_tool(admission, role, argv, input_bytes, output_cap, work, extra_fds=(),
                 resource.setrlimit(resource.RLIMIT_CPU, (45, 55))
                 resource.setrlimit(resource.RLIMIT_FSIZE, (filesystem_cap, filesystem_cap))
                 resource.setrlimit(resource.RLIMIT_NOFILE, (1024, 1024))
+            if git_store is not None:
+                git_store.authorize(admission, work, git_work, argv, "index-pack" in argv)
+            elif git_work is not None:
+                git_work.check(admission, work)
+                boot.need(not os.listdir(git_work.fd), "exclusive empty Git work namespace")
             with subprocess.Popen([tool["path"], *argv], executable="/proc/self/fd/"+str(fd),
                                   stdin=inp, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                  cwd=work, env=ENV, pass_fds=(fd, *extra_fds),
+                                  cwd=child_work, env=ENV, pass_fds=(fd, *extra_fds, *binding_fds),
                                   start_new_session=True, preexec_fn=limits) as proc:
                 err, total = bytearray(), 0
                 try:
@@ -255,6 +586,14 @@ def run_tool(admission, role, argv, input_bytes, output_cap, work, extra_fds=(),
                     out.seek(0)
                     result = out.read(output_cap+1)
                     boot.need(len(result) == total, "tool output stability")
+                    if git_store is not None:
+                        if "index-pack" in argv:
+                            git_store.accept_outputs(input_bytes, result)
+                        else:
+                            git_store.check()
+                    elif git_work is not None:
+                        git_work.check(admission, work)
+                        boot.need(not os.listdir(git_work.fd), "exclusive empty Git work namespace")
                     deadline.remaining("transfer")
                     return code, result, bytes(err)
                 except BaseException:
@@ -435,7 +774,8 @@ def parse_object_batch(raw, objects, put, loose_check=None):
     boot.need(stream.read(1) == b"", "extra Git object bytes")
 
 
-def verify_git(admission, pool, work):
+def verify_git(admission, pool, work, *, work_fd=None):
+    binding = GitWork(admission, work, work_fd)
     repo = admission.recipe["repository"]
     total = object_inventory(repo)
     boot.need(repo["checkout"] == admission.record["checkout"] and
@@ -448,12 +788,13 @@ def verify_git(admission, pool, work):
     # SHA1DC feature. The fixture must be independently reviewed for Git's
     # typed blob framing; an ordinary raw SHA1 collision is insufficient.
     code, out, err = run_tool(admission, "git", ["hash-object", "-t", "blob", "--stdin"],
-                              fixture, 4096, work, allow_failure=True, file_cap=4096)
+                              fixture, 4096, work, allow_failure=True, file_cap=4096,
+                              git_work=binding)
     boot.need(code != 0 and not out and b"collision" in err.lower(),
               "HOLD: collision-aware Git negative probe failed")
     ordinary = b"alpha002 synthetic positive hash probe\n"
     code, out, err = run_tool(admission, "git", ["hash-object", "-t", "blob", "--stdin"],
-                              ordinary, 4096, work, file_cap=4096)
+                              ordinary, 4096, work, file_cap=4096, git_work=binding)
     expected = hashlib.sha1(b"blob "+str(len(ordinary)).encode()+b"\0"+ordinary).hexdigest()
     boot.need(out == expected.encode()+b"\n" and not err, "Git positive hash probe")
     raw, headers = admission.transport.request("git", "github.com",
@@ -474,22 +815,20 @@ def verify_git(admission, pool, work):
     del pack_raw
     # No shallow/deepen/filter/sideband/promisor/alternate request, no thin
     # repair and no ambient config. The temporary bare store is exclusive.
-    with tempfile.TemporaryDirectory(prefix="alpha002-git-", dir=work) as name:
-        gitdir = Path(name)
-        for part in ("objects", "objects/pack", "objects/info", "refs", "refs/heads", "refs/tags"):
-            (gitdir/part).mkdir(mode=0o700)
-        (gitdir/"HEAD").write_text(repo["checkout"]+"\n", encoding="ascii")
-        (gitdir/"config").write_bytes(b"[core]\n\trepositoryformatversion = 0\n\tbare = true\n")
-        prefix = ["--no-replace-objects", "--no-optional-locks", "--git-dir="+name]
+    with new_git_store(binding, repo["checkout"]) as store:
+        prefix = store.prefix
         def git(args, inp=b"", cap=4*MIB, quiet=True):
             _, out, err = run_tool(admission, "git", prefix+args, inp, cap, work,
-                                   file_cap=cap)
+                                   file_cap=cap, git_work=binding, git_store=store)
             boot.need(not quiet or not err, "Git unexpected stderr")
             return out
         _, packed, _ = run_tool(admission, "git", prefix+["index-pack", "--strict", "--stdin"],
-                                pack, 4096, work, file_cap=plan["file_cap"])
+                                pack, 4096, work, file_cap=plan["file_cap"],
+                                git_work=binding, git_store=store)
         del pack
-        boot.need(re.fullmatch(rb"pack\t[0-9a-f]{40}\n", packed), "strict Git pack identity")
+        boot.need(re.fullmatch(rb"pack\t[0-9a-f]{40}\n", packed) and store.indexed,
+                  "strict Git pack identity")
+        store.check()
         boot.need(git(["fsck", "--strict", "--full", "--no-reflogs", "--no-dangling"]) == b"",
                   "strict complete Git fsck")
         listed = git(["cat-file", "--batch-all-objects",
@@ -514,6 +853,7 @@ def verify_git(admission, pool, work):
             expected = admission.manifest["files"][path]
             boot.pin(zlib.compress(framed, level=6), ident(expected))
             boot.need(expected["mode"] == 0o444, "exact loose-object mode")
+        store.check()
         parse_object_batch(batch, repo["objects"], pool.put, loose_check)
         # The bootstrap must come from an independently reviewed prior source
         # ancestor too, not from a self-authorizing checkout or mutable copy.
@@ -853,6 +1193,8 @@ def acquire(admission, pool_path, work):
         pfd = boot.service_directory(pool_path, admission.policy["pool_dir"])
         try:
             boot.need(os.fstat(fd).st_dev == os.fstat(pfd).st_dev, "single accounted filesystem")
+            boot.need((os.fstat(fd).st_dev, os.fstat(fd).st_ino) !=
+                      (os.fstat(pfd).st_dev, os.fstat(pfd).st_ino), "aliased work/pool identity")
         finally:
             os.close(pfd)
         v = os.fstatvfs(fd)
@@ -876,7 +1218,7 @@ def acquire(admission, pool_path, work):
             boot.need(rec["origin"] == "reviewed-config" and rec["locator"] == path and
                       rec["package"] is None, "approved config input")
             pool.put(raw, ident(rec))
-        git = verify_git(admission, pool, work)
+        git = verify_git(admission, pool, work, work_fd=fd)
         boot.need(set(admission.recipe["packages"]) == set(admission.policy["ubuntu"]) and
                   len(admission.recipe["packages"]) <= 128, "exact Ubuntu selection")
         packages = {name: verify_ubuntu(admission, pool, work, name)
@@ -906,7 +1248,14 @@ def acquire(admission, pool_path, work):
         admission.transport.budget.failed = True
         raise
     finally:
-        if pool is not None:
-            pool.close()
-        if fd is not None:
-            os.close(fd)
+        try:
+            try:
+                if pool is not None:
+                    pool.close()
+            finally:
+                if fd is not None:
+                    os.close(fd)
+        except BaseException:
+            admission.failed = True
+            admission.transport.budget.failed = True
+            raise

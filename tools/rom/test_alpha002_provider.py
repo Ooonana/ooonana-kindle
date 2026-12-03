@@ -325,6 +325,174 @@ class ProviderTests(unittest.TestCase):
             with self.subTest(tail=tail), self.assertRaises(ValueError):
                 acq.advertised(prefix+tail, head.decode())
 
+    def synthetic_index_inputs(self, version=2, count=1, body=b"x"*8192):
+        # Envelope fixture only: not an actual compressed Git record stream.
+        pin = boot.identity(b"synthetic object")
+        repo = dict(checkout="a"*40, ancestor="b"*40, tree="c"*40,
+                    objects={"a"*40: {"type": "blob", **pin}}, zlib_version=zlib.ZLIB_RUNTIME_VERSION)
+        recipe = dict(runtime={}, host={}, build={}, repository=repo, packages={},
+                      runner_evidence=pin, git_evidence=pin, observer={"evidence": pin})
+        manifest = dict(files={}, directories=[])
+        raw = b"PACK"+struct.pack(">II", version, count)+body
+        pack = raw+hashlib.sha1(raw).digest()
+        admission = mock.Mock(recipe=recipe, manifest=manifest, failed=False,
+                              record={"checkout": repo["checkout"], "ancestor": repo["ancestor"]},
+                              deadline=FakeDeadline())
+        admission.transport.budget.failed = False
+        argv = ["--no-replace-objects", "--no-optional-locks", "--git-dir=/synthetic",
+                "index-pack", "--strict", "--stdin"]
+        return admission, pack, argv
+
+    def test_git_index_plan_independent_stdout_and_file_bounds(self):
+        for version in (2, 3):
+            admission, pack, argv = self.synthetic_index_inputs(version=version)
+            plan = acq.git_index_plan(admission.recipe, admission.manifest, pack)
+            self.assertEqual(plan["pack_bytes"], len(pack))
+            self.assertEqual(plan["index_bytes"], 8+1024+36+40)
+            self.assertEqual(plan["file_cap"], len(pack))
+            self.assertGreater(plan["file_cap"], 4096)
+            self.assertGreaterEqual(plan["work_bytes"], 4*len(pack)+len(pack)+4096+65536)
+            self.assertLessEqual(plan["combined_bytes"], 2<<30)
+            self.assertLessEqual(plan["combined_entries"], acq.MAX_ENTRIES)
+            self.assertEqual(acq.tool_file_limit(admission, "git", argv, pack, 4096,
+                                                 plan["file_cap"]), len(pack))
+        admission, pack, argv = self.synthetic_index_inputs(body=b"x"*9)
+        plan = acq.git_index_plan(admission.recipe, admission.manifest, pack)
+        self.assertEqual(plan["file_cap"], plan["index_bytes"])
+        self.assertGreater(plan["file_cap"], len(pack))
+
+    def test_tool_filesystem_limits_reject_missing_wrong_and_oversize(self):
+        admission, pack, argv = self.synthetic_index_inputs()
+        for cap in (None, False, 0, 4096, len(pack)-1, len(pack)+1, 1<<30):
+            with self.subTest(cap=cap), self.assertRaises(ValueError):
+                acq.tool_file_limit(admission, "git", argv, pack, 4096, cap)
+        for args, stdout, fds, failure in (
+                (argv, 8192, (), False),
+                (argv+["--fix-thin"], 4096, (), False),
+                (argv[3:], 4096, (), False),
+                (argv, 4096, (7,), False),
+                (argv, 4096, (), True)):
+            with self.subTest(args=args, stdout=stdout, fds=fds, failure=failure):
+                with self.assertRaises(ValueError):
+                    acq.tool_file_limit(admission, "git", args, pack, stdout, len(pack), fds, failure)
+        for role, args, cap in (
+                ("git", ["hash-object", "-t", "blob", "--stdin"], 4096),
+                ("git", ["cat-file", "--batch"], 4*acq.MIB),
+                ("gpgv", ["--status-fd", "2"], acq.MIB),
+                ("zstd", ["-d", "-c", "--no-progress"], acq.MAX_FILE)):
+            self.assertEqual(acq.tool_file_limit(None, role, args, b"", cap, cap), cap)
+            for wrong in (None, cap-1, cap+1):
+                with self.subTest(role=role, wrong=wrong), self.assertRaises(ValueError):
+                    acq.tool_file_limit(None, role, args, b"", cap, wrong)
+
+    def test_git_pack_envelope_rejects_malformed_records(self):
+        admission, pack, _ = self.synthetic_index_inputs()
+        repo = admission.recipe["repository"]
+        def framed(magic, version, count, body):
+            raw = magic+struct.pack(">II", version, count)+body
+            return raw+hashlib.sha1(raw).digest()
+        for bad in (b"", pack[:11], pack[:31], pack[:-1], pack+b"x",
+                    framed(b"BAD!", 2, 1, b"x"*9),
+                    framed(b"PACK", 1, 1, b"x"*9),
+                    framed(b"PACK", 4, 1, b"x"*9),
+                    framed(b"PACK", 2, 0, b"x"*9),
+                    framed(b"PACK", 2, 2, b"x"*18),
+                    framed(b"PACK", 2, acq.MAX_OBJECTS+1, b"x"*9),
+                    framed(b"PACK", 2, 1, b"x"*8),
+                    pack[:-1]+bytes([pack[-1]^1])):
+            with self.subTest(size=len(bad), header=bad[:12]), self.assertRaises(ValueError):
+                acq.pack_envelope(bad, repo)
+        with mock.patch.object(acq, "MAX_PACK_BYTES", len(pack)-1):
+            with self.assertRaisesRegex(ValueError, "size/magic"):
+                acq.pack_envelope(pack, repo)
+        with mock.patch.dict(boot.CAPS, {"git": len(pack)+7}):
+            with self.assertRaisesRegex(ValueError, "size/magic"):
+                acq.pack_envelope(pack, repo)
+        missing = copy.deepcopy(repo)
+        missing["objects"] = {}
+        with self.assertRaises(ValueError):
+            acq.pack_envelope(pack, missing)
+
+    def test_git_index_plan_rejects_unavailable_aggregate_budget(self):
+        admission, pack, _ = self.synthetic_index_inputs()
+        recipe, manifest = admission.recipe, admission.manifest
+        plan = acq.git_index_plan(recipe, manifest, pack)
+        manifest["files"] = {"root": {"bytes": (2<<30)-plan["combined_bytes"]+1}}
+        with self.assertRaisesRegex(ValueError, "combined work/pool/root"):
+            acq.git_index_plan(recipe, manifest, pack)
+        manifest["files"] = {}
+        manifest["directories"] = ["d"+str(i) for i in range(acq.MAX_ENTRIES)]
+        with self.assertRaisesRegex(ValueError, "combined work/pool/root"):
+            acq.git_index_plan(recipe, manifest, pack)
+        for bad in ({}, {"files": {"root": {"bytes": -1}}, "directories": []},
+                    {"files": {}, "directories": None}):
+            with self.subTest(manifest=bad), self.assertRaises(ValueError):
+                acq.git_index_plan(recipe, bad, pack)
+
+    def test_run_tool_validates_limit_before_open_and_wires_child_fsize(self):
+        admission, pack, argv = self.synthetic_index_inputs()
+        pin = boot.identity(b"synthetic static tool")
+        admission.policy = {"tools": {"git": {"path": "/synthetic/git", **pin}},
+                            "host_files": {"/synthetic/git": pin}}
+        with mock.patch.object(boot, "open_trusted") as opened:
+            with self.assertRaisesRegex(ValueError, "filesystem limit"):
+                acq.run_tool(admission, "git", argv, pack, 4096, "/synthetic")
+            with self.assertRaisesRegex(ValueError, "filesystem limit"):
+                acq.run_tool(admission, "git", argv, pack, 4096, "/synthetic", file_cap=4096)
+            opened.assert_not_called()
+        def no_child(*args, **kwargs):
+            kwargs["preexec_fn"]()
+            raise ValueError("synthetic stop before child")
+        with mock.patch.object(boot, "open_trusted", return_value=(7, b"synthetic static tool")), \
+             mock.patch.object(boot, "static_elf"), \
+             mock.patch.object(acq.os, "fstat", return_value=mock.Mock(st_mode=0o700)), \
+             mock.patch.object(acq.os, "close"), \
+             mock.patch.object(acq.tempfile, "TemporaryFile", side_effect=lambda **kw: io.BytesIO()), \
+             mock.patch.object(acq.resource, "setrlimit") as limits, \
+             mock.patch.object(acq.subprocess, "Popen", side_effect=no_child) as child:
+            with self.assertRaisesRegex(ValueError, "synthetic stop before child"):
+                acq.run_tool(admission, "git", argv, pack, 4096, "/synthetic", file_cap=len(pack))
+            child.assert_called_once()
+            limits.assert_any_call(acq.resource.RLIMIT_FSIZE, (len(pack), len(pack)))
+            limits.assert_any_call(acq.resource.RLIMIT_AS, (768*acq.MIB, 768*acq.MIB))
+            limits.assert_any_call(acq.resource.RLIMIT_CPU, (45, 55))
+
+    def test_verify_git_preflight_and_index_pack_call_fail_closed(self):
+        for invalid in (True, False):
+            admission, pack, argv = self.synthetic_index_inputs()
+            repo = admission.recipe["repository"]
+            admission.policy = {"git_collision": {"path": "/synthetic/collision",
+                                                  **boot.identity(b"fixture")}}
+            head = repo["checkout"].encode()
+            advertisement = (acq.packet(b"# service=git-upload-pack\n")+b"0000"+
+                             acq.packet(head+b" HEAD\0ofs-delta\n")+
+                             acq.packet(head+b" refs/heads/main\n")+b"0000")
+            ordinary = b"alpha002 synthetic positive hash probe\n"
+            oid = hashlib.sha1(b"blob "+str(len(ordinary)).encode()+b"\0"+ordinary).hexdigest()
+            admission.transport.request.side_effect = [
+                (advertisement, {b"content-type": b"application/x-git-upload-pack-advertisement"}),
+                (b"0008NAK\n"+(pack[:-1] if invalid else pack),
+                 {b"content-type": b"application/x-git-upload-pack-result"})]
+            with mock.patch.object(boot, "trusted_bytes", return_value=b"fixture"), \
+                 mock.patch.object(acq, "Path"), \
+                 mock.patch.object(acq.tempfile, "TemporaryDirectory") as temporary, \
+                 mock.patch.object(acq, "run_tool", side_effect=[
+                     (1, b"", b"collision"), (0, oid.encode()+b"\n", b""),
+                     ValueError("synthetic index failure")]) as tool:
+                temporary.return_value.__enter__.return_value = "/synthetic"
+                pool = mock.Mock()
+                with self.assertRaisesRegex(ValueError, "PACK trailer" if invalid else "synthetic index failure"):
+                    acq.verify_git(admission, pool, "/work")
+                self.assertEqual(tool.call_count, 2 if invalid else 3)
+                for call in tool.call_args_list[:2]:
+                    self.assertEqual(call.kwargs["file_cap"], 4096)
+                if invalid:
+                    temporary.assert_not_called()
+                else:
+                    tool.assert_called_with(admission, "git", argv, pack, 4096, "/work",
+                                            file_cap=len(pack))
+                pool.put.assert_not_called()
+
     def test_git_batch_verifies_raw_and_typed_identity(self):
         raw = b"synthetic object"
         oid = hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()

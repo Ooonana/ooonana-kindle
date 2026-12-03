@@ -267,13 +267,17 @@ def advertised(raw, checkout):
               "Git smart HTTP advertisement")
     refs = {}
     for i, row in enumerate(rows[2:-1]):
+        # The LF terminates the complete record, including first-ref capabilities.
+        boot.need(row.endswith(b"\n") and b"\n" not in row[:-1] and
+                  b"\r" not in row, "Git ref framing")
+        row = row[:-1]
         if i == 0:
             row, sep, caps = row.partition(b"\0")
-            boot.need(sep and b"ofs-delta" in caps.split(), "reviewed Git capability")
-        boot.need(row.endswith(b"\n"), "Git ref framing")
-        oid, sep, ref = row[:-1].partition(b" ")
+            boot.need(sep and re.fullmatch(rb"[!-~]+(?: [!-~]+)*", caps) and
+                      b"ofs-delta" in caps.split(b" "), "reviewed Git capability")
+        oid, sep, ref = row.partition(b" ")
         boot.need(sep and re.fullmatch(rb"[0-9a-f]{40}", oid) and
-                  ref not in refs, "Git advertised ref")
+                  re.fullmatch(rb"[!-~]+", ref) and ref not in refs, "Git advertised ref")
         refs[ref] = oid
     boot.need(refs.get(b"refs/heads/main") == checkout.encode("ascii"),
               "actual advertised main changed")

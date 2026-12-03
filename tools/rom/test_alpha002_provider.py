@@ -280,6 +280,51 @@ class ProviderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(acq.packets(b"0009xx"))
 
+    def test_git_advertisement_first_record_multiple_capabilities(self):
+        head = b"a"*40
+        raw = (acq.packet(b"# service=git-upload-pack\n")+b"0000"+
+               acq.packet(head+b" HEAD\0multi_ack ofs-delta agent=synthetic\n")+
+               acq.packet(head+b" refs/heads/main\n")+b"0000")
+        acq.advertised(raw, head.decode())
+
+    def test_git_advertisement_rejects_malformed_first_record(self):
+        head = b"a"*40
+        prefix = acq.packet(b"# service=git-upload-pack\n")+b"0000"
+        suffix = acq.packet(head+b" refs/heads/main\n")+b"0000"
+        for row in (
+                head+b" HEAD\0ofs-delta",
+                head+b" HEAD\n\0ofs-delta\n",
+                head+b" HEAD\0ofs-delta\n\n",
+                head+b" HEAD\0ofs-delta\r\n",
+                head+b" HEAD\0ofs-delta\0extra\n",
+                head+b" HEAD\0ofs-delta\nextra\n",
+                head+b" HEAD\0ofs-delta\textra\n",
+                head+b" HEAD\0multi_ack\n",
+                head+b" HEAD\0\n",
+                head+b" HEAD ofs-delta\n",
+                head+b" HE AD\0ofs-delta\n"):
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                acq.advertised(prefix+acq.packet(row)+suffix, head.decode())
+
+    def test_git_advertisement_rejects_malformed_later_records(self):
+        head = b"a"*40
+        prefix = (acq.packet(b"# service=git-upload-pack\n")+b"0000"+
+                  acq.packet(head+b" HEAD\0ofs-delta\n"))
+        main = acq.packet(head+b" refs/heads/main\n")
+        for tail in (
+                acq.packet(head+b" refs/heads/main")+b"0000",
+                acq.packet(head+b" refs/heads/main\n\n")+b"0000",
+                acq.packet(head+b" refs/heads/main\r\n")+b"0000",
+                acq.packet(head+b" refs/heads/main\0ofs-delta\n")+b"0000",
+                acq.packet(head+b" refs/heads/ma\nin\n")+b"0000",
+                acq.packet(head+b" refs/heads/ma in\n")+b"0000",
+                acq.packet(b"g"*40+b" refs/heads/main\n")+b"0000",
+                main+main+b"0000",
+                main,
+                b"0000"+main+b"0000"):
+            with self.subTest(tail=tail), self.assertRaises(ValueError):
+                acq.advertised(prefix+tail, head.decode())
+
     def test_git_batch_verifies_raw_and_typed_identity(self):
         raw = b"synthetic object"
         oid = hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()

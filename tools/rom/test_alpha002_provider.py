@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
 """Synthetic provider regressions; no network, real keys or external tools."""
+import base64
 import copy
 import datetime
 import hashlib
@@ -193,8 +194,14 @@ class ProviderTests(unittest.TestCase):
         transport.policy = {"endpoints": {}}
         transport.ledger = []
         transport.deadline = FakeDeadline()
-        with self.assertRaises(ValueError):
-            transport.request("api", "example.invalid", "/x", 1, "admission")
+        transport.schedule = ({"kind": "api", "host": "api.github.com", "path": "/approved",
+                               "cap": 1, "phase": "admission", "media": None, "body": None},)
+        transport.guard = mock.Mock()
+        transport._snapshot = transport.accounting()
+        with mock.patch.object(boot.socket, "socket") as opened:
+            with self.assertRaises(ValueError):
+                transport.request("api", "example.invalid", "/x", 1, "admission")
+            opened.assert_not_called()
         self.assertEqual(transport.ledger[0]["status"], "failed")
         self.assertEqual(transport.ledger[0]["received"], 0)
         self.assertEqual(transport.budget.api_requests, 1)
@@ -263,12 +270,16 @@ class ProviderTests(unittest.TestCase):
     def test_one_use_marker_is_exclusive_and_persistent(self):
         record, *_ = synthetic_authority()
         with tempfile.TemporaryDirectory() as path:
-            boot.consume(path, record)
-            marker = Path(path)/"run-13-attempt-1"
-            self.assertEqual(marker.read_bytes(), boot.canonical(record))
-            with self.assertRaises(FileExistsError):
-                boot.consume(path, record)
-            self.assertEqual(marker.read_bytes(), boot.canonical(record))
+            fd = boot.private_directory(path)
+            try:
+                boot.consume(fd, record)
+                marker = Path(path)/"run-13-attempt-1"
+                self.assertEqual(marker.read_bytes(), boot.canonical(record))
+                with self.assertRaises(FileExistsError):
+                    boot.consume(fd, record)
+                self.assertEqual(marker.read_bytes(), boot.canonical(record))
+            finally:
+                os.close(fd)
 
     def test_git_packet_advertisement_exact_checkout(self):
         head = b"a"*40
@@ -1308,6 +1319,418 @@ class ProviderTests(unittest.TestCase):
                       repository={"objects": {"a"*40: {"type": "blob", **r}}},
                       packages={}, runner_evidence=r, git_evidence=r, observer={"evidence": r})
         self.assertEqual(acq.expected_pool(recipe), {r["sha256"]: r})
+
+
+    def synthetic_admission_fixture(self):
+        # Reuse the unchanged staging consumer's deliberately invented fixture.
+        # No live launcher, approved external input, key, network or tool.
+        import test_alpha002_provision as fixture
+        p = fixture.p
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        plan_name = "tools/rom/manifests/alpha-002-composition.json"
+        plan_raw = boot.canonical({"synthetic": True})
+        original = fixture.Fixture.object
+        def object_with_plan(f, kind, raw):
+            if kind == "blob" and raw == b"synthetic source "+plan_name.encode():
+                raw = plan_raw
+                f.tracked[plan_name] = raw
+            return original(f, kind, raw)
+        with mock.patch.object(p, "REQUIRED_SOURCE", boot.REQUIRED_SOURCE), \
+             mock.patch.object(fixture.Fixture, "object", object_with_plan):
+            f = fixture.Fixture(root)
+        recipe_raw, manifest_raw, _ = f.parameters()
+        recipe, manifest = f.recipe, f.manifest
+        record, observed, deployment, statuses = synthetic_authority()
+        record.update(checkout=f.repository["checkout"], ancestor=f.repository["ancestor"],
+                      recipe_sha256=boot.sha(recipe_raw), runtime_manifest_sha256=boot.sha(manifest_raw),
+                      plan_sha256=boot.sha(plan_raw), limits_sha256=boot.sha(boot.canonical(recipe["limits"])),
+                      supervisor_sha256=manifest["files"]["repo/tools/rom/alpha002_supervisor.py"]["sha256"],
+                      log_retention_until_unix=2000000000)
+        def payload(name):
+            return f.payloads[recipe["runtime"][name]["sha256"]]
+        env_raw, rights_raw = payload("inputs/environment.json"), payload("inputs/public-log-review.json")
+        record["environment_sha256"] = boot.sha(boot.canonical(boot.parse(env_raw)))
+        record["public_log_review_sha256"] = boot.sha(rights_raw)
+        host = dict(f.runner)
+        bootstrap_path = "/synthetic/provider/alpha002_provider_bootstrap.py"
+        host[bootstrap_path] = boot.identity(f.tracked["tools/rom/alpha002_provider_bootstrap.py"])
+        host["/synthetic/provider/alpha002_provider_acquisition.py"] = boot.identity(
+            f.tracked["tools/rom/alpha002_provider_acquisition.py"])
+        ca_path, collision_path, keyring_path = "/synthetic/ca", "/synthetic/collision", "/synthetic/keyring"
+        host[ca_path] = boot.identity(b"synthetic CA")
+        host[collision_path] = boot.identity(b"synthetic collision")
+        package = recipe["packages"]["fonts-dejavu-core"]
+        host[keyring_path] = package["keyring"]
+        tools = {}
+        for role in ("git", "gpgv", "zstd"):
+            name = "/synthetic/"+role
+            host[name] = boot.identity(("synthetic "+role).encode())
+            tools[role] = {"path": name, **host[name]}
+        dirs = {}
+        for role in ("consumption_dir", "work_dir", "pool_dir"):
+            folder = root/role
+            folder.mkdir(mode=0o700)
+            dirs[role] = str(folder)
+        policy = {"schema": 1, "checkout": record["checkout"], "recipe_sha256": record["recipe_sha256"],
+                  "manifest_sha256": record["runtime_manifest_sha256"], "runner_image": recipe["runner_image"],
+                  "bootstrap_path": bootstrap_path, "host_files": host, "ca_path": ca_path,
+                  "endpoints": {"api.github.com": "192.0.2.1", "github.com": "192.0.2.2",
+                                "archive.ubuntu.com": "192.0.2.3"},
+                  "service_uid": os.geteuid(), "tools": tools,
+                  "ubuntu": {"fonts-dejavu-core": {"host": "archive.ubuntu.com", "suite": "synthetic",
+                      "codename": "synthetic", "component": "main", "index_path": "main/binary-amd64/Packages.xz",
+                      "keyring_path": keyring_path, "signing_fingerprint": "A"*40,
+                      "license_member": "usr/share/doc/fonts-dejavu-core/copyright"}},
+                  "git_collision": {"path": collision_path, **host[collision_path]},
+                  "deployment_id": 16, "deployment_actor_id": 17, "deployment_app_id": 18, **dirs}
+        boot.policy_shape(policy)
+        policy_raw = boot.canonical(policy)
+        record["bootstrap_sha256"] = boot.sha(policy_raw)
+        proofs = {key: ("synthetic review "+key).encode() for key in boot.PROOFS}
+        proofs["bootstrap"] = policy_raw
+        provider_raw = boot.canonical({"kind": "alpha002-provider-review",
+            "scope": {k: record[k] for k in ("checkout", "ancestor", "workflow_blob", "run_id", "job_id", "attempt")},
+            "recipe_sha256": record["recipe_sha256"], "manifest_sha256": record["runtime_manifest_sha256"],
+            "proofs": {k: boot.identity(v) for k, v in proofs.items()}})
+        record["provider_evidence_sha256"] = boot.sha(provider_raw)
+        metadata_raw = boot.canonical({"kind": "alpha002-owner-metadata-review", "issuer_id": boot.OWNER_ID,
+            "checkout": record["checkout"], "run_id": record["run_id"], "job_id": record["job_id"],
+            "retention_until_unix": record["log_retention_until_unix"], "disclosure": boot.METADATA,
+            "raw_trace": False, "raw_api": False, "distribution_approved": False})
+        record["metadata_review_sha256"] = boot.sha(metadata_raw)
+        record_raw = boot.canonical(record)
+        observed["run"]["head_sha"] = record["checkout"]
+        observed["jobs"]["jobs"][0]["head_sha"] = record["checkout"]
+        observed["history"][0]["comment"] = "ALPHA002 "+boot.sha(record_raw)
+        deployment.update(sha=record["checkout"], id=16, creator={"id": 17},
+                          performed_via_github_app={"id": 18})
+        statuses[0].update(id=19, creator={"id": 17}, performed_via_github_app={"id": 18},
+            deployment_url="https://api.github.com/repos/"+boot.REPO+"/deployments/16")
+        workflow_raw = f.tracked[boot.WORKFLOW]
+        main = {"ref": "refs/heads/main", "object": {"type": "commit", "sha": record["checkout"]}}
+        source = {"path": boot.WORKFLOW, "type": "file", "encoding": "base64",
+                  "sha": boot.WORKFLOW_BLOB, "size": len(workflow_raw),
+                  "content": base64.b64encode(workflow_raw).decode("ascii")}
+        api = [observed[k] for k in ("run", "jobs", "workflow", "environment", "history")]
+        api += [{"total_count": 1, "branch_policies": [{"id": 20, "type": "branch", "name": "main"}]},
+                deployment, statuses, main, source]
+        bodies = [boot.canonical(v) for v in api]
+        bounds = [{"body": len(raw), "wire": len(raw)+256, "media": "application/json"} for raw in bodies]
+        bounds += [{"body": 8192, "wire": 8448, "media": "application/x-git-upload-pack-advertisement"},
+                   {"body": boot.MIB, "wire": boot.MIB+256, "media": "application/x-git-upload-pack-result"}]
+        bounds += [{"body": package[k]["bytes"], "wire": package[k]["bytes"]+256,
+                    "media": "application/octet-stream"} for k in ("release", "index", "archive")]
+        paths = {k: ["100644", v] for k, v in f.paths.items()}
+        config = {k: payload(k) for k in ("inputs/closure.json", "inputs/observer-build.json",
+                                        boot.FONTCONFIG, boot.MAGICK_POLICY)}
+        config["observer_evidence"] = f.payloads[recipe["observer"]["evidence"]["sha256"]]
+        fit = {"kind": "alpha002-independent-feasibility-v1",
+               "scope": {"record_sha256": boot.sha(record_raw), "policy_sha256": boot.sha(policy_raw),
+                         "recipe_sha256": record["recipe_sha256"], "manifest_sha256": record["runtime_manifest_sha256"]},
+               "paths": paths, "ancestor_paths": {k: paths[k] for k in boot.REQUIRED_SOURCE},
+               "configs": {k: base64.b64encode(v).decode("ascii") for k, v in config.items()},
+               "responses": bounds, "allocation": {"admission": 30, "transfer": 40, "seal": 20,
+                                                     "preview": 20, "overhead": 5},
+               "peaks": {"storage": 2<<30, "entries": 40000, "memory": 2<<30, "pids": 128,
+                         "block_bytes": 4096, "additional_storage": 512*boot.MIB,
+                         "additional_entries": 100, "parent_memory": 768*boot.MIB}}
+        return dict(f=f, policy=policy, policy_raw=policy_raw, record=record, record_raw=record_raw,
+                    recipe_raw=recipe_raw, manifest_raw=manifest_raw, provider_raw=provider_raw, proofs=proofs,
+                    plan_raw=plan_raw, env_raw=env_raw, rights_raw=rights_raw, metadata_raw=metadata_raw,
+                    fit=fit, bodies=bodies, api=api)
+
+    def mocked_admission(self, f, *, fit=None, bodies=None):
+        # Mock every actual network boundary; only private local fixture FDs
+        # and the actual provider declaration/state logic are used.
+        fit_raw = boot.canonical(f["fit"] if fit is None else fit)
+        streams = []
+        for body in f["bodies"] if bodies is None else bodies:
+            stream = FakeStream(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "+
+                                str(len(body)).encode()+b"\r\n\r\n"+body)
+            tls = mock.MagicMock()
+            tls.__enter__.return_value = tls
+            tls.recv.side_effect = stream.recv
+            tls.selected_alpn_protocol.return_value = "http/1.1"
+            streams.append(tls)
+        context = mock.Mock(check_hostname=True, verify_mode=boot.ssl.CERT_REQUIRED)
+        context.get_ca_certs.return_value = [b"synthetic CA certificate"]
+        context.wrap_socket.side_effect = streams
+        patches = (
+            mock.patch.object(boot.time, "time_ns", return_value=1000*boot.NS),
+            mock.patch.object(boot.time, "time", return_value=1000),
+            mock.patch.object(boot.time, "monotonic_ns", return_value=10*boot.NS),
+            mock.patch.object(boot, "startup", side_effect=lambda raw, pin, **kw: boot.parse(raw, exact=True)),
+            mock.patch.object(boot, "service_directory", side_effect=lambda path, expected: boot.private_directory(path)),
+            mock.patch.object(boot, "trusted_bytes", return_value=b"synthetic CA"),
+            mock.patch.object(boot.ssl, "SSLContext", return_value=context),
+            mock.patch.object(boot.socket, "socket", return_value=mock.MagicMock()))
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        admission = boot.Admission(f["policy_raw"], boot.identity(f["policy_raw"]),
+            999*boot.NS, 9*boot.NS, 309*boot.NS, record_raw=f["record_raw"],
+            record_pin=boot.identity(f["record_raw"]), feasibility_raw=fit_raw,
+            feasibility_pin=boot.identity(fit_raw))
+        self.addCleanup(admission.close)
+        args = (f["record_raw"], "synthetic-test-token", f["policy"]["consumption_dir"],
+                f["recipe_raw"], f["manifest_raw"], f["provider_raw"], f["proofs"],
+                f["plan_raw"], f["env_raw"], f["rights_raw"], f["metadata_raw"])
+        return admission, args, context
+
+    def test_admission_requires_separate_external_pins_before_host_access(self):
+        with mock.patch.object(boot.time, "time_ns", return_value=1000*boot.NS), \
+             mock.patch.object(boot.time, "monotonic_ns", return_value=10*boot.NS), \
+             mock.patch.object(boot, "startup") as startup:
+            for which in ("policy", "record", "feasibility"):
+                values = {k: boot.identity(k.encode()) for k in ("policy", "record", "feasibility")}
+                values[which] = boot.identity(b"wrong")
+                with self.assertRaisesRegex(ValueError, "pinned bytes mismatch"):
+                    boot.Admission(b"policy", values["policy"], 999*boot.NS, 9*boot.NS, 309*boot.NS,
+                        record_raw=b"record", record_pin=values["record"], feasibility_raw=b"feasibility",
+                        feasibility_pin=values["feasibility"])
+            startup.assert_not_called()
+            with self.assertRaises(TypeError):
+                boot.Admission(b"policy", boot.identity(b"policy"), 999*boot.NS, 9*boot.NS, 309*boot.NS)
+
+    def test_complete_declaration_preflight_matches_consumer_fixture(self):
+        f = self.synthetic_admission_fixture()
+        import alpha002_provision as p
+        import alpha002_git_closure as git
+        recipe, manifest = f["f"].recipe, f["f"].manifest
+        tick = lambda: None
+        pool, raw = boot.declaration_preflight(f["record"], f["policy"], recipe, manifest, f["fit"], tick)
+        boot.config_declarations(recipe, manifest, f["fit"], f["env_raw"], tick)
+        self.assertEqual(pool, acq.expected_pool(recipe))
+        self.assertEqual(p.manifest_shape(manifest), sum(r["bytes"] for r in manifest["files"].values()))
+        records, _, _ = p.source_records(recipe)
+        self.assertTrue(records)
+        p.consumer_caps(manifest)
+        load = lambda rec: f["f"].payloads[rec["sha256"]]
+        paths = git.closure(recipe["repository"], load, tick, p.REQUIRED_SOURCE)
+        self.assertEqual({k: list(v) for k, v in paths.items()}, f["fit"]["paths"])
+        p.runtime_checks(recipe, manifest, paths, mock.Mock(load=load), tick)
+        self.assertEqual(raw, sum(r["bytes"] for r in recipe["repository"]["objects"].values()))
+
+    def test_preflight_rejects_scope_graph_paths_and_configuration(self):
+        f = self.synthetic_admission_fixture()
+        for case in ("rom", "graph", "mode", "ancestor", "unused-package", "depth", "config"):
+            with self.subTest(case=case):
+                recipe, manifest = copy.deepcopy(f["f"].recipe), copy.deepcopy(f["f"].manifest)
+                policy, fit = copy.deepcopy(f["policy"]), copy.deepcopy(f["fit"])
+                if case == "rom":
+                    recipe["runtime"]["inputs/foreign.img"] = recipe["runtime"]["inputs/environment.json"]
+                elif case == "graph":
+                    recipe["graphs"]["worker"]["roots"].append("/unknown")
+                elif case == "mode":
+                    manifest["files"]["usr/bin/git"]["mode"] = 0o644
+                elif case == "ancestor":
+                    fit["ancestor_paths"][boot.WORKFLOW] = ["100755", boot.WORKFLOW_BLOB]
+                elif case == "unused-package":
+                    recipe["packages"]["extra"] = recipe["packages"]["fonts-dejavu-core"]
+                    policy["ubuntu"]["extra"] = policy["ubuntu"]["fonts-dejavu-core"]
+                elif case == "depth":
+                    name = "/".join(["d"]*65)
+                    manifest["files"][name] = manifest["files"]["usr/bin/git"]
+                else:
+                    fit["configs"][boot.FONTCONFIG] = base64.b64encode(b"foreign").decode("ascii")
+                with self.assertRaises(ValueError):
+                    boot.declaration_preflight(f["record"], policy, recipe, manifest, fit, lambda: None)
+                    boot.config_declarations(recipe, manifest, fit, f["env_raw"], lambda: None)
+
+    def test_admission_exact_schedule_and_consumed_state_positive(self):
+        f = self.synthetic_admission_fixture()
+        admission, args, context = self.mocked_admission(f)
+        admission.authenticate(*args)
+        self.assertEqual(admission.transport.budget.api_requests, 10)
+        self.assertEqual(admission.transport.budget.requests, 10)
+        self.assertEqual(len(admission.transport.schedule), 15)
+        self.assertEqual(len(boot.parse(admission.state_raw)), 12)
+        self.assertEqual(len(admission.approved), 8)
+        self.assertEqual(len(f["proofs"]), 14)
+        self.assertEqual(context.wrap_socket.call_count, 10)
+        for call in context.wrap_socket.call_args_list:
+            self.assertEqual(call.kwargs, {"server_hostname": "api.github.com", "suppress_ragged_eofs": False})
+        marker = Path(f["policy"]["consumption_dir"])/"run-13-attempt-1"
+        self.assertEqual(marker.read_bytes(), f["record_raw"])
+        self.assertEqual(admission.deadline.transfer_end_ns, 50*boot.NS)
+        self.assertNotIn("synthetic-test-token", boot.canonical(admission.transport.ledger).decode())
+        admission.acquisition_started = True
+        admission.check_binding("transfer")
+        admission.close()
+        self.assertEqual(marker.read_bytes(), f["record_raw"])
+
+    def test_admission_preflight_and_bad_api_fail_before_consumption(self):
+        for case in ("phase-fit", "response-fit", "policy-mutation", "boolean-job-count", "wrong-status-order"):
+            with self.subTest(case=case):
+                f = self.synthetic_admission_fixture()
+                fit = copy.deepcopy(f["fit"])
+                bodies = list(f["bodies"])
+                if case == "phase-fit":
+                    fit["allocation"]["seal"] = 90
+                elif case == "response-fit":
+                    fit["responses"][11]["wire"] = boot.CAPS["git"]-1
+                elif case == "boolean-job-count":
+                    row = copy.deepcopy(f["api"][1])
+                    row["total_count"] = True
+                    bodies[1] = boot.canonical(row)
+                    fit["responses"][1].update(body=len(bodies[1]), wire=len(bodies[1])+256)
+                elif case == "wrong-status-order":
+                    rows = copy.deepcopy(f["api"][7])
+                    rows.append({**rows[0], "id": 99, "created_at": iso(996)})
+                    bodies[7] = boot.canonical(rows)
+                    fit["responses"][7].update(body=len(bodies[7]), wire=len(bodies[7])+256)
+                admission, args, context = self.mocked_admission(f, fit=fit, bodies=bodies)
+                fds = list(admission._dirs.values())
+                if case == "policy-mutation":
+                    admission.policy["endpoints"]["api.github.com"] = "192.0.2.99"
+                with self.assertRaises(ValueError):
+                    admission.authenticate(*args)
+                if case in ("phase-fit", "response-fit", "policy-mutation"):
+                    context.wrap_socket.assert_not_called()
+                self.assertTrue(admission.failed)
+                self.assertEqual(os.listdir(f["policy"]["consumption_dir"]), [])
+                for fd in fds:
+                    with self.assertRaises(OSError):
+                        os.fstat(fd)
+
+    def test_admission_mutation_and_reuse_fail_closed(self):
+        for case in ("record", "recipe", "config", "observed", "state", "approved", "clock",
+                     "transport", "counter", "directory", "reuse"):
+            with self.subTest(case=case):
+                f = self.synthetic_admission_fixture()
+                admission, args, context = self.mocked_admission(f)
+                admission.authenticate(*args)
+                admission.acquisition_started = True
+                if case == "record":
+                    admission.record["job_id"] = 99
+                elif case == "recipe":
+                    admission.recipe["runner_image"] = "20000101.9.9"
+                elif case == "config":
+                    admission.config_inputs["inputs/environment.json"] = b"foreign"
+                elif case == "observed":
+                    admission.observed["admitted_at"] += 1
+                elif case == "state":
+                    admission.state_raw = b"{}"
+                elif case == "approved":
+                    admission.approved["attempt"] = 2
+                elif case == "clock":
+                    admission.deadline.end_ns += boot.NS
+                elif case == "transport":
+                    admission.transport.schedule[10]["path"] = "/foreign"
+                elif case == "counter":
+                    admission.transport.budget.used["git"] += 1
+                elif case == "directory":
+                    name = Path(f["policy"]["work_dir"])
+                    name.rename(name.with_name("foreign-old-work"))
+                    name.mkdir(mode=0o700)
+                else:
+                    with self.assertRaisesRegex(ValueError, "already consumed"):
+                        admission.authenticate(*args)
+                    self.assertTrue(admission.failed)
+                    self.assertTrue(admission.transport.budget.failed)
+                if case != "reuse":
+                    with self.assertRaises(ValueError):
+                        admission.check_binding("transfer")
+                self.assertEqual(context.wrap_socket.call_count, 10)
+                self.assertEqual((Path(f["policy"]["consumption_dir"])/"run-13-attempt-1").read_bytes(),
+                                 f["record_raw"])
+                admission.close()
+
+    def test_transport_exact_operation_and_denial_ledger_bounded(self):
+        for case in ("kind", "host", "path", "cap", "phase", "token", "body", "media", "order"):
+            with self.subTest(case=case):
+                f = self.synthetic_admission_fixture()
+                schedule = boot.request_schedule(f["record"], f["policy"], f["f"].recipe, f["fit"]["responses"])
+                t = object.__new__(boot.Transport)
+                t.policy, t.deadline = f["policy"], FakeDeadline()
+                t.budget, t.ledger, t.schedule = boot.Budget(), [], schedule
+                t.guard = mock.Mock()
+                t._snapshot = t.accounting()
+                row = schedule[0]
+                kwargs = {k: row[k] for k in ("kind", "host", "path", "cap", "phase", "media")}
+                kwargs["token"] = "synthetic-test-token"
+                if case == "order":
+                    kwargs["path"] = schedule[1]["path"]
+                else:
+                    kwargs[case] = {"kind": "foreign", "host": "example.invalid", "path": "/foreign",
+                                    "cap": 1, "phase": "transfer", "token": None,
+                                    "body": b"foreign", "media": "foreign"}[case]
+                with mock.patch.object(boot.socket, "socket") as opened:
+                    with self.assertRaises(ValueError):
+                        t.request(**kwargs)
+                    self.assertEqual(len(t.ledger), 1)
+                    self.assertTrue(t.budget.failed)
+                    with self.assertRaisesRegex(ValueError, "transport unavailable"):
+                        t.request(**kwargs)
+                    self.assertEqual(len(t.ledger), 1)
+                    opened.assert_not_called()
+                self.assertNotIn("synthetic-test-token", boot.canonical(t.ledger).decode())
+
+    def test_tls_ragged_close_is_failure_and_received_bytes_remain_charged(self):
+        f = self.synthetic_admission_fixture()
+        admission, args, context = self.mocked_admission(f)
+        # A complete declared body followed by a TLS truncation, rather than
+        # close_notify. No real SSL socket is created.
+        tls = context.wrap_socket.side_effect.__next__()
+        original = tls.recv.side_effect
+        def ragged(n):
+            data = original(n)
+            if not data:
+                raise boot.ssl.SSLEOFError("synthetic ragged EOF")
+            return data
+        tls.recv.side_effect = ragged
+        context.wrap_socket.side_effect = [tls]
+        with self.assertRaises(boot.ssl.SSLEOFError):
+            admission.authenticate(*args)
+        self.assertTrue(admission.failed)
+        self.assertTrue(admission.transport.budget.failed)
+        self.assertEqual(admission.transport.budget.api_requests, 1)
+        self.assertGreater(admission.transport.budget.used["api"], len(f["bodies"][0]))
+        self.assertEqual(admission.transport.ledger[0]["status"], "failed")
+        self.assertEqual(os.listdir(f["policy"]["consumption_dir"]), [])
+
+    def test_repeated_package_network_sum_not_unique_pool_sum(self):
+        f = self.synthetic_admission_fixture()
+        recipe, policy = copy.deepcopy(f["f"].recipe), copy.deepcopy(f["policy"])
+        rec = recipe["packages"].pop("fonts-dejavu-core")
+        spec = policy["ubuntu"].pop("fonts-dejavu-core")
+        rec["index"] = {"bytes": boot.MIB, "sha256": "a"*64}
+        for n in range(128):
+            name = "synthetic-"+str(n)
+            recipe["packages"][name] = rec
+            policy["ubuntu"][name] = spec
+        bounds = list(f["fit"]["responses"][:12])
+        bounds.extend({"body": rec[k]["bytes"], "wire": rec[k]["bytes"]+256,
+                       "media": "application/octet-stream"}
+                      for _ in range(128) for k in ("release", "index", "archive"))
+        self.assertEqual(len(bounds), 396)
+        with self.assertRaisesRegex(ValueError, "aggregate response envelope"):
+            boot.request_schedule(f["record"], policy, recipe, bounds)
+
+    def test_typed_run_job_and_strict_workflow_bytes(self):
+        f = self.synthetic_admission_fixture()
+        record, policy, api = f["record"], f["policy"], f["api"]
+        self.assertEqual(boot.run_job_scope(record, api[0], api[1], 1000), 995)
+        jobs = copy.deepcopy(api[1])
+        jobs["total_count"] = True
+        with self.assertRaises(ValueError):
+            boot.run_job_scope(record, api[0], jobs, 1000)
+        boot.strict_api_identity(record, policy, api[6], api[7], api[8], api[9], f["f"].manifest, 1000, 995)
+        source = dict(api[9], content=base64.b64encode(b"foreign").decode("ascii"))
+        with self.assertRaisesRegex(ValueError, "workflow blob bytes"):
+            boot.strict_api_identity(record, policy, api[6], api[7], api[8], source, f["f"].manifest, 1000, 995)
+
+    def test_service_directory_alias_denied_before_transport(self):
+        f = self.synthetic_admission_fixture()
+        policy = copy.deepcopy(f["policy"])
+        policy["pool_dir"] = policy["work_dir"]
+        with self.assertRaisesRegex(ValueError, "separate service paths"):
+            boot.policy_shape(policy)
+        policy["pool_dir"] = policy["work_dir"]+"/nested"
+        with self.assertRaisesRegex(ValueError, "separate service paths"):
+            boot.policy_shape(policy)
 
 
 if __name__ == "__main__":

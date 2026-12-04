@@ -171,7 +171,11 @@ def recheck_loaded(admission):
 # A trusted mount namespace, /proc and exclusive service UID remain required.
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 GIT_STORE_NAME = "alpha002-git"
-GIT_CONFIG = b"[core]\n\trepositoryformatversion = 0\n\tbare = true\n"
+# Explicitly disable optional reverse-index output; the pinned Git build must
+# independently demonstrate that it honors this exact private config.
+GIT_CONFIG = (b"[core]\n\trepositoryformatversion = 0\n\tbare = true\n"
+              b"[pack]\n\twriteReverseIndex = false\n")
+GIT_ENTRY_CAP = 32  # Existing work/cleanup entry ceiling, not a hard FS quota.
 GIT_LAYOUT = (("objects", "objects"), ("objects/info", "info"),
               ("objects/pack", "pack"), ("refs", "refs"),
               ("refs/heads", "heads"), ("refs/tags", "tags"))
@@ -197,40 +201,73 @@ def file_identity(st):
             st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
-def git_file(parent, name, cap, *, read=False, sha256=None):
+def git_names(parent, deadline):
+    """Bound Python-side enumeration; never materialize an unbounded listdir."""
+    deadline.remaining("transfer")
+    names = set()
+    with os.scandir(parent) as entries:
+        for entry in entries:
+            deadline.remaining("transfer")
+            boot.need(len(names) < GIT_ENTRY_CAP, "private Git inventory ceiling")
+            names.add(entry.name)
+    deadline.remaining("transfer")
+    return names
+
+
+def git_digest(raw, algorithm, deadline=None):
+    digest = hashlib.new(algorithm)
+    view = memoryview(raw)
+    for at in range(0, len(view), 65536):
+        if deadline is not None:
+            deadline.remaining("transfer")
+        digest.update(view[at:at+65536])
+    if deadline is not None:
+        deadline.remaining("transfer")
+    return digest.digest()
+
+
+def checked_git_file_identity(fd, parent, cap):
+    st = os.fstat(fd)
+    boot.need(stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid() and
+              st.st_nlink == 1 and not st.st_mode & 0o7022 and
+              st.st_dev == os.fstat(parent).st_dev and
+              mount_identity(fd) == mount_identity(parent) and
+              boot.integer(st.st_size, 0, cap), "private Git file identity/size")
+    return file_identity(st)
+
+
+def git_file(parent, name, cap, *, deadline, read=False, sha256=None):
     """Read/check one literal file relative to a retained directory descriptor."""
+    deadline.remaining("transfer")
     boot.need("/" not in name and name not in ("", ".", ".."), "private Git file name")
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
                  dir_fd=parent)
     try:
-        st = os.fstat(fd)
-        boot.need(stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid() and
-                  st.st_nlink == 1 and not st.st_mode & 0o7022 and
-                  st.st_dev == os.fstat(parent).st_dev and
-                  mount_identity(fd) == mount_identity(parent) and
-                  boot.integer(st.st_size, 0, cap), "private Git file identity/size")
-        before = file_identity(st)
+        before = checked_git_file_identity(fd, parent, cap)
         data = bytearray()
         if read or sha256 is not None:
             digest = hashlib.sha256()
-            left = st.st_size
+            left = before[6]
             while left:
+                deadline.remaining("transfer")
                 chunk = os.read(fd, min(left, 65536))
                 boot.need(chunk, "truncated private Git file")
                 left -= len(chunk)
                 digest.update(chunk)
                 if read:
                     data.extend(chunk)
+            deadline.remaining("transfer")
             boot.need(not os.read(fd, 1) and
                       (sha256 is None or digest.hexdigest() == sha256),
                       "private Git file content")
-        boot.need(file_identity(os.fstat(fd)) == before and
+        deadline.remaining("transfer")
+        boot.need(checked_git_file_identity(fd, parent, cap) == before and
                   file_identity(os.stat(name, dir_fd=parent, follow_symlinks=False)) == before,
                   "substituted private Git file")
+        deadline.remaining("transfer")
         return before, bytes(data)
     finally:
         os.close(fd)
-
 
 class GitWork:
     """Borrow acquire's retained, verified work FD; never reopen as authority."""
@@ -248,6 +285,7 @@ class GitWork:
         return "/proc/self/fd/"+str(self.fd)
 
     def check(self, admission, work):
+        admission.deadline.remaining("transfer")
         boot.need(admission is self.admission and str(work) == self.path and
                   admission.policy_raw == self.policy_raw and
                   boot.canonical(admission.policy) == self.policy_raw and
@@ -265,6 +303,7 @@ class GitWork:
                       "substituted Git work destination")
         finally:
             os.close(check)
+        admission.deadline.remaining("transfer")
 
 
 class GitStore:
@@ -274,6 +313,12 @@ class GitStore:
         self.dirs, self.identities, self.metadata, self.outputs = {}, {}, {}, {}
         self.indexed = False
         self.closed = False
+        self.deadline = work.admission.deadline
+        # Fixed-name, bounded records only; no new payload files or retained
+        # file descriptors. Identity records are not independent supervisor proof.
+        self.dir_stages, self.metadata_stages, self.owned = {}, {}, {}
+        self.output_stage = "not-started"
+        self.cleanup_state = "pending"
 
     @property
     def fd(self):
@@ -290,20 +335,42 @@ class GitStore:
         parent, _, leaf = key.rpartition("/")
         return self.dirs[parent], leaf
 
+    def tick(self):
+        self.deadline.remaining("transfer")
+
     def create_dir(self, key):
+        self.tick()
         parent, name = self.parent(key)
+        if key:
+            self.check_dir(key.rpartition("/")[0])
+        else:
+            self.work.check(self.work.admission, self.work.path)
         os.mkdir(name, mode=0o700, dir_fd=parent)
+        self.dir_stages[key] = "mkdir"
+        self.tick()
+        created = os.stat(name, dir_fd=parent, follow_symlinks=False)
         fd = os.open(name, DIR_FLAGS, dir_fd=parent)
-        self.dirs[key] = fd
+        try:
+            self.dirs[key] = fd
+        except BaseException:
+            os.close(fd)
+            raise
+        self.dir_stages[key] = "opened"
         identity = directory_identity(fd)
-        boot.need(identity[0] == self.work.identity[0] and
+        boot.need(identity[:4] == (created.st_dev, created.st_ino,
+                                    created.st_uid, created.st_mode) and
+                  identity[0] == self.work.identity[0] and
                   identity[4] == self.work.identity[4] and
                   identity[:2] != self.work.identity[:2] and
                   all(identity[:2] != x[:2] for x in self.identities.values()),
                   "aliased private Git directory")
         self.identities[key] = identity
+        self.check_dir(key)
+        self.dir_stages[key] = "verified"
+        self.tick()
 
     def check_dir(self, key):
+        self.tick()
         parent, name = self.parent(key)
         boot.need(key in self.identities, "incomplete private Git directory identity")
         identity = self.identities[key]
@@ -315,41 +382,105 @@ class GitStore:
                       "substituted private Git directory")
         finally:
             os.close(fd)
+        self.tick()
+
+    def record_file(self, key, name, identity):
+        """Record only an O_EXCL creation or independently checked output."""
+        self.check_dir(key)
+        actual, _ = git_file(self.dirs[key], name, identity[6], deadline=self.deadline)
+        boot.need(actual == identity, "substituted private Git created file")
+        record = (self.identities[key], identity)
+        boot.need(len(self.owned) < 4 or (key, name) in self.owned,
+                  "private Git created-file ledger ceiling")
+        boot.need(self.owned.setdefault((key, name), record) == record,
+                  "substituted private Git recorded file")
+
+    def check_owned(self, key, name):
+        self.check_dir(key)
+        boot.need((key, name) in self.owned, "unattributed private Git cleanup file")
+        parent_identity, identity = self.owned[(key, name)]
+        boot.need(self.identities[key] == parent_identity, "private Git cleanup parent identity")
+        actual, _ = git_file(self.dirs[key], name, identity[6], deadline=self.deadline)
+        boot.need(actual == identity, "substituted private Git cleanup file")
+        self.check_dir(key)
+
+    def capture_metadata(self, name, fd, born, cap):
+        # The held O_EXCL descriptor, not ownership or a plausible name,
+        # attributes a short/failed write. No attribution if identity is lost.
+        self.tick()
+        identity = checked_git_file_identity(fd, self.fd, cap)
+        boot.need(identity[:4] == born[:4] and identity[5] == born[5],
+                  "substituted private Git metadata creation")
+        self.record_file("", name, identity)
+        self.metadata_stages[name] = "recorded"
+
+    def create_metadata(self, name, raw):
+        self.tick()
+        self.check_dir("")
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL |
+                     os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=self.fd)
+        try:
+            self.metadata_stages[name] = "opened"
+            born = checked_git_file_identity(fd, self.fd, len(raw))
+            boot.need(born[6] == 0 and
+                      file_identity(os.stat(name, dir_fd=self.fd, follow_symlinks=False)) == born,
+                      "private Git metadata exclusive creation")
+            self.metadata_stages[name] = "identified"
+            try:
+                self.tick()
+                boot.need(os.write(fd, raw) == len(raw), "private Git metadata write")
+                os.fchmod(fd, 0o600)
+            except BaseException as exc:
+                try:
+                    self.capture_metadata(name, fd, born, len(raw))
+                except BaseException:
+                    if hasattr(exc, "add_note"):
+                        exc.add_note("private Git partial metadata identity unavailable")
+                raise
+            self.capture_metadata(name, fd, born, len(raw))
+        finally:
+            os.close(fd)
+        identity, actual = git_file(self.fd, name, len(raw), deadline=self.deadline, read=True)
+        boot.need(actual == raw and identity[4] & 0o777 == 0o600 and
+                  self.owned[("", name)] == (self.identities[""], identity),
+                  "private Git metadata content")
+        self.metadata[name] = (identity, raw)
+        self.metadata_stages[name] = "accepted"
+        self.tick()
 
     def __enter__(self):
         self.work.check(self.work.admission, self.work.path)
         boot.need(boot.hexid(self.checkout, 40) and
                   self.checkout == self.work.admission.record["checkout"], "exact private Git HEAD scope")
         boot.need(self.work.store is None and not self.closed and
-                  not os.listdir(self.work.fd), "exclusive empty Git work namespace")
+                  not git_names(self.work.fd, self.deadline), "exclusive empty Git work namespace")
         self.work.store = self
         try:
             self.create_dir("")
             for key, _ in GIT_LAYOUT:
+                self.tick()
                 self.create_dir(key)
             for name, raw in (("HEAD", self.checkout.encode("ascii")+b"\n"),
                               ("config", GIT_CONFIG)):
-                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL |
-                             os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=self.fd)
-                with os.fdopen(fd, "wb") as stream:
-                    boot.need(stream.write(raw) == len(raw), "private Git metadata write")
-                    stream.flush()
-                    os.fchmod(stream.fileno(), 0o600)
-                identity, actual = git_file(self.fd, name, len(raw), read=True)
-                boot.need(actual == raw, "private Git metadata content")
-                self.metadata[name] = (identity, raw)
+                self.create_metadata(name, raw)
             self.check()
             return self
-        except BaseException:
-            self.close()
+        except BaseException as exc:
+            try:
+                self.close()
+            except BaseException:
+                if hasattr(exc, "add_note"):
+                    exc.add_note("private Git construction cleanup incomplete; supervisor required")
             raise
 
     def layout(self, pack_names):
         self.work.check(self.work.admission, self.work.path)
         boot.need(not self.closed and self.work.store is self and
-                  set(os.listdir(self.work.fd)) == {GIT_STORE_NAME},
+                  git_names(self.work.fd, self.deadline) == {GIT_STORE_NAME},
                   "exclusive private Git store destination")
-        boot.need(set(self.dirs) == {"", *(key for key, _ in GIT_LAYOUT)},
+        boot.need(set(self.dirs) == {"", *(key for key, _ in GIT_LAYOUT)} and
+                  set(self.dir_stages) == set(self.dirs) and
+                  all(stage == "verified" for stage in self.dir_stages.values()),
                   "private Git directory inventory")
         for key in self.dirs:
             self.check_dir(key)
@@ -358,18 +489,24 @@ class GitStore:
                     "objects/info": set(), "objects/pack": set(pack_names),
                     "refs/heads": set(), "refs/tags": set()}
         for key, names in expected.items():
-            boot.need(set(os.listdir(self.dirs[key])) == names,
+            self.tick()
+            boot.need(git_names(self.dirs[key], self.deadline) == names,
                       "unexpected private Git layout/output inventory")
         boot.need(set(self.metadata) == {"HEAD", "config"}, "private Git metadata inventory")
         for name, (identity, raw) in self.metadata.items():
-            boot.need(git_file(self.fd, name, len(raw), read=True) == (identity, raw),
+            self.tick()
+            boot.need(git_file(self.fd, name, len(raw), deadline=self.deadline, read=True) == (identity, raw),
                       "unexpected private Git configuration/HEAD")
+            self.check_owned("", name)
 
     def check(self):
         self.layout(self.outputs)
         for name, identity in self.outputs.items():
-            actual, _ = git_file(self.dirs["objects/pack"], name, identity[6])
+            self.tick()
+            actual, _ = git_file(self.dirs["objects/pack"], name, identity[6], deadline=self.deadline)
             boot.need(actual == identity, "substituted private Git output identity")
+            self.check_owned("objects/pack", name)
+        self.tick()
 
     def authorize(self, admission, work, binding, argv, indexing):
         boot.need(binding is self.work and admission is self.work.admission and
@@ -398,20 +535,28 @@ class GitStore:
 
     def accept_outputs(self, pack, packed):
         """Check the exact pair, received pack bytes and bounded SHA-1 index."""
+        self.tick()
         boot.need(not self.indexed, "private Git store already indexed")
         oid = pack[-20:].hex()
         boot.need(packed == b"pack\t"+oid.encode("ascii")+b"\n", "strict Git pack identity")
         base = "pack-"+oid
         pack_name, index_name = base+".pack", base+".idx"
+        self.output_stage = "validating"
         self.layout({pack_name, index_name})
         parent = self.dirs["objects/pack"]
         n = int.from_bytes(pack[8:12], "big")
         index_cap = 8+1024+36*n+40
-        p, _ = git_file(parent, pack_name, len(pack), sha256=boot.sha(pack))
+        p, _ = git_file(parent, pack_name, len(pack), deadline=self.deadline,
+                        sha256=git_digest(pack, "sha256", self.deadline).hex())
         boot.need(p[6] == len(pack), "private Git pack size")
-        i, index = git_file(parent, index_name, index_cap, read=True)
+        # A byte-verified pack can be attributed separately even if index
+        # verification fails. No attribution to unverified child residue.
+        self.record_file("objects/pack", pack_name, p)
+        self.output_stage = "pack-verified"
+        i, index = git_file(parent, index_name, index_cap, deadline=self.deadline, read=True)
         boot.need(len(index) >= 1024+40 and index[-40:-20] == pack[-20:] and
-                  hashlib.sha1(index[:-20]).digest() == index[-20:], "private Git index identity")
+                  git_digest(memoryview(index)[:-20], "sha1", self.deadline) == index[-20:],
+                  "private Git index identity")
         if index.startswith(b"\xfftOc"):
             boot.need(len(index) >= 8+1024+40 and index[4:8] == b"\0\0\0\2",
                       "private Git index version")
@@ -421,52 +566,114 @@ class GitStore:
         else:
             fanout = index[:1024]
             boot.need(len(index) == 1024+24*n+40, "private Git index size")
-        counts = [int.from_bytes(fanout[j:j+4], "big") for j in range(0, 1024, 4)]
+        counts = []
+        for j in range(0, 1024, 4):
+            self.tick()
+            counts.append(int.from_bytes(fanout[j:j+4], "big"))
         boot.need(counts == sorted(counts) and counts[-1] == n, "private Git index count")
+        self.record_file("objects/pack", index_name, i)
+        self.tick()
         self.outputs = {pack_name: p, index_name: i}
-        self.indexed = True
         self.check()
+        self.tick()
+        self.indexed = True
+        self.output_stage = "accepted"
 
     def close(self):
-        """Bounded, descriptor-relative cleanup; never recurse into foreign dirs.
+        """Authenticate the complete cleanup inventory before any deletion.
 
-        On identity drift or unrecognized layout leave residue for the
-        independent cleanup supervisor; never report successful acquisition.
+        Only the existing transfer deadline authorizes these checks/removals.
+        On expiry or unsafe residue, stop deleting and close retained FDs.
+        The separately trusted outer supervisor owns the cleanup reserve;
+        this method cannot renew the clock or prove independent cleanup.
         """
         if self.closed:
             return
+        error = None
         try:
-            if self.dirs:
-                self.work.check(self.work.admission, self.work.path)
-                for key in self.dirs:
-                    self.check_dir(key)
+            self.work.check(self.work.admission, self.work.path)
+            boot.need(self.work.store is self and
+                      set(self.dir_stages) == set(self.dirs) == set(self.identities) and
+                      all(stage == "verified" for stage in self.dir_stages.values()),
+                      "incomplete private Git directory creation")
+            boot.need(all(stage in ("recorded", "accepted") and ("", name) in self.owned
+                          for name, stage in self.metadata_stages.items()),
+                      "incomplete private Git metadata creation")
+            boot.need(git_names(self.work.fd, self.deadline) ==
+                      ({GIT_STORE_NAME} if self.dirs else set()),
+                      "unexpected private Git cleanup work namespace")
+            # Preflight all directories and files, including partial construction.
+            # Unknown entries (even plausible child filenames) are never unlinked.
+            children = {key: set() for key in self.dirs}
+            files = {key: set() for key in self.dirs}
+            for key in self.dirs:
+                self.tick()
+                self.check_dir(key)
+                if key:
+                    parent, _, name = key.rpartition("/")
+                    children[parent].add(name)
+            for key, name in self.owned:
+                self.tick()
+                boot.need(key in files, "private Git cleanup ledger parent")
+                files[key].add(name)
+            for key in self.dirs:
+                self.tick()
+                boot.need(git_names(self.dirs[key], self.deadline) == children[key] | files[key],
+                          "unattributed private Git cleanup inventory")
+                for name in files[key]:
+                    self.check_owned(key, name)
+            # Recheck before each mutation, in the original reverse creation order.
+            # Exclusive service UID/mount namespace is still mandatory across
+            # the check/unlink and check/rmdir gaps.
             for key in reversed(tuple(self.dirs)):
                 self.check_dir(key)
                 fd = self.dirs[key]
-                names = os.listdir(fd)
-                boot.need(len(names) <= 32, "private Git cleanup inventory ceiling")
-                for name in names:
-                    # The only possible regular outputs are under this
-                    # exclusively created store. Never follow links or mounts.
-                    git_file(fd, name, MAX_PACK_BYTES)
+                boot.need(git_names(fd, self.deadline) == files[key],
+                          "changed private Git cleanup inventory")
+                for name in sorted(files[key]):
+                    self.check_owned(key, name)
+                    self.tick()
                     os.unlink(name, dir_fd=fd)
                 parent, name = self.parent(key)
                 self.check_dir(key)
+                boot.need(not git_names(fd, self.deadline), "nonempty private Git cleanup directory")
+                self.tick()
                 os.rmdir(name, dir_fd=parent)
+            self.work.check(self.work.admission, self.work.path)
+            boot.need(not git_names(self.work.fd, self.deadline),
+                      "incomplete private Git final cleanup namespace")
+        except BaseException as exc:
+            error = exc
+            self.cleanup_state = "inspection-or-removal-incomplete"
         finally:
             self.closed = True
-            self.work.store = None
-            error = None
+            if self.work.store is self:
+                self.work.store = None
             for fd in reversed(tuple(self.dirs.values())):
                 try:
                     os.close(fd)
-                except OSError as exc:
-                    error = error or exc
+                except BaseException as exc:
+                    if error is None:
+                        error = exc
+                        self.cleanup_state = "descriptor-close-incomplete"
+                    elif hasattr(error, "add_note"):
+                        error.add_note("private Git descriptor close failed")
             if error is not None:
-                raise error
+                self.work.admission.failed = True
+                self.work.admission.transport.budget.failed = True
+            else:
+                self.cleanup_state = "complete"
+        if error is not None:
+            raise error
 
-    def __exit__(self, *_):
-        self.close()
+    def __exit__(self, exc_type, exc, traceback):
+        try:
+            self.close()
+        except BaseException:
+            if exc is None:
+                raise
+            if hasattr(exc, "add_note"):
+                exc.add_note("private Git cleanup incomplete; supervisor required")
 
 
 def new_git_store(work, checkout):
@@ -491,7 +698,8 @@ def tool_file_limit(admission, role, argv, input_bytes, output_cap, file_cap,
         repo = admission.recipe["repository"]
         boot.need(repo["checkout"] == admission.record["checkout"] and
                   repo["ancestor"] == admission.record["ancestor"], "approved Git scope")
-        expected = git_index_plan(admission.recipe, admission.manifest, input_bytes)["file_cap"]
+        expected = git_index_plan(admission.recipe, admission.manifest, input_bytes,
+                                  deadline=admission.deadline)["file_cap"]
     else:
         # All ordinary roles retain their previous per-file ceiling.
         expected = output_cap
@@ -507,7 +715,7 @@ def tool_file_limit(admission, role, argv, input_bytes, output_cap, file_cap,
                   argv == ["hash-object", "-t", "blob", "--stdin"] and
                   git_work.store is None, "exact bound Git probe")
         git_work.check(admission, work)
-        boot.need(not os.listdir(git_work.fd), "exclusive empty Git work namespace")
+        boot.need(not git_names(git_work.fd, admission.deadline), "exclusive empty Git work namespace")
     return expected
 
 
@@ -546,7 +754,11 @@ def run_tool(admission, role, argv, input_bytes, output_cap, work, extra_fds=(),
         boot.need(os.fstat(fd).st_mode & 0o111, "tool executable mode")
         del raw
         with tempfile.TemporaryFile(dir=child_work) as inp, tempfile.TemporaryFile(dir=child_work) as out:
-            boot.need(inp.write(input_bytes) == len(input_bytes), "tool input write")
+            for at in range(0, len(input_bytes), 65536):
+                deadline.remaining("transfer")
+                chunk = memoryview(input_bytes)[at:at+65536]
+                boot.need(inp.write(chunk) == len(chunk), "tool input write")
+            deadline.remaining("transfer")
             inp.seek(0)
             def limits():
                 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -558,7 +770,10 @@ def run_tool(admission, role, argv, input_bytes, output_cap, work, extra_fds=(),
                 git_store.authorize(admission, work, git_work, argv, "index-pack" in argv)
             elif git_work is not None:
                 git_work.check(admission, work)
-                boot.need(not os.listdir(git_work.fd), "exclusive empty Git work namespace")
+                boot.need(not git_names(git_work.fd, admission.deadline), "exclusive empty Git work namespace")
+            if git_store is not None and "index-pack" in argv:
+                git_store.output_stage = "launch-attempt"
+            deadline.remaining("transfer")
             with subprocess.Popen([tool["path"], *argv], executable="/proc/self/fd/"+str(fd),
                                   stdin=inp, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                   cwd=child_work, env=ENV, pass_fds=(fd, *extra_fds, *binding_fds),
@@ -586,6 +801,7 @@ def run_tool(admission, role, argv, input_bytes, output_cap, work, extra_fds=(),
                     out.seek(0)
                     result = out.read(output_cap+1)
                     boot.need(len(result) == total, "tool output stability")
+                    deadline.remaining("transfer")
                     if git_store is not None:
                         if "index-pack" in argv:
                             git_store.accept_outputs(input_bytes, result)
@@ -593,7 +809,7 @@ def run_tool(admission, role, argv, input_bytes, output_cap, work, extra_fds=(),
                             git_store.check()
                     elif git_work is not None:
                         git_work.check(admission, work)
-                        boot.need(not os.listdir(git_work.fd), "exclusive empty Git work namespace")
+                        boot.need(not git_names(git_work.fd, admission.deadline), "exclusive empty Git work namespace")
                     deadline.remaining("transfer")
                     return code, result, bytes(err)
                 except BaseException:
@@ -667,7 +883,7 @@ def object_inventory(repo):
     return total
 
 
-def pack_envelope(pack, repo):
+def pack_envelope(pack, repo, *, deadline=None):
     """Bound the SHA-1 PACK envelope, not physical object/delta validity."""
     total = object_inventory(repo)
     boot.need(type(pack) is bytes and 32 <= len(pack) <= MAX_PACK_BYTES and
@@ -683,7 +899,7 @@ def pack_envelope(pack, repo):
     boot.need(len(pack) >= 32+9*count, "Git PACK record extent")
     # Ordinary SHA-1 checks transport framing only. The pinned collision-aware
     # index-pack/fsck and exact decoded inventory checks remain mandatory.
-    boot.need(hashlib.sha1(memoryview(pack)[:-20]).digest() == pack[-20:],
+    boot.need(git_digest(memoryview(pack)[:-20], "sha1", deadline) == pack[-20:],
               "Git PACK trailer checksum")
     # v2 index: magic/version, fanout, SHA-1 names, CRCs, offsets, worst-case
     # large offsets, pack checksum and index checksum. Also bounds v1.
@@ -694,9 +910,9 @@ def pack_envelope(pack, repo):
             "object_count": count, "raw_bytes": total, "file_cap": file_cap}
 
 
-def git_index_plan(recipe, manifest, pack):
+def git_index_plan(recipe, manifest, pack, *, deadline=None):
     """Conservative logical peak reservation; not a hard quota or fit proof."""
-    plan = pack_envelope(pack, recipe["repository"])
+    plan = pack_envelope(pack, recipe["repository"], deadline=deadline)
     pool = expected_pool(recipe)
     boot.need(type(manifest) is dict and type(manifest.get("files")) is dict and
               type(manifest.get("directories")) is list and
@@ -809,9 +1025,9 @@ def verify_git(admission, pool, work, *, work_fd=None):
     boot.need(headers.get(b"content-type") == b"application/x-git-upload-pack-result" and
               pack_raw.startswith(b"0008NAK\nPACK"), "HOLD: unsupported Git pack framing")
     pack = pack_raw[8:]
-    plan = git_index_plan(admission.recipe, admission.manifest, pack)
-    pack_sha256 = boot.sha(pack)
-    advertisement_sha256 = boot.sha(raw)
+    plan = git_index_plan(admission.recipe, admission.manifest, pack, deadline=admission.deadline)
+    pack_sha256 = git_digest(pack, "sha256", admission.deadline).hex()
+    advertisement_sha256 = git_digest(raw, "sha256", admission.deadline).hex()
     del pack_raw
     # No shallow/deepen/filter/sideband/promisor/alternate request, no thin
     # repair and no ambient config. The temporary bare store is exclusive.

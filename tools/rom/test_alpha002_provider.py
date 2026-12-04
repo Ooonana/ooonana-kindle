@@ -9,6 +9,7 @@ import io
 import lzma
 import os
 from pathlib import Path
+import stat
 import struct
 import tarfile
 import tempfile
@@ -1321,7 +1322,7 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(acq.expected_pool(recipe), {r["sha256"]: r})
 
 
-    def synthetic_admission_fixture(self):
+    def synthetic_admission_fixture(self, *, provider_mismatch=None):
         # Reuse the unchanged staging consumer's deliberately invented fixture.
         # No live launcher, approved external input, key, network or tool.
         import test_alpha002_provision as fixture
@@ -1356,8 +1357,13 @@ class ProviderTests(unittest.TestCase):
         host = dict(f.runner)
         bootstrap_path = "/synthetic/provider/alpha002_provider_bootstrap.py"
         host[bootstrap_path] = boot.identity(f.tracked["tools/rom/alpha002_provider_bootstrap.py"])
-        host["/synthetic/provider/alpha002_provider_acquisition.py"] = boot.identity(
-            f.tracked["tools/rom/alpha002_provider_acquisition.py"])
+        acquisition_path = "/synthetic/acquisition/alpha002_provider_acquisition.py"
+        host[acquisition_path] = boot.identity(f.tracked["tools/rom/alpha002_provider_acquisition.py"])
+        if provider_mismatch is not None:
+            # Coherent independently pinned TEST policy but different bytes
+            # from its declared repository source. No production authority.
+            host[{"bootstrap": bootstrap_path, "acquisition": acquisition_path}[provider_mismatch]] = (
+                boot.identity(b"synthetic different provider source"))
         ca_path, collision_path, keyring_path = "/synthetic/ca", "/synthetic/collision", "/synthetic/keyring"
         host[ca_path] = boot.identity(b"synthetic CA")
         host[collision_path] = boot.identity(b"synthetic collision")
@@ -1427,6 +1433,7 @@ class ProviderTests(unittest.TestCase):
                                         boot.FONTCONFIG, boot.MAGICK_POLICY)}
         config["observer_evidence"] = f.payloads[recipe["observer"]["evidence"]["sha256"]]
         fit = {"kind": "alpha002-independent-feasibility-v1",
+               "acquisition_path": acquisition_path,
                "scope": {"record_sha256": boot.sha(record_raw), "policy_sha256": boot.sha(policy_raw),
                          "recipe_sha256": record["recipe_sha256"], "manifest_sha256": record["runtime_manifest_sha256"]},
                "paths": paths, "ancestor_paths": {k: paths[k] for k in boot.REQUIRED_SOURCE},
@@ -1731,6 +1738,404 @@ class ProviderTests(unittest.TestCase):
         policy["pool_dir"] = policy["work_dir"]+"/nested"
         with self.assertRaisesRegex(ValueError, "separate service paths"):
             boot.policy_shape(policy)
+
+
+    def test_both_provider_source_pins_and_explicit_path_before_api(self):
+        for case in ("bootstrap", "acquisition", "missing-path", "foreign-path", "noncanonical-path"):
+            with self.subTest(case=case):
+                f = self.synthetic_admission_fixture(
+                    provider_mismatch=case if case in ("bootstrap", "acquisition") else None)
+                fit = copy.deepcopy(f["fit"])
+                if case == "missing-path":
+                    del fit["acquisition_path"]
+                elif case == "foreign-path":
+                    fit["acquisition_path"] = "/foreign/alpha002_provider_acquisition.py"
+                elif case == "noncanonical-path":
+                    fit["acquisition_path"] = "/synthetic/../acquisition/alpha002_provider_acquisition.py"
+                admission, args, context = self.mocked_admission(f, fit=fit)
+                fds = list(admission._dirs.values())
+                diagnostic = ("provider "+case+" declaration" if case in ("bootstrap", "acquisition")
+                              else "feasibility declaration" if case == "missing-path"
+                              else "independent provider source path" if case == "foreign-path"
+                              else "noncanonical literal path")
+                with self.assertRaisesRegex(ValueError, diagnostic):
+                    admission.authenticate(*args)
+                boot.socket.socket.assert_not_called()
+                context.wrap_socket.assert_not_called()
+                self.assertTrue(admission.failed)
+                self.assertEqual(os.listdir(f["policy"]["consumption_dir"]), [])
+                for fd in fds:
+                    with self.assertRaises(OSError):
+                        os.fstat(fd)
+
+    def test_acquisition_later_matches_exact_selected_module_paths_and_pins(self):
+        for mismatch in (True, False):
+            with self.subTest(mismatch=mismatch):
+                f = self.synthetic_admission_fixture()
+                admission, args, context = self.mocked_admission(f)
+                admission.authenticate(*args)
+                fds = list(admission._dirs.values())
+                # Same source basename at a different installed location is
+                # insufficient. No actual source import, tool or acquisition.
+                selected = f["fit"]["acquisition_path"]
+                actual = "/foreign/alpha002_provider_acquisition.py" if mismatch else selected
+                with mock.patch.object(boot, "__file__", f["policy"]["bootstrap_path"]), \
+                     mock.patch.object(acq, "__file__", actual), \
+                     mock.patch.object(acq.os, "fstatvfs", return_value=mock.Mock(
+                         f_frsize=4096, f_bavail=(4<<30)//4096, f_favail=50000)), \
+                     mock.patch.object(acq, "recheck_loaded", side_effect=ValueError("synthetic stop before pool")) as loaded, \
+                     mock.patch.object(acq, "PoolWriter") as pool, \
+                     mock.patch.object(boot, "trusted_bytes", side_effect=lambda path, pin, cap: (
+                         f["f"].tracked["tools/rom/"+Path(path).name])) as source:
+                    with self.assertRaisesRegex(ValueError, "preflight installed provider source declaration"
+                                                if mismatch else "synthetic stop before pool"):
+                        acq.acquire(admission, f["policy"]["pool_dir"], f["policy"]["work_dir"])
+                    pool.assert_not_called()
+                    bootstrap = f["policy"]["bootstrap_path"]
+                    source.assert_any_call(bootstrap, f["policy"]["host_files"][bootstrap], boot.MIB)
+                    if mismatch:
+                        loaded.assert_not_called()
+                        self.assertEqual(source.call_count, 1)
+                    else:
+                        loaded.assert_called_once_with(admission)
+                        source.assert_any_call(selected, f["policy"]["host_files"][selected], boot.MIB)
+                        self.assertEqual(source.call_count, 2)
+                self.assertEqual(context.wrap_socket.call_count, 10)
+                self.assertTrue(admission.failed)
+                self.assertTrue(admission.transport.budget.failed)
+                self.assertEqual((Path(f["policy"]["consumption_dir"])/"run-13-attempt-1").read_bytes(),
+                                 f["record_raw"])
+                for fd in fds:
+                    with self.assertRaises(OSError):
+                        os.fstat(fd)
+
+    def test_elf_declaration_consumer_parity_positive_boundaries(self):
+        import test_alpha002_provision as fixture
+        from alpha002_dependency_closure import elf
+        static = elf(fixture.static_elf())
+        boot.elf_declaration(static)
+        boot.elf_declaration(elf(fixture.dynamic_elf(("libx.so.1",), soname="liby.so.1",
+                                                     interp="/lib64/ld-linux-x86-64.so.2")))
+        reloc = bytearray(128)
+        reloc[:7] = b"\x7fELF\x02\x01\x01"
+        struct.pack_into("<HHI", reloc, 16, 1, 62, 1)
+        struct.pack_into("<Q", reloc, 40, 64)
+        struct.pack_into("<HHHHHH", reloc, 52, 64, 0, 0, 64, 1, 0)
+        boot.elf_declaration(elf(bytes(reloc)))
+        # Actual consumer permits PT_INTERP even without PT_DYNAMIC.
+        raw = bytearray(1024)
+        raw[:120] = fixture.static_elf()
+        struct.pack_into("<H", raw, 56, 2)
+        struct.pack_into("<IIQQQQQQ", raw, 64, 1, 5, 0, 0x400000, 0,
+                         len(raw), len(raw), 4096)
+        text = ("/"+"x"*254+"/"+"y"*255).encode("ascii")+b"\0"
+        self.assertEqual(len(text), 512)
+        raw[256:256+len(text)] = text
+        struct.pack_into("<IIQQQQQQ", raw, 120, 3, 4, 256, 0x400100, 0, len(text), len(text), 1)
+        info = elf(bytes(raw))
+        self.assertFalse(info["dynamic"])
+        self.assertEqual(len(info["interp"]), 511)
+        boot.elf_declaration(info)
+        # Declaration boundary checks only; not proof of a dynamic byte layout.
+        info = dict(static, dynamic=True, needed=["lib"+str(i)+".so" for i in range(256)],
+                    soname=" "*4096, rpath="~", runpath="!")
+        boot.elf_declaration(info)
+
+    def test_elf_impossible_declarations_and_needed_count(self):
+        base = dict(kind=2, interp=None, needed=[], soname=None, rpath=None, runpath=None, dynamic=False)
+        bad = [
+            dict(base, dynamic=True, needed=["lib"+str(i)+".so" for i in range(257)]),
+            dict(base, dynamic=True, needed=["libx.so", "libx.so"]),
+            dict(base, kind=1, dynamic=True), dict(base, kind=1, interp="/loader"),
+            dict(base, kind=1, needed=["libx.so"]), dict(base, kind=1, soname="libx.so"),
+            dict(base, kind=1, rpath="/lib"), dict(base, kind=1, runpath="/lib"),
+            dict(base, needed=["libx.so"]), dict(base, soname="libx.so"),
+            dict(base, rpath="/lib"), dict(base, runpath="/lib"),
+            dict(base, dynamic=True, soname=""), dict(base, dynamic=True, rpath="x"*4097),
+            dict(base, dynamic=True, soname="nonascii-\u00e9"),
+            dict(base, dynamic=True, runpath="x\x7f"), dict(base, dynamic=True, rpath="x\n"),
+            dict(base, interp="loader"), dict(base, interp="/a/../loader"),
+            dict(base, interp="/a//loader"), dict(base, interp="/a/~loader"),
+            dict(base, interp="/\u00e9"), dict(base, interp="/"+"x"*255+"/"+"y"*255),
+            dict(base, interp="/"+"/".join(["a"]*65)),
+        ]
+        for info in bad:
+            with self.subTest(info=info), self.assertRaises(ValueError):
+                boot.elf_declaration(info)
+        # Integrate the 257-name bound with a reachable graph whose edges and
+        # targets are otherwise consistent with the old declaration predicate.
+        names = ["lib"+str(i)+".so" for i in range(257)]
+        inventory = {"/root": boot.identity(b"synthetic root")}
+        nodes = {"/root": {"elf": dict(base, dynamic=True, needed=names),
+                            "needed": {n: "/"+n for n in names}, "extra": []}}
+        for name in names:
+            inventory["/"+name] = boot.identity(b"synthetic target")
+            nodes["/"+name] = {"elf": dict(base, kind=3), "needed": {}, "extra": []}
+        with self.assertRaisesRegex(ValueError, "declared ELF fields"):
+            boot.graph_declaration({"roots": ["/root"], "nodes": nodes}, inventory, ["/root"], lambda: None)
+
+    def test_non_dynamic_elf_metadata_denied_by_admission_preflight(self):
+        f = self.synthetic_admission_fixture()
+        # Exercise the actual declaration_preflight call in the consumer
+        # fixture, not merely a detached metadata helper.
+        recipe = copy.deepcopy(f["f"].recipe)
+        recipe["graphs"]["worker"]["nodes"][f["f"].roles["git"]]["elf"]["rpath"] = "/lib"
+        with self.assertRaisesRegex(ValueError, "non-dynamic ELF metadata"):
+            boot.declaration_preflight(f["record"], f["policy"], recipe, f["f"].manifest, f["fit"], lambda: None)
+
+    def test_expanded_checkout_combined_entries_bytes_and_prefix(self):
+        oid = "a"*40
+        rec = {"type": "blob", "bytes": 1, "sha256": "b"*64}
+        objects = {oid: rec}
+        entry = ["100644", oid]
+        def check(paths):
+            files = {"repo/"+name: {**boot.ident(rec), "mode": 0o444} for name in paths}
+            return boot.checkout_declaration(paths, objects, files, lambda: None)
+        paths = {"d"+str(i)+"/file": entry for i in range(12000)}
+        dirs, total = check(paths)
+        self.assertEqual(len(paths)+len(dirs), 24000)
+        self.assertEqual(total, 12000)
+        paths["overflow/file"] = entry
+        with self.assertRaisesRegex(ValueError, "expanded checkout entry ceiling"):
+            check(paths)
+        rec["bytes"] = 128*boot.MIB
+        aliases = {"file"+str(i): entry for i in range(8)}
+        self.assertEqual(check(aliases)[1], 1<<30)
+        aliases["overflow"] = entry
+        with self.assertRaisesRegex(ValueError, "expanded checkout byte ceiling"):
+            check(aliases)
+        rec["bytes"] = 1
+        for paths in ({"a": entry, "a/b": entry}, {"a/b": entry, "a": entry}):
+            with self.assertRaisesRegex(ValueError, "checkout file/directory conflict"):
+                check(paths)
+
+    def test_package_license_member_alias_requires_identical_pin(self):
+        f = self.synthetic_admission_fixture()
+        recipe, policy = copy.deepcopy(f["f"].recipe), copy.deepcopy(f["policy"])
+        name = "fonts-dejavu-core"
+        font = recipe["runtime"]["fonts/DejaVuSans.ttf"]
+        policy["ubuntu"][name]["license_member"] = font["locator"]
+        with self.assertRaisesRegex(ValueError, "package license/member alias pin"):
+            boot.declaration_preflight(f["record"], policy, recipe, f["f"].manifest, f["fit"], lambda: None)
+        package = recipe["packages"][name]
+        package["license"] = boot.ident(font)
+        members = {rec["locator"]: boot.ident(rec) for group in ("runtime", "host", "build")
+                   for rec in recipe[group].values() if rec["origin"] == "ubuntu-member" and rec["package"] == name}
+        package["evidence"] = boot.identity(boot.canonical({"kind": "alpha002-ubuntu-member-evidence",
+            "package": name, **{k: package[k] for k in ("version", "arch", "url", "archive", "release",
+                                                        "index", "keyring", "license")}, "members": members}))
+        pool, _ = boot.declaration_preflight(f["record"], policy, recipe, f["f"].manifest, f["fit"], lambda: None)
+        self.assertEqual(pool, acq.expected_pool(recipe))
+        self.assertEqual(pool[font["sha256"]], package["license"])
+
+    def test_marker_creation_mount_short_write_readback_and_persistence(self):
+        record, *_ = synthetic_authority()
+        raw = boot.canonical(record)
+        for case in ("mount", "short-write", "readback"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as path:
+                fd = boot.private_directory(path)
+                marker = Path(path)/"run-13-attempt-1"
+                real_mount, real_write = boot.mount_identity, os.write
+                real_open, real_dup = os.open, os.dup
+                opened = []
+                def opened_file(*args, **kw):
+                    result = real_open(*args, **kw)
+                    opened.append(result)
+                    return result
+                def duplicated(number):
+                    result = real_dup(number)
+                    opened.append(result)
+                    return result
+                def mount(number):
+                    actual = real_mount(number)
+                    return actual+1 if stat.S_ISREG(os.fstat(number).st_mode) else actual
+                try:
+                    if case == "mount":
+                        patcher = mock.patch.object(boot, "mount_identity", side_effect=mount)
+                    elif case == "short-write":
+                        patcher = mock.patch.object(os, "write", side_effect=lambda n, v: real_write(n, v[:1]))
+                    else:
+                        patcher = mock.patch.object(os, "read", return_value=b"foreign")
+                    with patcher, mock.patch.object(os, "open", side_effect=opened_file), \
+                         mock.patch.object(os, "dup", side_effect=duplicated):
+                        with self.assertRaisesRegex(ValueError, {"mount": "marker identity/device/mount",
+                                                    "short-write": "consumption write",
+                                                    "readback": "consumed marker bytes"}[case]):
+                            boot.consume(fd, record)
+                    self.assertTrue(marker.exists())
+                    self.assertEqual(marker.read_bytes(), b"" if case == "mount" else
+                                     raw[:1] if case == "short-write" else raw)
+                    for number in set(opened):
+                        with self.assertRaises(OSError):
+                            os.fstat(number)
+                    with self.assertRaises(FileExistsError):
+                        boot.consume(fd, record)
+                    self.assertTrue(marker.exists())
+                finally:
+                    os.close(fd)
+
+    def test_marker_named_mount_and_replacement_after_read(self):
+        record, *_ = synthetic_authority()
+        raw = boot.canonical(record)
+        for case in ("held-mount", "named-mount", "replacement"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as path:
+                directory = boot.private_directory(path)
+                marker = Path(path)/"run-13-attempt-1"
+                expected = boot.consume(directory, record)
+                boot.verify_marker(directory, marker.name, raw, expected)
+                real_mount, real_open, real_read = boot.mount_identity, os.open, os.read
+                opened, reads = [], []
+                def mount(fd):
+                    actual = real_mount(fd)
+                    if stat.S_ISREG(os.fstat(fd).st_mode) and (
+                            case == "held-mount" or case == "named-mount" and len(opened) == 2 and fd == opened[-1]):
+                        return actual+1
+                    return actual
+                def open_named(name, flags, *args, **kw):
+                    if name == marker.name and kw.get("dir_fd") == directory:
+                        if case == "replacement" and len(opened) == 1:
+                            marker.rename(marker.with_name("original-marker"))
+                            # A foreign name with identical bytes is still not
+                            # the originally authenticated inode.
+                            out = real_open(name, os.O_WRONLY|os.O_CREAT|os.O_EXCL, 0o600, dir_fd=directory)
+                            try:
+                                os.write(out, raw)
+                            finally:
+                                os.close(out)
+                        fd = real_open(name, flags, *args, **kw)
+                        opened.append(fd)
+                        return fd
+                    return real_open(name, flags, *args, **kw)
+                def read(fd, cap):
+                    reads.append((fd, cap))
+                    return real_read(fd, cap)
+                try:
+                    with mock.patch.object(boot, "mount_identity", side_effect=mount), \
+                         mock.patch.object(os, "open", side_effect=open_named), \
+                         mock.patch.object(os, "read", side_effect=read):
+                        with self.assertRaises(ValueError):
+                            boot.verify_marker(directory, marker.name, raw, expected)
+                    self.assertEqual(len(opened), 1 if case == "held-mount" else 2)
+                    self.assertEqual(reads, [] if case == "held-mount" else [(opened[0], len(raw)+1)])
+                    for fd in opened:
+                        with self.assertRaises(OSError):
+                            os.fstat(fd)
+                    self.assertEqual(marker.read_bytes(), raw)
+                    with self.assertRaises(FileExistsError):
+                        boot.consume(directory, record)
+                finally:
+                    os.close(directory)
+
+    def test_initial_acquisition_denial_and_reject_exception_close_owned_fds(self):
+        foreign = mock.Mock()
+        with self.assertRaisesRegex(ValueError, "authenticated one-use acquisition"):
+            acq.acquire(foreign, "/foreign", "/foreign")
+        self.assertEqual(foreign.mock_calls, [])
+        for case in ("unadmitted", "failed", "transport-poisoned", "already-started"):
+            with self.subTest(case=case):
+                f = self.synthetic_admission_fixture()
+                admission, args, context = self.mocked_admission(f)
+                fds = list(admission._dirs.values())
+                if case != "unadmitted":
+                    admission.authenticate(*args)
+                    if case == "failed":
+                        admission.failed = True
+                    elif case == "transport-poisoned":
+                        admission.transport.budget.failed = True
+                    else:
+                        admission.acquisition_started = True
+                with mock.patch.object(boot.Transport, "reject", side_effect=RuntimeError("synthetic accounting failure")), \
+                     mock.patch.object(acq, "PoolWriter") as pool, mock.patch.object(acq, "run_tool") as tool:
+                    with self.assertRaisesRegex(ValueError, "authenticated one-use acquisition"):
+                        acq.acquire(admission, f["policy"]["pool_dir"], f["policy"]["work_dir"])
+                    pool.assert_not_called()
+                    tool.assert_not_called()
+                self.assertTrue(admission.failed)
+                self.assertEqual(admission._dirs, {})
+                if case != "unadmitted":
+                    self.assertTrue(admission.transport.budget.failed)
+                    self.assertEqual((Path(f["policy"]["consumption_dir"])/"run-13-attempt-1").read_bytes(),
+                                     f["record_raw"])
+                else:
+                    self.assertIsNone(admission.transport)
+                    self.assertEqual(os.listdir(f["policy"]["consumption_dir"]), [])
+                self.assertEqual(context.wrap_socket.call_count, 0 if case == "unadmitted" else 10)
+                for fd in fds:
+                    with self.assertRaises(OSError):
+                        os.fstat(fd)
+
+    def test_authenticate_rejection_and_request_accounting_failure_close_fds(self):
+        for case in ("reject-throws", "accounting-throws"):
+            with self.subTest(case=case):
+                f = self.synthetic_admission_fixture()
+                admission, args, context = self.mocked_admission(f)
+                fds = list(admission._dirs.values())
+                original = boot.Transport.accounting
+                def accounting(transport):
+                    if transport.ledger:
+                        raise RuntimeError("synthetic accounting failure")
+                    return original(transport)
+                if case == "reject-throws":
+                    with mock.patch.object(boot, "run_job_scope", side_effect=ValueError("synthetic API denial")), \
+                         mock.patch.object(boot.Transport, "reject", side_effect=RuntimeError("synthetic reject failure")):
+                        with self.assertRaisesRegex(ValueError, "synthetic API denial"):
+                            admission.authenticate(*args)
+                    self.assertEqual(context.wrap_socket.call_count, 2)
+                else:
+                    with mock.patch.object(boot.Transport, "accounting", accounting):
+                        with self.assertRaisesRegex(RuntimeError, "synthetic accounting failure"):
+                            admission.authenticate(*args)
+                    self.assertEqual(context.wrap_socket.call_count, 1)
+                self.assertTrue(admission.failed)
+                self.assertTrue(admission.transport.budget.failed)
+                self.assertEqual(admission._dirs, {})
+                self.assertEqual(os.listdir(f["policy"]["consumption_dir"]), [])
+                for fd in fds:
+                    with self.assertRaises(OSError):
+                        os.fstat(fd)
+        # Even malformed diagnostic storage cannot postpone transport poison.
+        transport = object.__new__(boot.Transport)
+        transport.budget, transport.ledger = boot.Budget(), [{}]
+        with self.assertRaises(KeyError):
+            transport.reject()
+        self.assertTrue(transport.budget.failed)
+
+    def test_pool_close_and_admission_close_failures_keep_primary_and_close_all(self):
+        f = self.synthetic_admission_fixture()
+        admission, args, context = self.mocked_admission(f)
+        admission.authenticate(*args)
+        fds = list(admission._dirs.values())
+        real_close = os.close
+        closed = []
+        def close(fd):
+            real_close(fd)
+            if fd in fds:
+                closed.append(fd)
+                if fd == fds[0]:
+                    raise OSError("synthetic retained close failure")
+        pool = mock.Mock(expected=acq.expected_pool(admission.recipe))
+        pool.put.side_effect = ValueError("synthetic primary pool failure")
+        pool.close.side_effect = OSError("synthetic pool close failure")
+        with mock.patch.object(boot, "__file__", f["policy"]["bootstrap_path"]), \
+             mock.patch.object(acq, "__file__", f["fit"]["acquisition_path"]), \
+             mock.patch.object(acq.os, "fstatvfs", return_value=mock.Mock(
+                 f_frsize=4096, f_bavail=(4<<30)//4096, f_favail=50000)), \
+             mock.patch.object(acq, "recheck_loaded", return_value={}), \
+             mock.patch.object(acq, "PoolWriter", return_value=pool), \
+             mock.patch.object(boot.Transport, "reject", side_effect=RuntimeError("synthetic reject failure")), \
+             mock.patch.object(os, "close", side_effect=close):
+            with self.assertRaisesRegex(ValueError, "synthetic primary pool failure"):
+                acq.acquire(admission, f["policy"]["pool_dir"], f["policy"]["work_dir"])
+        pool.close.assert_called_once()
+        self.assertEqual(closed, fds)
+        self.assertEqual(admission._dirs, {})
+        self.assertTrue(admission.failed)
+        self.assertTrue(admission.transport.budget.failed)
+        self.assertEqual(context.wrap_socket.call_count, 10)
+        for fd in fds:
+            with self.assertRaises(OSError):
+                os.fstat(fd)
+        self.assertEqual((Path(f["policy"]["consumption_dir"])/"run-13-attempt-1").read_bytes(), f["record_raw"])
 
 
 if __name__ == "__main__":

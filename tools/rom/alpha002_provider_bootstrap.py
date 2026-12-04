@@ -440,10 +440,11 @@ class Transport:
                 sha(canonical(self.ledger)))
 
     def reject(self):
+        # Poison before any fallible ledger inspection or serialization.
+        self.budget.failed = True
         # One terminal denial, no caller strings, exception text or credentials.
         if not self.ledger or self.ledger[-1]["status"] == "complete":
             self.ledger.append({"status": "denied", "received": 0})
-        self.budget.failed = True
         self._snapshot = self.accounting()
 
     def request(self, kind, host, path, cap, phase, token=None, body=None, media=None):
@@ -451,6 +452,7 @@ class Transport:
         before, reserved, at = 0, False, None
         started = time.monotonic_ns()
         outcome, result_pin = "failed", None
+        failure = None
         try:
             need(self.accounting() == self._snapshot and self.budget.active is None,
                  "unchanged transport accounting")
@@ -509,19 +511,27 @@ class Transport:
             result_pin = identity(value)
             outcome = "complete"
             return value, fields
-        except BaseException:
+        except BaseException as exc:
             self.budget.failed = True
+            failure = exc
             raise
         finally:
             self.budget.active = None
-            if reserved:
-                self.ledger.append({"kind": kind, "operation": at,
-                    "start_ns": started, "end_ns": time.monotonic_ns(),
-                    "received": self.budget.used[kind]-before, "status": outcome,
-                    "response": result_pin})
-            else:
-                self.ledger.append({"status": "failed", "received": 0})
-            self._snapshot = self.accounting()
+            try:
+                if reserved:
+                    self.ledger.append({"kind": kind, "operation": at,
+                        "start_ns": started, "end_ns": time.monotonic_ns(),
+                        "received": self.budget.used[kind]-before, "status": outcome,
+                        "response": result_pin})
+                else:
+                    self.ledger.append({"status": "failed", "received": 0})
+                self._snapshot = self.accounting()
+            except BaseException:
+                self.budget.failed = True
+                if failure is None:
+                    raise
+                if hasattr(failure, "add_note"):
+                    failure.add_note("transport accounting incomplete")
 
 
 def epoch(value):
@@ -743,6 +753,47 @@ def service_directory(path, expected):
         os.close(fd)
 
 
+def marker_stat(st):
+    return (st.st_dev, st.st_ino, st.st_uid, st.st_gid, st.st_mode, st.st_nlink,
+            st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def marker_identity(fd, parent, size):
+    st = os.fstat(fd)
+    mount = mount_identity(fd)
+    need(stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid() and
+         stat.S_IMODE(st.st_mode) == 0o600 and st.st_nlink == 1 and
+         st.st_dev == parent[0] and mount == parent[-1] and st.st_size == size,
+         "consumption marker identity/device/mount")
+    return marker_stat(st)+(mount,)
+
+
+def verify_marker(directory, name, raw, expected):
+    """Read and re-open the exact name while the original read FD is held.
+
+    The second nofollow open, not just stat, detects a named mount change.
+    These bounded checks do not establish atomicity or independent durability.
+    """
+    need(type(raw) is bytes and 0 < len(raw) <= 16384, "bounded consumption marker")
+    parent = service_identity(directory)
+    flags = os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC
+    fd = os.open(name, flags, dir_fd=directory)
+    try:
+        need(marker_identity(fd, parent, len(raw)) == expected, "consumed marker identity")
+        need(os.read(fd, len(raw)+1) == raw, "consumed marker bytes")
+        need(marker_identity(fd, parent, len(raw)) == expected, "consumed marker changed during read")
+        named = os.open(name, flags, dir_fd=directory)
+        try:
+            need(marker_identity(named, parent, len(raw)) == expected and
+                 marker_stat(os.stat(name, dir_fd=directory, follow_symlinks=False)) == expected[:-1] and
+                 marker_identity(fd, parent, len(raw)) == expected and
+                 service_identity(directory) == parent, "consumed marker named identity after read")
+        finally:
+            os.close(named)
+    finally:
+        os.close(fd)
+
+
 def consume(directory, record):
     """Local persistent service-owned one-use marker; never remove on failure.
 
@@ -751,23 +802,36 @@ def consume(directory, record):
     need(integer(directory, 0), "retained consumption descriptor")
     fd = os.dup(directory)
     try:
+        parent = service_identity(fd)
         name = "run-"+str(record["run_id"])+"-attempt-1"
+        raw = canonical(record)
+        need(0 < len(raw) <= 16384, "bounded consumption marker")
         out = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW |
-                      os.O_CLOEXEC, 0o600, dir_fd=fd)
-        with os.fdopen(out, "wb") as stream:
-            raw = canonical(record)
-            need(stream.write(raw) == len(raw), "consumption write")
-            stream.flush()
-            os.fsync(stream.fileno())
-            st = os.fstat(stream.fileno())
-            marker = (st.st_dev, st.st_ino, st.st_size, st.st_ctime_ns)
-            named = os.stat(name, dir_fd=fd, follow_symlinks=False)
-            need(marker == (named.st_dev, named.st_ino, named.st_size, named.st_ctime_ns) and
-                 stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == os.geteuid() and
-                 stat.S_IMODE(st.st_mode) == 0o600 and st.st_size == len(raw),
-                 "consumption marker identity")
-        os.fsync(fd)
-        return marker
+                      os.O_NONBLOCK | os.O_CLOEXEC, 0o600, dir_fd=fd)
+        directory_sync_attempted = False
+        try:
+            marker_identity(out, parent, 0)
+            need(os.write(out, raw) == len(raw), "consumption write")
+            os.fsync(out)
+            marker = marker_identity(out, parent, len(raw))
+            directory_sync_attempted = True
+            os.fsync(fd)
+            verify_marker(fd, name, raw, marker)
+            need(marker_identity(out, parent, len(raw)) == marker and
+                 service_identity(fd) == parent, "created consumption marker identity")
+            return marker
+        except BaseException as exc:
+            # Preserve even a partially written marker. Attempt directory
+            # persistence if not yet attempted; do not retry a failed sync.
+            if not directory_sync_attempted:
+                try:
+                    os.fsync(fd)
+                except BaseException:
+                    if hasattr(exc, "add_note"):
+                        exc.add_note("consumption directory sync incomplete")
+            raise
+        finally:
+            os.close(out)
     finally:
         os.close(fd)
 
@@ -857,6 +921,29 @@ BUILD_REQUIRED = {"/usr/include/pango-1.0/pango/pangocairo.h",
                   *("/usr/lib/x86_64-linux-gnu/pkgconfig/"+n+".pc" for n in ("pangocairo", "pangoft2", "fontconfig"))}
 
 
+def elf_declaration(info):
+    """Representable metadata of unchanged dependency_closure.elf, not ELF proof."""
+    keys(info, ("kind", "interp", "needed", "soname", "rpath", "runpath", "dynamic"), "declared ELF shape")
+    need(type(info["kind"]) is int and info["kind"] in (1, 2, 3) and
+         type(info["dynamic"]) is bool and type(info["needed"]) is list and
+         len(info["needed"]) <= 256 and
+         all(type(v) is str and "/" not in v and member_path(v) == v for v in info["needed"]) and
+         len(set(info["needed"])) == len(info["needed"]), "declared ELF fields")
+    for k in ("soname", "rpath", "runpath"):
+        value = info[k]
+        need(value is None or type(value) is str and 1 <= len(value) <= 4096 and
+             all(32 <= ord(c) <= 126 for c in value), "declared ELF string")
+    interp = info["interp"]
+    if interp is not None:
+        need(type(interp) is str and 1 <= len(interp) <= 511 and
+             member_absolute(interp) == interp, "declared ELF interpreter")
+    if not info["dynamic"]:
+        need(not info["needed"] and all(info[k] is None for k in ("soname", "rpath", "runpath")),
+             "declared non-dynamic ELF metadata")
+    if info["kind"] == 1:
+        need(not info["dynamic"] and interp is None, "declared relocatable ELF metadata")
+
+
 def graph_declaration(graph, inventory, roots, tick):
     keys(graph, ("roots", "nodes"), "dependency graph declaration")
     need(type(graph["roots"]) is list and type(graph["nodes"]) is dict and
@@ -871,13 +958,7 @@ def graph_declaration(graph, inventory, roots, tick):
         keys(node, ("elf", "needed", "extra"), "declared graph node")
         info = node["elf"]
         if info is not None:
-            keys(info, ("kind", "interp", "needed", "soname", "rpath", "runpath", "dynamic"), "declared ELF shape")
-            need(info["kind"] in (1, 2, 3) and type(info["kind"]) is int and type(info["dynamic"]) is bool and
-                 type(info["needed"]) is list and len(info["needed"]) <= 4096 and
-                 len(set(info["needed"])) == len(info["needed"]) and
-                 all("/" not in v and member_path(v) == v for v in info["needed"]) and
-                 all(info[k] is None or type(info[k]) is str and 0 < len(info[k]) <= 4096
-                     for k in ("interp", "soname", "rpath", "runpath")), "declared ELF fields")
+            elf_declaration(info)
         need(type(node["needed"]) is dict and type(node["extra"]) is list and
              len(node["extra"]) <= 4096 and len(set(node["extra"])) == len(node["extra"]) and
              set(node["needed"]) == set(info["needed"] if info else []), "declared dependencies")
@@ -958,6 +1039,44 @@ def request_schedule(record, policy, recipe, bounds):
         sums[row["kind"]] += bound["wire"]
     need(all(sums[k] < CAPS[k] for k in sums), "aggregate response envelope ceiling")
     return tuple(rows)
+
+
+def checkout_declaration(paths, objects, files, tick):
+    """Consumer expanded checkout bounds; count each path, not unique objects."""
+    need(type(paths) is dict and 0 < len(paths) <= 24000, "declared checkout paths")
+    directories, total = set(), 0
+    for path, entry in paths.items():
+        tick()
+        member_path(path)
+        need(all(p.lower() != ".git" for p in path.split("/")), "reserved repository path")
+        need(type(entry) is list and len(entry) == 2 and entry[0] in ("100644", "100755") and
+             objects[entry[1]]["type"] == "blob" and ident(files["repo/"+path]) == ident(objects[entry[1]])
+             and files["repo/"+path]["mode"] == (0o555 if entry[0] == "100755" else 0o444),
+             "declared repository path pin")
+        total += objects[entry[1]]["bytes"]
+        need(total <= 1<<30, "expanded checkout byte ceiling")
+        bits = path.split("/")
+        for i in range(1, len(bits)):
+            tick()
+            parent = "/".join(bits[:i])
+            need(parent not in paths, "checkout file/directory conflict")
+            directories.add(parent)
+            need(len(paths)+len(directories) <= 24000, "expanded checkout entry ceiling")
+    return directories, total
+
+
+def provider_paths(policy, fit):
+    # The acquisition source location is an exact independently pinned
+    # feasibility field, not a discovered sibling or a path from an import.
+    need("acquisition_path" in fit, "independent acquisition source path required")
+    paths = {"alpha002_provider_bootstrap.py": policy["bootstrap_path"],
+             "alpha002_provider_acquisition.py": fit["acquisition_path"]}
+    for name, path in paths.items():
+        need(member_absolute(path).rsplit("/", 1)[-1] == name and
+             path in policy["host_files"], "independent provider source path")
+        declared_pin(policy["host_files"][path], MIB, True)
+    need(len(set(paths.values())) == 2, "distinct provider source paths")
+    return paths
 
 
 def declaration_preflight(record, policy, recipe, manifest, fit, tick):
@@ -1049,6 +1168,11 @@ def declaration_preflight(record, policy, recipe, manifest, fit, tick):
                 raise ValueError("unapproved input origin")
         need(total <= (1<<30 if group == "runtime" else 512*MIB), "source byte ceiling")
     need(all(members.values()), "unused package declaration")
+    for name, rec in packages.items():
+        tick()
+        license_name = policy["ubuntu"][name]["license_member"]
+        need(license_name not in members[name] or members[name][license_name] == rec["license"],
+             "package license/member alias pin")
     runtime, host, build = (recipe[k] for k in ("runtime", "host", "build"))
     roles = manifest["worker_roles"]
     keys(roles, ROLE_KEYS, "worker roles")
@@ -1124,22 +1248,18 @@ def declaration_preflight(record, policy, recipe, manifest, fit, tick):
     paths = fit["paths"]
     need(type(paths) is dict and 0 < len(paths) <= 24000 and set(REQUIRED_SOURCE) <= set(paths),
          "independently reviewed path declaration required")
-    for path, entry in paths.items():
-        tick()
-        member_path(path)
-        need(all(p.lower() != ".git" for p in path.split("/")), "reserved repository path")
-        need(type(entry) is list and len(entry) == 2 and entry[0] in ("100644", "100755") and
-             objects[entry[1]]["type"] == "blob" and ident(files["repo/"+path]) == ident(objects[entry[1]])
-             and files["repo/"+path]["mode"] == (0o555 if entry[0] == "100755" else 0o444),
-             "declared repository path pin")
+    checkout_declaration(paths, objects, files, tick)
     need(paths[WORKFLOW] == ["100644", WORKFLOW_BLOB], "exact workflow declaration")
     ancestor = fit["ancestor_paths"]
     need(type(ancestor) is dict and set(ancestor) == set(REQUIRED_SOURCE) and
          all(paths[k][0] == "100644" and ancestor[k] == paths[k] for k in REQUIRED_SOURCE),
          "reviewed ancestor path declarations")
-    # Actual reachability and ancestor bytes still must be checked later.
-    need(ident(objects[paths["tools/rom/alpha002_provider_bootstrap.py"][1]]) ==
-         policy["host_files"][policy["bootstrap_path"]], "provider bootstrap declaration")
+    # startup verified actual independently pinned host bytes. Bind BOTH
+    # selected host source pins to the checkout and required ancestor entries
+    # before any API request. Actual Git reachability remains a later check.
+    for name, installed in provider_paths(policy, fit).items():
+        need(ident(objects[paths["tools/rom/"+name][1]]) == policy["host_files"][installed],
+             "provider "+("bootstrap" if name == "alpha002_provider_bootstrap.py" else "acquisition")+" declaration")
     loose = {"repo/.git/objects/"+oid[:2]+"/"+oid[2:] for oid in objects}
     need(all(files[p]["mode"] == 0o444 for p in loose), "declared loose object mode")
     for name, data in (("repo/.git/HEAD", (repo["checkout"]+"\n").encode("ascii")),
@@ -1256,7 +1376,7 @@ def config_declarations(recipe, manifest, fit, env_raw, tick):
 
 def feasibility(record, policy, recipe, manifest, fit, tick, local_bytes, env_raw):
     keys(fit, ("kind", "scope", "paths", "ancestor_paths", "configs", "responses",
-               "allocation", "peaks"), "feasibility declaration")
+               "allocation", "peaks", "acquisition_path"), "feasibility declaration")
     need(fit["kind"] == "alpha002-independent-feasibility-v1" and canonical(fit["scope"]) ==
          canonical({"record_sha256": sha(canonical(record)), "policy_sha256": record["bootstrap_sha256"],
                     "recipe_sha256": record["recipe_sha256"], "manifest_sha256": record["runtime_manifest_sha256"]}),
@@ -1302,14 +1422,19 @@ def feasibility(record, policy, recipe, manifest, fit, tick, local_bytes, env_ra
     return schedule
 
 
-def service_identity(fd):
-    st = os.fstat(fd)
+def mount_identity(fd):
     with open("/proc/self/fdinfo/"+str(fd), "rb") as stream:
         raw = stream.read(4097)
     rows = re.findall(rb"(?m)^mnt_id:\s*([0-9]+)$", raw)
-    need(len(raw) <= 4096 and len(rows) == 1 and stat.S_ISDIR(st.st_mode) and
-         st.st_uid == os.geteuid() and stat.S_IMODE(st.st_mode) == 0o700, "service directory identity")
-    return (st.st_dev, st.st_ino, st.st_uid, st.st_mode, int(rows[0]))
+    need(len(raw) <= 4096 and len(rows) == 1, "service mount identity")
+    return int(rows[0])
+
+
+def service_identity(fd):
+    st = os.fstat(fd)
+    need(stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid() and
+         stat.S_IMODE(st.st_mode) == 0o700, "service directory identity")
+    return (st.st_dev, st.st_ino, st.st_uid, st.st_mode, mount_identity(fd))
 
 
 def clock_identity(deadline):
@@ -1407,6 +1532,21 @@ class Admission:
                     exc.add_note("admission descriptor close incomplete")
             raise
 
+    def poison(self, primary):
+        """Monotone failure flags precede fallible diagnostic accounting."""
+        self.failed = True
+        try:
+            # Prefer the originally bound transport/budget if present.
+            transport = getattr(self, "_transport", self.transport)
+            if hasattr(self, "_budget"):
+                self._budget.failed = True
+            if transport is not None:
+                transport.budget.failed = True
+                transport.reject()
+        except BaseException:
+            if hasattr(primary, "add_note"):
+                primary.add_note("admission rejection accounting incomplete")
+
     def close(self):
         error = None
         for fd in tuple(self._dirs.values()):
@@ -1416,9 +1556,7 @@ class Admission:
                 error = error or exc
         self._dirs.clear()
         if error is not None:
-            self.failed = True
-            if self.transport is not None:
-                self.transport.reject()
+            self.poison(error)
             raise error
 
     def directory_fd(self, key):
@@ -1465,17 +1603,10 @@ class Admission:
                  self.state_raw == self._state_raw and canonical(self.approved) == self._approved_raw and
                  canonical({k: identity(v) for k, v in self.api_evidence.items()}) == self._api_pins,
                  "unchanged consumed admission state")
-            fd = os.open("run-"+str(self.record["run_id"])+"-attempt-1",
-                         os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,
-                         dir_fd=self.directory_fd("consumption_dir"))
-            try:
-                st = os.fstat(fd)
-                need(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == os.geteuid() and
-                     stat.S_IMODE(st.st_mode) == 0o600 and
-                     (st.st_dev, st.st_ino, st.st_size, st.st_ctime_ns) == self._marker and
-                     os.read(fd, 16385) == self._raw[1], "consumed marker identity")
-            finally:
-                os.close(fd)
+            directory = self.directory_fd("consumption_dir")
+            verify_marker(directory, "run-"+str(self.record["run_id"])+"-attempt-1",
+                          self._raw[1], self._marker)
+            need(self.directory_fd("consumption_dir") == directory, "retained consumption directory")
         self.deadline.remaining(phase)
 
     def authenticate(self, record_raw, token, consumption_dir, recipe_raw, manifest_raw,
@@ -1587,12 +1718,12 @@ class Admission:
             self._approved_raw = canonical(approved)
             self._api_pins = canonical({k: identity(v) for k, v in observations.items()})
         except BaseException as exc:
-            self.failed = True
-            if self.transport is not None:
-                self.transport.reject()
             try:
-                self.close()
-            except BaseException:
-                if hasattr(exc, "add_note"):
-                    exc.add_note("admission descriptor close incomplete")
+                self.poison(exc)
+            finally:
+                try:
+                    self.close()
+                except BaseException:
+                    if hasattr(exc, "add_note"):
+                        exc.add_note("admission descriptor close incomplete")
             raise

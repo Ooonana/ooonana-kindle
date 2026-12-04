@@ -1414,13 +1414,17 @@ def acquire(admission, pool_path, work):
     proofs still require their separately authorized producers. Pool is not
     handed to staging; it is incomplete until those exact pins are supplied.
     """
-    boot.need(type(admission) is boot.Admission and admission.record is not None and
-              not admission.failed and not admission.transport.budget.failed and
-              not getattr(admission, "acquisition_started", False), "authenticated one-use acquisition")
-    admission.acquisition_started = True
-    fd = None
+    # Reject foreign objects without reading attributes or closing their FDs.
+    boot.need(type(admission) is boot.Admission, "authenticated one-use acquisition")
     pool = None
+    primary = None
     try:
+        # From here the actual Admission's retained FDs are our lifetime
+        # responsibility, even if eligibility is already denied.
+        boot.need(admission.record is not None and not admission.failed and
+                  admission.transport is not None and not admission.transport.budget.failed and
+                  not admission.acquisition_started, "authenticated one-use acquisition")
+        admission.acquisition_started = True
         admission.check_binding("transfer")
         boot.need(str(work) == admission.policy["work_dir"] and
                   str(pool_path) == admission.policy["pool_dir"], "exact admitted acquisition destinations")
@@ -1435,13 +1439,15 @@ def acquire(admission, pool_path, work):
         # Both installed provider source identities must already match the
         # independently reviewed path/object declarations before acquisition.
         # Actual Git ancestry/byte equality is still verified by verify_git.
-        for module in (boot, sys.modules[__name__]):
-            name = "tools/rom/"+Path(module.__file__).name
-            oid = admission._fit["paths"][name][1]
+        paths = boot.provider_paths(admission.policy, admission._fit)
+        for module, name in ((boot, "alpha002_provider_bootstrap.py"),
+                             (sys.modules[__name__], "alpha002_provider_acquisition.py")):
+            oid = admission._fit["paths"]["tools/rom/"+name][1]
             installed = str(Path(module.__file__).resolve())
-            boot.need(ident(admission.recipe["repository"]["objects"][oid]) ==
-                      admission.policy["host_files"][installed],
+            expected = ident(admission.recipe["repository"]["objects"][oid])
+            boot.need(installed == paths[name] and expected == admission.policy["host_files"][installed],
                       "preflight installed provider source declaration")
+            boot.trusted_bytes(installed, expected, MIB)
         startup_files = recheck_loaded(admission)
         admission.acquisition_evidence = {}
         pool = PoolWriter(pool_path, admission.recipe, admission.deadline,
@@ -1485,18 +1491,27 @@ def acquire(admission, pool_path, work):
                 "setup_mono_ns": admission.deadline.setup_mono_ns,
                 "start_ns": admission.deadline.origin_ns,
                 "deadline_ns": admission.deadline.end_ns, "production_authorized": False}
-    except BaseException:
-        admission.failed = True
-        admission.transport.reject()
+    except BaseException as exc:
+        primary = exc
+        admission.poison(exc)
         raise
     finally:
         try:
+            if pool is not None:
+                pool.close()
+        except BaseException as exc:
+            if primary is None:
+                primary = exc
+                admission.poison(exc)
+                raise
+            admission.poison(primary)
+            if hasattr(primary, "add_note"):
+                primary.add_note("pool descriptor close incomplete")
+        finally:
             try:
-                if pool is not None:
-                    pool.close()
-            finally:
                 admission.close()
-        except BaseException:
-            admission.failed = True
-            admission.transport.reject()
-            raise
+            except BaseException:
+                if primary is None:
+                    raise
+                if hasattr(primary, "add_note"):
+                    primary.add_note("admission descriptor close incomplete")

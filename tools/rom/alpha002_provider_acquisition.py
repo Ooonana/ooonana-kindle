@@ -91,11 +91,14 @@ class PoolWriter:
     Enclosing independently enforced quota includes all temporary copies,
     filesystem-rounded storage, inodes and the acquisition service itself.
     """
-    def __init__(self, path, recipe, deadline):
+    def __init__(self, path, recipe, deadline, *, fd, guard):
         self.path = Path(path)
-        self.fd = boot.private_directory(self.path)
+        self.fd = os.dup(fd)
+        self.guard = guard
         try:
-            boot.need(not os.listdir(self.fd), "new empty input pool required")
+            self.guard("transfer")
+            with os.scandir(self.fd) as entries:
+                boot.need(next(entries, None) is None, "new empty input pool required")
             self.expected = expected_pool(recipe)
             self.deadline = deadline
             self.written = set()
@@ -104,6 +107,7 @@ class PoolWriter:
             raise
 
     def put(self, raw, rec):
+        self.guard("transfer")
         self.deadline.remaining("transfer")
         boot.pin(raw, rec)
         digest = rec["sha256"]
@@ -134,6 +138,7 @@ class PoolWriter:
         self.deadline.remaining("transfer")
 
     def missing(self):
+        self.guard("transfer")
         boot.need(set(os.listdir(self.fd)) == self.written, "unexpected pool entry")
         return sorted(set(self.expected)-self.written)
 
@@ -733,13 +738,22 @@ def run_tool(admission, role, argv, input_bytes, output_cap, work, extra_fds=(),
               all(type(x) is str and 0 < len(x) <= 4096 and "\0" not in x for x in argv) and
               type(input_bytes) is bytes and len(input_bytes) <= 256*MIB and
               boot.integer(output_cap, 1, MAX_OBJECT_BYTES+4*MIB), "bounded tool input")
+    admission.check_binding("transfer")
     filesystem_cap = tool_file_limit(admission, role, argv, input_bytes, output_cap,
                                      file_cap, extra_fds, allow_failure, work=work,
                                      git_work=git_work, git_store=git_store)
     # Only internally validated bindings extend child inheritance. No caller
     # can add arbitrary FDs to a store operation; no pathname fallback.
-    child_work = git_work.fd_path if git_work is not None else work
-    binding_fds = (() if git_work is None else (git_work.fd,)) + (
+    # The non-Git operations also borrow the admitted retained work FD.
+    # No live pathname fallback; the child inherits only the scoped work FD.
+    if git_work is None:
+        boot.need(str(work) == admission.policy["work_dir"], "exact admitted tool work scope")
+        work_fd = admission.directory_fd("work_dir")
+        child_work = "/proc/self/fd/"+str(work_fd)
+    else:
+        work_fd = git_work.fd
+        child_work = git_work.fd_path
+    binding_fds = (work_fd,) + (
         () if git_store is None else (git_store.fd,))
     deadline = admission.deadline
     deadline.remaining("transfer")
@@ -766,6 +780,7 @@ def run_tool(admission, role, argv, input_bytes, output_cap, work, extra_fds=(),
                 resource.setrlimit(resource.RLIMIT_CPU, (45, 55))
                 resource.setrlimit(resource.RLIMIT_FSIZE, (filesystem_cap, filesystem_cap))
                 resource.setrlimit(resource.RLIMIT_NOFILE, (1024, 1024))
+            admission.check_binding("transfer")
             if git_store is not None:
                 git_store.authorize(admission, work, git_work, argv, "index-pack" in argv)
             elif git_work is not None:
@@ -991,6 +1006,7 @@ def parse_object_batch(raw, objects, put, loose_check=None):
 
 
 def verify_git(admission, pool, work, *, work_fd=None):
+    admission.check_binding("transfer")
     binding = GitWork(admission, work, work_fd)
     repo = admission.recipe["repository"]
     total = object_inventory(repo)
@@ -1271,6 +1287,7 @@ def verified_signature(status, fingerprint):
 
 
 def verify_ubuntu(admission, pool, work, name):
+    admission.check_binding("transfer")
     recipe = admission.recipe
     package = recipe["packages"][name]
     external = admission.policy["ubuntu"][name]
@@ -1300,7 +1317,9 @@ def verify_ubuntu(admission, pool, work, name):
     try:
         pool.put(keyraw, keypin)
         signed = get(root+"InRelease", package["release"])
-        with tempfile.TemporaryDirectory(prefix="alpha002-gpg-", dir=work) as home:
+        admission.check_binding("transfer")
+        with tempfile.TemporaryDirectory(prefix="alpha002-gpg-",
+                dir="/proc/self/fd/"+str(admission.directory_fd("work_dir"))) as home:
             _, clear, status = run_tool(admission, "gpgv",
                 ["--homedir", home, "--keyring", "/proc/self/fd/"+str(keyfd),
                  "--status-fd", "2", "--output", "-", "-"], signed, MIB, work,
@@ -1379,6 +1398,7 @@ def collect_runner(admission, pool):
                       runner.setdefault(locator, expected) == expected and
                       admission.policy["host_files"].get(locator) == expected,
                       "independently pinned actual runner file")
+            admission.check_binding("transfer")
             pool.put(boot.trusted_bytes(locator, expected), expected)
     old = boot.canonical({"kind": "alpha002-runner-file-evidence",
                           "image": recipe["runner_image"], "files": runner})
@@ -1394,35 +1414,44 @@ def acquire(admission, pool_path, work):
     proofs still require their separately authorized producers. Pool is not
     handed to staging; it is incomplete until those exact pins are supplied.
     """
-    boot.need(type(admission) is boot.Admission and admission.record is not None and
-              not admission.failed and not admission.transport.budget.failed and
-              not getattr(admission, "acquisition_started", False), "authenticated one-use acquisition")
-    admission.acquisition_started = True
-    fd = None
+    # Reject foreign objects without reading attributes or closing their FDs.
+    boot.need(type(admission) is boot.Admission, "authenticated one-use acquisition")
     pool = None
+    primary = None
     try:
-        boot.need(boot.sha(boot.canonical(admission.record)) == admission.admitted_scope_sha256 and
-                  boot.canonical(admission.recipe) == admission.recipe_raw and
-                  boot.canonical(admission.manifest) == admission.manifest_raw,
-                  "unchanged authenticated acquisition scope")
-        fd = boot.service_directory(work, admission.policy["work_dir"])
-        pfd = boot.service_directory(pool_path, admission.policy["pool_dir"])
-        try:
-            boot.need(os.fstat(fd).st_dev == os.fstat(pfd).st_dev, "single accounted filesystem")
-            boot.need((os.fstat(fd).st_dev, os.fstat(fd).st_ino) !=
-                      (os.fstat(pfd).st_dev, os.fstat(pfd).st_ino), "aliased work/pool identity")
-        finally:
-            os.close(pfd)
+        # From here the actual Admission's retained FDs are our lifetime
+        # responsibility, even if eligibility is already denied.
+        boot.need(admission.record is not None and not admission.failed and
+                  admission.transport is not None and not admission.transport.budget.failed and
+                  not admission.acquisition_started, "authenticated one-use acquisition")
+        admission.acquisition_started = True
+        admission.check_binding("transfer")
+        boot.need(str(work) == admission.policy["work_dir"] and
+                  str(pool_path) == admission.policy["pool_dir"], "exact admitted acquisition destinations")
+        # Admission owns all three descriptors. The pool duplicates its own
+        # descriptor; GitWork borrows the retained work descriptor.
+        fd = admission.directory_fd("work_dir")
+        pfd = admission.directory_fd("pool_dir")
         v = os.fstatvfs(fd)
-        boot.need(v.f_bavail*v.f_frsize >= 4<<30 and v.f_favail >= 50000,
-                  "initial storage/inode floor")
-        boot.need(Path(work).resolve() != Path(pool_path).resolve() and
-                  Path(work).resolve() not in Path(pool_path).resolve().parents and
-                  Path(pool_path).resolve() not in Path(work).resolve().parents,
-                  "separate private work and pool")
+        boot.need(v.f_frsize == admission._fit["peaks"]["block_bytes"] and
+                  v.f_bavail*v.f_frsize >= 4<<30 and v.f_favail >= 50000,
+                  "initial storage/inode floor and admitted block size")
+        # Both installed provider source identities must already match the
+        # independently reviewed path/object declarations before acquisition.
+        # Actual Git ancestry/byte equality is still verified by verify_git.
+        paths = boot.provider_paths(admission.policy, admission._fit)
+        for module, name in ((boot, "alpha002_provider_bootstrap.py"),
+                             (sys.modules[__name__], "alpha002_provider_acquisition.py")):
+            oid = admission._fit["paths"]["tools/rom/"+name][1]
+            installed = str(Path(module.__file__).resolve())
+            expected = ident(admission.recipe["repository"]["objects"][oid])
+            boot.need(installed == paths[name] and expected == admission.policy["host_files"][installed],
+                      "preflight installed provider source declaration")
+            boot.trusted_bytes(installed, expected, MIB)
         startup_files = recheck_loaded(admission)
         admission.acquisition_evidence = {}
-        pool = PoolWriter(pool_path, admission.recipe, admission.deadline)
+        pool = PoolWriter(pool_path, admission.recipe, admission.deadline,
+                          fd=pfd, guard=admission.check_binding)
         manifest = admission.manifest
         boot.need(len(pool.expected)+len(manifest["files"])+len(manifest["directories"])+4
                   <= MAX_ENTRIES and
@@ -1434,15 +1463,18 @@ def acquire(admission, pool_path, work):
             boot.need(rec["origin"] == "reviewed-config" and rec["locator"] == path and
                       rec["package"] is None, "approved config input")
             pool.put(raw, ident(rec))
-        git = verify_git(admission, pool, work, work_fd=fd)
         boot.need(set(admission.recipe["packages"]) == set(admission.policy["ubuntu"]) and
                   len(admission.recipe["packages"]) <= 128, "exact Ubuntu selection")
+        git = verify_git(admission, pool, work, work_fd=fd)
         packages = {name: verify_ubuntu(admission, pool, work, name)
                     for name in sorted(admission.recipe["packages"])}
         runner = collect_runner(admission, pool)
         missing = pool.missing()
         loaded = recheck_loaded(admission)
+        admission.check_binding("transfer")
         budget = admission.transport.budget
+        boot.need(budget.requests == len(admission.transport.schedule) and
+                  budget.api_requests == 10, "complete exact request schedule")
         return {"kind": "private-acquisition-evidence-not-runtime-authority",
                 "scope_sha256": boot.sha(boot.canonical(admission.record)),
                 "recipe_sha256": boot.sha(admission.recipe_raw),
@@ -1459,19 +1491,27 @@ def acquire(admission, pool_path, work):
                 "setup_mono_ns": admission.deadline.setup_mono_ns,
                 "start_ns": admission.deadline.origin_ns,
                 "deadline_ns": admission.deadline.end_ns, "production_authorized": False}
-    except BaseException:
-        admission.failed = True
-        admission.transport.budget.failed = True
+    except BaseException as exc:
+        primary = exc
+        admission.poison(exc)
         raise
     finally:
         try:
+            if pool is not None:
+                pool.close()
+        except BaseException as exc:
+            if primary is None:
+                primary = exc
+                admission.poison(exc)
+                raise
+            admission.poison(primary)
+            if hasattr(primary, "add_note"):
+                primary.add_note("pool descriptor close incomplete")
+        finally:
             try:
-                if pool is not None:
-                    pool.close()
-            finally:
-                if fd is not None:
-                    os.close(fd)
-        except BaseException:
-            admission.failed = True
-            admission.transport.budget.failed = True
-            raise
+                admission.close()
+            except BaseException:
+                if primary is None:
+                    raise
+                if hasattr(primary, "add_note"):
+                    primary.add_note("admission descriptor close incomplete")

@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
+# SPDX-License-Identifier: Apache-2.0
+name: Alpha002 static reference-derived build (inactive)
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        type: string
+        required: true
+        description: 'Exact independently reviewed main checkout'
+      confirm_free_quota:
+        type: boolean
+        default: false
+      stage:
+        type: choice
+        options: [preview, control, alpha-002]
+        default: preview
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: alpha002-static
+  cancel-in-progress: false
+jobs:
+  static:
+    name: Static Alpha002 ${{ inputs.stage }}
+    # Hard deny until independent platform admission and host isolation exist.
+    # Repo variables are necessary, never sufficient authority.
+    if: github.event_name == 'workflow_dispatch' && github.run_attempt == '1' && github.repository_id == '1473245948' && github.actor_id == '155229451' && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main' && inputs.confirm_free_quota && vars.CLOUD_BUILD_FREE_QUOTA_CONFIRMED == 'true' && vars.ALPHA002_STATIC_BUILD_AUTHORIZED == 'true' && vars.ALPHA002_STATIC_APPROVED_SHA == inputs.expected_sha && github.sha == inputs.expected_sha && vars.ALPHA002_STATIC_APPROVED_STAGE == inputs.stage && (inputs.stage == 'preview' || inputs.stage == 'control' || inputs.stage == 'alpha-002') && false
+    runs-on: ubuntu-24.04
+    environment: alpha002-static
+    timeout-minutes: ${{ inputs.stage == 'preview' && 6 || inputs.stage == 'control' && 12 || 18 }}
+    steps:
+      - name: Confirm exact reviewed checkout
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Run static stage
+        # No credential-bearing environment, provisioning or upload.
+        # The source entrypoint independently denies until the live bridge exists.
+        run: env -i PATH=/usr/bin:/bin LC_ALL=C TZ=UTC /usr/bin/python3 -I -B tools/cloud/alpha002-static.py

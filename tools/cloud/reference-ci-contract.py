@@ -47,7 +47,7 @@ def legacy_fixture(source):
 def launcher_calls():
     # Scan all tracked Python sources; docstrings/import paths are not CLI calls.
     expected={"boot/build_entry.py":True,"tools/cloud/reference-repack.py":True,
-              "boot/handoff/tests/run_client_test.py":False}
+              "boot/handoff/tests/run_client_test.py":False,"tools/cloud/alpha002-static.py":True}
     actual={}
     for path in subprocess.check_output(["git","ls-files","*.py"],cwd=ROOT,text=True).splitlines():
         source=(ROOT/path).read_text()

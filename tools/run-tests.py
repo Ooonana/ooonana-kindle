@@ -71,6 +71,7 @@ TESTS = [
     ('alpha002-boundary-synthetic', 'python', ['tools/rom/test_alpha002_boundary.py'], True),
     ('alpha002-provision-synthetic', 'python', ['tools/rom/test_alpha002_provision.py'], True),
     ('alpha002-provider-synthetic', 'python', ['tools/rom/test_alpha002_provider.py'], True),
+    ('alpha002-static-synthetic', 'python', ['tools/rom/test_alpha002_static.py'], True),
     ('doc-links', 'python', ['tools/tests/test_doc_links.py'], False),
     # The kernel configuration is two files -- what this port needs of any
     # kernel, and what is true of one machine -- and nothing in a build notices

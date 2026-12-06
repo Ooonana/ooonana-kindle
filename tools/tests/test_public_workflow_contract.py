@@ -47,10 +47,18 @@ MANUAL_GATES = {
     'broker-manual-workflow.yml': MANUAL + " && " + MAIN + " && " + QUOTA
         + " && vars.BROKER_COMPILE_TRIAL_AUTHORIZED == 'true'"
         + " && vars.BROKER_COMPILE_APPROVED_SHA == inputs.expected_sha",
+    'alpha002-static.yml': MANUAL + " && " + MAIN + " && " + QUOTA
+        + " && vars.ALPHA002_STATIC_BUILD_AUTHORIZED == 'true'"
+        + " && vars.ALPHA002_STATIC_APPROVED_SHA == inputs.expected_sha"
+        + " && github.sha == inputs.expected_sha"
+        + " && vars.ALPHA002_STATIC_APPROVED_STAGE == inputs.stage"
+        + " && (inputs.stage == 'preview' || inputs.stage == 'control' || inputs.stage == 'alpha-002') && false",
 }
 # Inactive source draft, never an active manual build lane.
 INACTIVE_PREVIEW = 'alpha002-guarded-preview.yml'
 INACTIVE_PREVIEW_BLOB = '60a1d33a061f569913f3b1ae76a5952b393c8162'
+STATIC_WORKFLOW = 'alpha002-static.yml'
+STATIC_BLOB = 'c49f68a7bd7641513ab643e48d80849d35493784'
 
 DIAGNOSTIC_GATE = ("github.repository_id == '1473245948' && " + MAIN
     + " && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && "
@@ -108,6 +116,50 @@ def check_inactive_preview_mutations(source):
     reject(check_inactive_preview, source + '  unexpected: {runs-on: ubuntu-24.04, steps: []}\n')
 
 
+def check_static(source):
+    check_manual(source, MANUAL_GATES[STATIC_WORKFLOW])
+    header, sep, jobs = source.partition('\njobs:\n')
+    assert sep and re.findall(r'^  ([a-z_]+):', header.split('permissions:', 1)[0], re.M) == ['workflow_dispatch']
+    assert re.findall(r'^  ([a-zA-Z0-9_-]+):$', jobs, re.M) == ['static']
+    timeout = "    timeout-minutes: " + chr(36) + "{{ inputs.stage == 'preview' && 6 || inputs.stage == 'control' && 12 || 18 }}"
+    assert [line for line in jobs.splitlines() if line.strip().startswith('timeout-minutes:')] == [timeout]
+    assert 'options: [preview, control, alpha-002]' in header
+    assert '    environment: alpha002-static\n' in jobs
+    assert '[[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]' in jobs
+    assert jobs.index('EXPECTED_SHA:') < jobs.index('uses: actions/checkout') < jobs.index('Run static stage')
+    assert 'persist-credentials: false' in jobs and 'fetch-depth: 0' in jobs
+    assert 'env -i PATH=/usr/bin:/bin LC_ALL=C TZ=UTC /usr/bin/python3 -I -B tools/cloud/alpha002-static.py' in jobs
+    assert all(x not in source for x in ('upload-artifact', 'download-artifact', 'GH_TOKEN:', 'secrets.', 'continue-on-error:'))
+    # Hard-inactive exact source; any later activation or bridge change
+    # requires an independently reviewed workflow-contract update.
+    raw = source.encode('utf-8')
+    assert hashlib.sha1(b'blob ' + str(len(raw)).encode('ascii') + b'\0' + raw).hexdigest() == STATIC_BLOB
+
+
+def check_static_mutations(source):
+    check_static(source)
+    for old, new in (
+        (" && false\n", "\n"), (" && false\n", " && true\n"),
+        (" && vars.ALPHA002_STATIC_BUILD_AUTHORIZED == 'true'", ""),
+        (" && vars.ALPHA002_STATIC_APPROVED_SHA == inputs.expected_sha", ""),
+        (" && github.sha == inputs.expected_sha", ""),
+        (" && vars.ALPHA002_STATIC_APPROVED_STAGE == inputs.stage", ""),
+        (" || inputs.stage == 'alpha-002'", " || inputs.stage == 'alpha-001'"),
+        ("&& 6 ||", "&& 7 ||"), ("&& 12 ||", "&& 13 ||"), ("|| 18 }}", "|| 19 }}"),
+        ("options: [preview, control, alpha-002]", "options: [preview, control, alpha-001]"),
+        ("persist-credentials: false", "persist-credentials: true"),
+        ("fetch-depth: 0", "fetch-depth: 1"),
+        ("    environment: alpha002-static\n", ""),
+        ("env -i PATH=", "env PATH="),
+        (" -I -B tools/cloud/", " -O tools/cloud/"),
+        ("  workflow_dispatch:\n", "  push:\n"),
+    ):
+        assert old in source
+        reject(check_static, source.replace(old, new, 1))
+    reject(check_static, source+'      - uses: actions/upload-artifact@'+'a'*40+'\n')
+    reject(check_static, source+'  extra: {runs-on: ubuntu-24.04, steps: []}\n')
+
+
 def main():
     for name, branch in PR_GATES.items():
         source = (ROOT / name).read_text()
@@ -147,6 +199,7 @@ def main():
     reject(check_manual, diag.replace("github.event_name == 'push' || ", "", 1),
            DIAGNOSTIC_GATE)
     check_inactive_preview_mutations((ROOT / INACTIVE_PREVIEW).read_bytes().decode('utf-8'))
+    check_static_mutations((ROOT / STATIC_WORKFLOW).read_bytes().decode('utf-8'))
     # Inventory every active, inactive or retired manual entrypoint; fail if a new
     # dispatch lane is added without an explicit reviewed contract.
     dispatch = {p.name for p in ROOT.glob('*.yml')
@@ -163,7 +216,7 @@ def main():
         for runner in re.findall(r'^\s*runs-on: (.+)$', source, re.M):
             assert runner == 'ubuntu-24.04', path.name
         assert source.count('uses: actions/checkout@') == source.count('persist-credentials: false'), path.name
-    print('PUBLIC_WORKFLOW_CONTRACT_PASS four trusted PR jobs, four first-attempt manual build lanes, retired legacy lane, inactive Alpha 002 preview and first-attempt manual diagnostics')
+    print('PUBLIC_WORKFLOW_CONTRACT_PASS four trusted PR jobs, four first-attempt manual build lanes, inactive static Alpha002 lane, retired legacy lane, inactive Alpha 002 preview and first-attempt manual diagnostics')
 
 if __name__ == '__main__':
     main()

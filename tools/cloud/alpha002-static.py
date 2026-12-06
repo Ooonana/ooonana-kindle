@@ -9,6 +9,7 @@ The pure validators below check consistency, never authenticate their caller.
 Do not use the guarded provider's receipts or weaken its admission predicates.
 """
 import base64
+import datetime
 import hashlib
 import importlib
 import importlib.util
@@ -73,7 +74,7 @@ BUILD_ROLES = {
 FIXED_INPUTS = {
     "ca": (None, "a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505"),
     "zstd_archive": (None, "8c29e06cf42aacc1eafc4077ae2ec6c6fcb96a626157e0593d5e82a34fd403c1"),
-    "musl_archive": (None, "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7c75e4"),
+    "musl_archive": (None, "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4"),
     "reference_launcher": (7828380, "20a7f7e86860ccdb35d05cadf9d7e15e8c3204e952bebff94c828e28401c8ac1"),
     "reference_packed": (190831781, "497fc91910211839f83d1bff711ad05325fb6ad2778bcdd973feba58f054fc1f"),
 }
@@ -398,14 +399,26 @@ def terminal_evidence(mods, acceptance, lock, run, jobs, artifacts, log, files=N
          next(step["number"] for step in steps if step["name"] == required[1]), "static mandatory terminal steps")
     need(canonical(artifacts) == canonical({"total_count": 0, "artifacts": []}), "zero static artifacts")
     boundary = mods["alpha002_boundary"]
-    positions = {}
+    records = {}
+    common = {"ALPHA002_STATIC_WORKER_EVIDENCE", "ALPHA002_STATIC_RENDER_FACES", "ALPHA002_STATIC_CLEANUP"}
+    preview = {"ALPHA002_PREVIEW_BYTES", "ALPHA002_PREVIEW_CLEANUP"}
+    package = {"ALPHA002_STATIC_PACKAGE_EVIDENCE", "ALPHA002_STATIC_ARCHIVE_EVIDENCE"}
+    allowed = common | (preview if stage == "preview" else package)
+    for i, line in enumerate(log.decode("utf-8").splitlines()):
+        line = re.sub(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z ", "", line)
+        name, separator, body = line.partition(" ")
+        if name.startswith(("ALPHA002_STATIC_", "ALPHA002_PREVIEW_")):
+            need(name in allowed, "cross-stage or unknown static terminal record")
+            need(separator and body, "malformed static terminal record")
+            records.setdefault(name, []).append((i, body))
     def marker(name):
-        prefix = r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z )?"
-        rows = [(i, m[1]) for i, line in enumerate(log.decode("utf-8").splitlines())
-                if (m := re.fullmatch(prefix+re.escape(name)+r" (\{.*\})", line))]
-        need(len(rows) == 1, "absent/duplicate static terminal marker")
-        positions[name] = rows[0][0]
+        rows = records.get(name, [])
+        need(len(rows) == 1 and re.fullmatch(r"\{.*\}", rows[0][1]),
+             "absent/duplicate static terminal marker")
         return boundary.strict_json(rows[0][1].encode())
+    def position(name):
+        need(len(records.get(name, [])) == 1, "absent/duplicate static terminal marker")
+        return records[name][0][0]
     worker = marker("ALPHA002_STATIC_WORKER_EVIDENCE")
     shape(worker, ("schema", "kind", "scope", "outputs", "package", "evidence_sha256", "faces_sha256"))
     need(type(worker["schema"]) is int and worker["schema"] == 1 and
@@ -425,6 +438,11 @@ def terminal_evidence(mods, acceptance, lock, run, jobs, artifacts, log, files=N
     if stage == "preview":
         need(files is not None and worker["evidence_sha256"] is None, "actual preview output inventory")
         boundary.preview_transport(log, artifacts, files)
+        need(all(at < position("ALPHA002_PREVIEW_CLEANUP")
+                 for at, _ in records.get("ALPHA002_PREVIEW_BYTES", [])),
+             "preview transport precedes preview cleanup")
+        need(position("ALPHA002_PREVIEW_CLEANUP") < position("ALPHA002_STATIC_CLEANUP"),
+             "preview cleanup precedes static cleanup")
         art = mods["alpha002_artwork"]
         source = mods["alpha002_inputs"].read(ROOT/SVG, 1191, SVG_SHA)
         ids = output_ids(art, source, files["sleep-en.pgm"], files["sleep-preview.png"], files["sleep-normalized.svg"])
@@ -433,24 +451,18 @@ def terminal_evidence(mods, acceptance, lock, run, jobs, artifacts, log, files=N
         need(files is None and hexpin(worker["evidence_sha256"]), "package terminal scope")
         evidence = marker("ALPHA002_STATIC_PACKAGE_EVIDENCE")
         archive = marker("ALPHA002_STATIC_ARCHIVE_EVIDENCE")
-        need(digest({"evidence": evidence, "archive": archive}) == worker["evidence_sha256"] and
-             evidence["checkout"] == scope["checkout"] and
-             evidence["stage"] == stage and evidence["raw_sha256"] == acceptance["package"]["raw_sha256"] and
-             evidence["installable"] is False and evidence["hardware_verified"] is False and
-             evidence["production_authorized"] is False, "actual static package evidence")
-        log64 = evidence["qemu_log_base64"]
-        need(type(log64) is str and len(log64) <= 2*MIB, "actual QEMU transcript bound")
-        qemu = base64.b64decode(log64, validate=True)
-        need(base64.b64encode(qemu).decode() == log64 and
-             mods["alpha002_delivery"].qemu_log(qemu, evidence["manifest"]) == evidence["qemu"],
-             "actual complete QEMU transcript")
-        need(evidence["manifest"]["files"]["system"]["sha256"] == acceptance["package"]["packed_sha256"] and
-             evidence["launcher_receipt"]["launcher_sha256"] == acceptance["package"]["launcher_sha256"] and
-             evidence["compiled_release_identity"]["incremental"] == acceptance["package"]["incremental"],
-             "actual terminal package identities")
+        need(digest({"evidence": evidence, "archive": archive}) == worker["evidence_sha256"],
+             "actual static package evidence digest")
+        verify_package_evidence(mods, evidence, acceptance["package"], stage, scope["checkout"],
+                                lock["plan_sha256"], acceptance["outputs"],
+                                {p: lock["source_files"][p]["sha256"]
+                                 for p in mods["alpha002_observation"].UNPACK_SOURCES})
         verify_archive_evidence(evidence, archive, acceptance["package"])
-    need(all(at < positions["ALPHA002_STATIC_CLEANUP"] for name, at in positions.items()
-             if name != "ALPHA002_STATIC_CLEANUP"), "terminal cleanup follows worker evidence")
+    # The final static cleanup record closes the entire allowlisted evidence
+    # sequence. The outer adapter must actually clean up BEFORE disclosure.
+    need(all(at < position("ALPHA002_STATIC_CLEANUP") for name, rows in records.items()
+             if name != "ALPHA002_STATIC_CLEANUP" for at, _ in rows),
+         "terminal cleanup follows worker evidence")
     return acceptance
 
 def verify_face_reports(observation, reports):
@@ -467,6 +479,173 @@ def verify_face_reports(observation, reports):
              canonical(observation.face_runs(raw, FONT_PATHS)) == canonical(entry["runs"]),
              "actual face evidence bytes")
     return reports
+
+
+def decoded_evidence(value, limit):
+    need(type(value) is str and 0 < len(value) <= 4*((limit+2)//3), "terminal evidence encoding bound")
+    data = base64.b64decode(value, validate=True)
+    need(0 < len(data) <= limit and base64.b64encode(data).decode() == value, "terminal evidence encoding")
+    return data
+
+
+def image_id(value, maximum):
+    shape(value, ("bytes", "sha256"))
+    need(integer(value["bytes"], 1, maximum) and hexpin(value["sha256"]), "terminal byte identity")
+    return value
+
+
+def verify_package_evidence(mods, evidence, summary, stage, checkout, plan_sha, outputs, sources):
+    """Shared worker/terminal consistency checks, not independent binary reinspection."""
+    package_shape(summary, stage)
+    output_shape(outputs)
+    shape(evidence, ("schema", "kind", "stage", "checkout", "image", "raw_sha256", "manifest",
+                     "reference_bindings", "kernel_modules", "launcher_receipt", "compiled_release_identity",
+                     "compiled_release_fields", "unpacker", "unpack_receipt", "qemu", "qemu_payloads",
+                     "qemu_post_payloads", "qemu_post_unpacker", "qemu_log_base64", "manifest_base64",
+                     "preinit_base64", "artwork", "commands", "aosp_compiled", "kernel_compiled",
+                     "hardware_verified", "production_authorized", "installable"))
+    raw_sha = summary["raw_sha256"]
+    need(type(evidence["schema"]) is int and evidence["schema"] == 1 and
+         evidence["kind"] == "alpha002-static-reference-worker-package" and stage in ("control", "alpha-002") and
+         evidence["stage"] == stage and evidence["checkout"] == checkout and evidence["raw_sha256"] == raw_sha and
+         all(evidence[k] is False for k in ("aosp_compiled", "kernel_compiled", "hardware_verified",
+                                          "production_authorized", "installable")) and
+         canonical(evidence["artwork"]) == canonical(outputs), "static package stage/artwork/flags")
+    if stage == "control":
+        need(evidence["image"] is None, "control must not edit image")
+    else:
+        expected_image = {"schema": 1, "kind": "alpha002-composed-image", "base_raw_sha256": ORIGINAL,
+                          "alpha001_raw_sha256": ALPHA001, "raw_sha256": raw_sha, "raw_bytes": RAW,
+                          "incremental": INCREMENTAL, "sleep_sha256": outputs["asset_sha256"],
+                          "whole_image_diff_verified": True, "filesystem_metadata_unchanged": True,
+                          "apk_bytes_unchanged": True, "installer_bound": False, "installable": False,
+                          "hardware_verified": False}
+        need(canonical(evidence["image"]) == canonical(expected_image), "terminal Alpha002 composition identity")
+    need(hexpin(checkout, 40) and hexpin(plan_sha), "terminal package checkout/plan")
+    version = "phase4-"+checkout[:12]+("-control" if stage == "control" else "-a002-"+plan_sha[:8])
+    manifest = evidence["manifest"]
+    shape(manifest, ("schema", "version", "built_utc", "built", "data_format", "boot_image_sha256", "files"))
+    need(type(manifest["schema"]) is int and manifest["schema"] == 4 and
+         type(manifest["data_format"]) is int and manifest["data_format"] == 1 and
+         manifest["boot_image_sha256"] == BOOT and manifest["version"] == version and
+         integer(manifest["built"], 1, 253402300799) and type(manifest["built_utc"]) is str and
+         manifest["built_utc"] == datetime.datetime.fromtimestamp(
+             manifest["built"], datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+         "terminal schema4 manifest identity")
+    manifest_bytes = decoded_evidence(evidence["manifest_base64"], MIB)
+    need(canonical(json_value(manifest_bytes)) == canonical(manifest), "terminal manifest bytes")
+    shape(manifest["files"], ("system", "data"))
+    system, data = manifest["files"]["system"], manifest["files"]["data"]
+    payloads = {}
+    for role, entry in manifest["files"].items():
+        shape(entry, ("name", "bytes", "sha256", "unpacked_bytes", "unpacked_sha256", "format"))
+        need(entry["name"] == "readom-"+role+"-"+version+".img.zst" and entry["format"] == "zstd" and
+             integer(entry["unpacked_bytes"]) and hexpin(entry["unpacked_sha256"]), "terminal payload entry")
+        payloads[entry["name"]] = image_id({k: entry[k] for k in ("bytes", "sha256")}, PACKAGE_CAP)
+    need(system["unpacked_bytes"] == RAW and system["unpacked_sha256"] == raw_sha and
+         system["sha256"] == summary["packed_sha256"] and
+         (stage != "control" or system["bytes"] == FIXED_INPUTS["reference_packed"][0]),
+         "terminal system packed/raw binding")
+    need(data["unpacked_bytes"] == 1879048192 and
+         data["sha256"] == "ed2c9c44393c9ac7768854567e6729c5d3d46939f9460e2c1008bc9c98fb2b2c" and
+         data["unpacked_sha256"] == "414954ac6c405972fb6f6549cbeac94f596ad3785e2b62a26d3f47e1bbef065e",
+         "terminal original data binding")
+    packed_id, template_id = payloads[system["name"]], payloads[data["name"]]
+    raw_id = {"bytes": RAW, "sha256": raw_sha}
+    data_id = {"bytes": data["unpacked_bytes"], "sha256": data["unpacked_sha256"]}
+    need(canonical(evidence["qemu_payloads"]) == canonical(payloads) ==
+         canonical(evidence["qemu_post_payloads"]), "terminal QEMU payload inventory")
+    unpacker = image_id(evidence["unpacker"], 16*MIB)
+    unpack = evidence["unpack_receipt"]
+    shape(unpack, ("schema", "binary", "bytes", "sha256", "zstd_version", "zstd_archive_sha256", "sources_sha256"))
+    need(type(unpack["schema"]) is int and unpack["schema"] == 1 and unpack["binary"] == "pw3-unpack" and
+         canonical({k: unpack[k] for k in unpacker}) == canonical(unpacker) ==
+         canonical(evidence["qemu_post_unpacker"]) and unpack["zstd_version"] == "1.5.6" and
+         unpack["zstd_archive_sha256"] == FIXED_INPUTS["zstd_archive"][1],
+         "terminal unpacker identity")
+    mods["alpha002_observation"].unpack_sources(unpack["sources_sha256"], sources)
+    qemu = mods["alpha002_delivery"].qemu_log(decoded_evidence(evidence["qemu_log_base64"], MIB), manifest)
+    need(canonical(qemu) == canonical(evidence["qemu"]) and qemu["checks"] == summary["qemu_checks"],
+         "actual complete QEMU transcript")
+    b = mods["reference"].b
+    reference = evidence["reference_bindings"]
+    shape(reference, ("schema", "kind", "upstream_launcher_sha256", "upstream_helper_sha256",
+                      "kernel_release", "module_profile", "release_fields", "release_identity", "cmdline",
+                      "contains_device_data", "independently_compiled", "files"))
+    need(type(reference["schema"]) is int and reference["schema"] == 1 and
+         reference["kind"] == "verified-upstream-boot-inputs" and
+         reference["upstream_launcher_sha256"] == FIXED_INPUTS["reference_launcher"][1] and
+         reference["upstream_helper_sha256"] == b.HELPER_SHA and type(reference["module_profile"]) is int and
+         reference["module_profile"] == 1 and reference["contains_device_data"] is False and
+         reference["independently_compiled"] is False, "terminal original reference provenance")
+    original = reference["release_fields"]
+    expected = {"packed": packed_id, "system": raw_id, "template": template_id, "data": data_id,
+                "boot_image_sha256": BOOT, "built": manifest["built"]}
+    need(canonical(evidence["compiled_release_fields"]) == canonical(expected),
+         "terminal compiled release fields")
+    need(canonical(original) == canonical(dict(expected, packed={"bytes": FIXED_INPUTS["reference_packed"][0],
+         "sha256": FIXED_INPUTS["reference_packed"][1]}, system={"bytes": RAW, "sha256": ORIGINAL},
+         built=original["built"])) and integer(original["built"]), "terminal original release binding")
+    prior = reference["release_identity"]
+    need(prior["payload_name"] == "readom-system-v0.1.0.img.zst" and
+         prior["incremental"] == "eng.builde.20261104.042050" and
+         prior["template_sha256"] == data["sha256"], "terminal original installer identity")
+    shape(reference["files"], set(b.SYMBOLS.values()) | {"cmdline.txt", "pw3-preinit-original.conf", "epdc.ko"})
+    for entry in reference["files"].values():
+        image_id(entry, PACKAGE_CAP)
+    need(canonical(reference["files"]["data-template.img.zst"]) == canonical(template_id),
+         "terminal original template file")
+    modules = evidence["kernel_modules"]
+    need(type(modules) is dict and bool(modules) and all(type(k) is str and k.endswith(".ko") and
+         hexpin(v) for k, v in modules.items()), "terminal original kernel modules")
+    url = "https://github.com/Ooonana/ooonana-kindle/releases/download/"+version+"/"+system["name"]
+    identity = {"version": version, "payload_name": system["name"], "incremental": summary["incremental"],
+                "urls": [url], "template_sha256": data["sha256"], "ca_sha256": FIXED_INPUTS["ca"][1]}
+    need(canonical(evidence["compiled_release_identity"]) == canonical(identity),
+         "terminal compiled release pointers")
+    receipt = evidence["launcher_receipt"]
+    shape(receipt, ("schema", "kind", "launcher", "launcher_bytes", "launcher_sha256", "helper_sha256",
+                    "kernel_sha256", "public_initramfs_sha256", "cmdline", "data_path", "data_size",
+                    "installer", "contains_device_data", "module_provenance"))
+    need(type(receipt["schema"]) is int and receipt["schema"] == 2 and
+         receipt["kind"] == "reference-derived-launcher-source-compiled" and receipt["launcher"] == "Readom.sh" and
+         integer(receipt["launcher_bytes"], 1, 16*MIB) and receipt["launcher_sha256"] == summary["launcher_sha256"] and
+         hexpin(receipt["helper_sha256"]) and receipt["contains_device_data"] is False and
+         canonical(receipt["module_provenance"]) == canonical(reference) and
+         receipt["kernel_sha256"] == reference["files"]["zImage"]["sha256"] and
+         receipt["public_initramfs_sha256"] == reference["files"]["public-initramfs.cpio.gz"]["sha256"] and
+         receipt["cmdline"] == reference["cmdline"] and type(receipt["cmdline"]) is str and
+         receipt["data_path"] == "android/data.img" and integer(receipt["data_size"], 1879048192, 1879048192),
+         "terminal launcher provenance")
+    cmd = receipt["cmdline"].encode("ascii")
+    need(canonical(reference["files"]["cmdline.txt"]) == canonical({"bytes": len(cmd)+1, "sha256": sha(cmd+b"\n")}),
+         "terminal command line binding")
+    installer = receipt["installer"]
+    expected_installer = {"version": version, "built_utc": manifest["built_utc"], "data_format": 1,
+                          "payload_urls": [url], "payload": {"name": system["name"], **packed_id},
+                          "data_template_sha256": data["sha256"], "boot_image_sha256": BOOT,
+                          "build_incremental": summary["incremental"], "screens_sha256": installer["screens_sha256"],
+                          "screens_manifest_sha256": sha(manifest_bytes), "screens_payload_name": system["name"],
+                          "screen_fonts_sha256": mods["alpha002_packaging"].FONTS,
+                          "ca_bundle": "2026-09-25", "zstd": "1.5.6"}
+    need(hexpin(installer["screens_sha256"]) and canonical(installer) == canonical(expected_installer),
+         "terminal launcher installer/screen binding")
+    conf = decoded_evidence(evidence["preinit_base64"], 16384)
+    fields = b.fields(conf.decode("ascii"))
+    shape(fields, ("schema", "system_path", "system_size", "system_sha256", "init_sha256",
+                   "cmdline_sha256", "kernel_release", "adb_key_sha256"))
+    need(fields["schema"] == "1" and fields["system_path"] == "android/system.img" and
+         fields["system_size"] == str(RAW) and fields["system_sha256"] == raw_sha and
+         hexpin(fields["init_sha256"]) and fields["cmdline_sha256"] == sha(cmd) and
+         fields["kernel_release"] == reference["kernel_release"] and fields["adb_key_sha256"] == "none",
+         "terminal preinit fields")
+    # Existing reference extraction pins exact original config bytes. Reverse
+    # only the permitted digest substitution, preserving order and framing.
+    before = conf.replace(b"system_sha256="+raw_sha.encode()+b"\n",
+                          b"system_sha256="+ORIGINAL.encode()+b"\n", 1)
+    need(canonical(reference["files"]["pw3-preinit-original.conf"]) ==
+         canonical({"bytes": len(before), "sha256": sha(before)}), "terminal original preinit binding")
+    return evidence
 
 
 def verify_archive_evidence(evidence, archive, package):
@@ -493,6 +672,11 @@ def verify_archive_evidence(evidence, archive, package):
              "SHA256SUMS": "".join(ids[n]["sha256"]+"  "+n+"\n" for n in sorted(ids)).encode()}
     expected = {**ids, **{n: {"bytes": len(v), "sha256": sha(v)} for n, v in extra.items()}}
     need(canonical(archive["inventory"]) == canonical(expected), "terminal six-member archive inventory")
+    # ZIP_STORED, no extra fields/comments/descriptors, local30+central46
+    # bytes per member plus two ASCII names and 22-byte EOCD.
+    size = 22 + sum(v["bytes"]+76+2*len(n.encode("ascii")) for n, v in expected.items())
+    need(integer(archive["bytes"], 1, PACKAGE_CAP) and archive["bytes"] == size,
+         "terminal stored ZIP envelope size")
     return expected
 
 
@@ -854,7 +1038,8 @@ def verify_compiled(mods, scratch, manifest, original_data, original_record, raw
                 "template": original_record["release_fields"]["template"],
                 "data": original_record["release_fields"]["data"], "boot_image_sha256": BOOT,
                 "built": manifest["built"]}
-    need(b.release_fields(release) == expected and elf.count(conf+b"\0") == 1, "compiled release/preinit")
+    compiled_fields = b.release_fields(release)
+    need(compiled_fields == expected and elf.count(conf+b"\0") == 1, "compiled release/preinit")
     identity = b.release_identity(elf, release)
     url = "https://github.com/Ooonana/ooonana-kindle/releases/download/"+manifest["version"]+"/"+name
     need(identity == {"version": manifest["version"], "payload_name": name, "incremental": incremental,
@@ -882,7 +1067,7 @@ def verify_compiled(mods, scratch, manifest, original_data, original_record, raw
          safe.read(scratch/"launcher/helper", 16*MIB) == elf and safe.read(scratch/"repeat/helper", 16*MIB) == elf and
          safe.read(scratch/"launcher/Readom.sh", 16*MIB) == first and
          safe.read(scratch/"repeat/Readom.sh", 16*MIB) == first, "compiled input recheck")
-    return identity, receipt
+    return identity, receipt, compiled_fields
 
 
 def final_zip(safe, delivery, scratch, manifest, evidence):
@@ -998,10 +1183,12 @@ def _build_package(mods, stage, checkout, plan, epoch, files, approved, scratch,
     log = runner.call([sys.executable, "-B", ROOT/"installer/unpack/test_unpack.py", binary,
                        "--payload", scratch/"payload", "--scratch", qemu], ROOT, cap=MIB)
     qemu_result = delivery.qemu_log(log, manifest)
-    need(before == payload_ids() and safe.file_digest(binary, 16*MIB) == unpack_id and
+    after = payload_ids()
+    unpack_after = safe.file_digest(binary, 16*MIB)
+    need(before == after and unpack_after == unpack_id and
          safe.read(scratch/"payload/manifest.json", MIB) == manifest_bytes and not list(qemu.iterdir()),
          "actual QEMU posthash/cleanup")
-    identity, receipt = verify_compiled(mods, scratch, manifest, original_data, record, raw, raw_sha, incremental)
+    identity, receipt, compiled_fields = verify_compiled(mods, scratch, manifest, original_data, record, raw, raw_sha, incremental)
     need(safe.file_digest(original, helper.b.LAUNCHER_BYTES) ==
          {"bytes": helper.b.LAUNCHER_BYTES, "sha256": helper.b.LAUNCHER_SHA} and
          safe.file_digest(packed, helper.b.PACKED_SIZE) ==
@@ -1021,8 +1208,10 @@ def _build_package(mods, stage, checkout, plan, epoch, files, approved, scratch,
     evidence = {"schema": 1, "kind": "alpha002-static-reference-worker-package", "stage": stage,
                 "checkout": checkout, "image": image, "raw_sha256": raw_sha, "manifest": manifest,
                 "reference_bindings": record, "kernel_modules": modules, "launcher_receipt": receipt,
-                "compiled_release_identity": identity, "unpacker": unpack_id, "unpack_receipt": unpack_receipt,
-                "qemu": qemu_result, "qemu_payloads": before, "qemu_log_base64": base64.b64encode(log).decode(),
+                "compiled_release_identity": identity, "compiled_release_fields": compiled_fields,
+                "unpacker": unpack_id, "unpack_receipt": unpack_receipt,
+                "qemu": qemu_result, "qemu_payloads": before, "qemu_post_payloads": after,
+                "qemu_post_unpacker": unpack_after, "qemu_log_base64": base64.b64encode(log).decode(),
                 "manifest_base64": base64.b64encode(manifest_bytes).decode(),
                 "preinit_base64": base64.b64encode(safe.read(confpath, 16384)).decode(),
                 "artwork": approved, "commands": list(runner.trace), "aosp_compiled": False,
@@ -1032,7 +1221,8 @@ def _build_package(mods, stage, checkout, plan, epoch, files, approved, scratch,
               "zip_sha256": archive["sha256"], "zip_bytes": archive["bytes"], "qemu_checks": qemu_result["checks"],
               "incremental": incremental, "installer_bound": True, "hardware_verified": False,
               "production_authorized": False}
-    package_shape(result, stage)
+    verify_package_evidence(mods, evidence, result, stage, checkout, digest(plan), approved,
+                            {p: safe.file_digest(ROOT/p, MIB)["sha256"] for p in obs.UNPACK_SOURCES})
     verify_archive_evidence(evidence, archive, result)
     return result, evidence, archive
 

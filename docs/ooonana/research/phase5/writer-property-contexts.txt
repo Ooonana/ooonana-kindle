@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Ooonana Kindle contributors
+# SPDX-License-Identifier: Apache-2.0
+# Oreo longest-prefix matching, NOT exact-key enforcement. Research only.
+debug.pw3.epdc.fast u:object_r:ooonana_epdc_prop:s0
+debug.pw3.epdc.a2 u:object_r:ooonana_epdc_prop:s0
+debug.pw3.epdc.dither u:object_r:ooonana_epdc_prop:s0
+debug.pw3.epdc.direct_percent u:object_r:ooonana_epdc_prop:s0
+debug.pw3.epdc.page_percent u:object_r:ooonana_epdc_prop:s0
+debug.pw3.epdc.move_percent u:object_r:ooonana_epdc_prop:s0
+debug.pw3.epdc.clean u:object_r:ooonana_epdc_prop:s0
+debug.pw3.epdc.contrast u:object_r:ooonana_epdc_prop:s0
+debug.pw3.epdc.exact u:object_r:ooonana_epdc_prop:s0
+debug.pw3.epdc.full_every u:object_r:ooonana_epdc_prop:s0
+debug.pw3.epdc.settle_ms u:object_r:ooonana_epdc_prop:s0

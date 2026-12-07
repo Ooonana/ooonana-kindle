@@ -3,13 +3,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Fixed-input Alpha002 build-side SOURCE, not a live authority provider.
 
-No operational entrypoint until an independently reviewed platform adapter
-authenticates the actual run/job grant and provisions the fixed host boundary.
-The pure validators below check consistency, never authenticate their caller.
+The workflow remains hard-disabled. Only the separately reviewed root platform
+adapter can authenticate an actual prospective grant and create the worker
+boundary. Pure validators check consistency, never authenticate their caller.
 Do not use the guarded provider's receipts or weaken its admission predicates.
 """
 import base64
 import datetime
+import fcntl
 import hashlib
 import importlib
 import importlib.util
@@ -30,6 +31,13 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 AUTHORITY = "tools/rom/manifests/alpha002-static-authority.json"
 WORKFLOW = ".github/workflows/alpha002-static.yml"
+PLATFORM = "tools/cloud/alpha002-static-platform.py"
+SESSION = Path("/run/alpha002-static/session.json")
+RESULT_FD = 198
+CHECKPOINT_FD = 199
+CHECKED = SESSION.parent/"checked"
+ORIGINAL_STRUCT = {"bytes": 264, "sha256": "8043feb56828a9bc64c01d1bd4d41018d099a6ff9ec9995296b82939a8bc4118"}
+ORIGINAL_TEMPLATE = {"bytes": 60896, "sha256": "ed2c9c44393c9ac7768854567e6729c5d3d46939f9460e2c1008bc9c98fb2b2c"}
 SVG = "docs/ooonana/branding/alpha-002/owner-sleep.svg"
 CONTRACT = "docs/ooonana/branding/alpha-002/render-contract.json"
 PLAN = "tools/rom/manifests/alpha-002-composition.json"
@@ -198,7 +206,7 @@ def lock_shape(lock):
          "static lock")
     files = lock["source_files"]
     inventory(files, True)
-    need(AUTHORITY not in files and {WORKFLOW, SVG, CONTRACT, PLAN, ALPHA_MANIFEST,
+    need(AUTHORITY not in files and {WORKFLOW, PLATFORM, SVG, CONTRACT, PLAN, ALPHA_MANIFEST,
          "tools/cloud/alpha002-static.py", "tools/rom/alpha002_pango_observer.c",
          "source-lock.json"} <= set(files), "static source closure inventory")
     need(all(files[p]["blob"] == v for p, v in FIXED_SOURCE_BLOBS.items()) and
@@ -365,8 +373,9 @@ def validate_stage(authority, grant, observed, lock, prior, now):
 def terminal_evidence(mods, acceptance, lock, run, jobs, artifacts, log, files=None):
     """Validate independently retrieved actual terminal evidence.
 
-    Authentication of the acceptance, API responses, log and cleanup issuer
-    remains an external obligation; this is not a worker self-approval path.
+    The platform terminal_record entrypoint authenticates the actual API,
+    grant and independent supervisor evidence before calling this pure
+    consistency validator. This function is not a self-approval path.
     """
     stage = acceptance["scope"]["stage"]
     terminal_shape(acceptance, stage, lock)
@@ -377,7 +386,7 @@ def terminal_evidence(mods, acceptance, lock, run, jobs, artifacts, log, files=N
     need(all(integer(run[k]) for k in ("id", "workflow_id", "run_attempt")) and
          run["id"] == scope["run_id"] and run["workflow_id"] == scope["workflow_id"] and
          run["run_attempt"] == 1 and run["event"] == "workflow_dispatch" and run["head_branch"] == "main" and
-         run["head_sha"] == scope["checkout"] and run["path"] == WORKFLOW and
+         run["head_sha"] == scope["checkout"] and run["path"] in (WORKFLOW, WORKFLOW+"@main") and
          all(type(run[k]["id"]) is int and run[k]["id"] == 1473245948 for k in ("repository", "head_repository")) and
          all(type(run[k]["id"]) is int and run[k]["id"] == 155229451 for k in ("actor", "triggering_actor")) and
          run["status"] == "completed" and run["conclusion"] == "success", "actual static terminal run")
@@ -504,6 +513,20 @@ def verify_package_evidence(mods, evidence, summary, stage, checkout, plan_sha, 
                      "qemu_post_payloads", "qemu_post_unpacker", "qemu_log_base64", "manifest_base64",
                      "preinit_base64", "artwork", "commands", "aosp_compiled", "kernel_compiled",
                      "hardware_verified", "production_authorized", "installable"))
+    commands = evidence["commands"]
+    shape(commands, ("kind", "records"))
+    need(commands["kind"] == "bounded-direct-diagnostic-only" and type(commands["records"]) is list and
+         len(commands["records"]) <= 1024 and len(canonical(commands)) <= MIB,
+         "bounded diagnostic command inventory")
+    for row in commands["records"]:
+        shape(row, ("argv", "exit", "stdout_sha256"))
+        need(type(row["argv"]) is list and 0 < len(row["argv"]) <= 128 and
+             all(type(arg) is str and len(arg.encode()) <= 4096 for arg in row["argv"]) and
+             type(row["exit"]) is int and row["exit"] == 0 and hexpin(row["stdout_sha256"]),
+             "bounded diagnostic command record")
+    # This list does not establish a complete executed command history.
+    # Actual independent execution observations are required by the external
+    # platform terminal verifier, not inferred from worker diagnostics.
     raw_sha = summary["raw_sha256"]
     need(type(evidence["schema"]) is int and evidence["schema"] == 1 and
          evidence["kind"] == "alpha002-static-reference-worker-package" and stage in ("control", "alpha-002") and
@@ -546,8 +569,8 @@ def verify_package_evidence(mods, evidence, summary, stage, checkout, plan_sha, 
          system["sha256"] == summary["packed_sha256"] and
          (stage != "control" or system["bytes"] == FIXED_INPUTS["reference_packed"][0]),
          "terminal system packed/raw binding")
-    need(data["unpacked_bytes"] == 1879048192 and
-         data["sha256"] == "ed2c9c44393c9ac7768854567e6729c5d3d46939f9460e2c1008bc9c98fb2b2c" and
+    need(data["unpacked_bytes"] == 1879048192 and data["bytes"] == ORIGINAL_TEMPLATE["bytes"] and
+         data["sha256"] == ORIGINAL_TEMPLATE["sha256"] and
          data["unpacked_sha256"] == "414954ac6c405972fb6f6549cbeac94f596ad3785e2b62a26d3f47e1bbef065e",
          "terminal original data binding")
     packed_id, template_id = payloads[system["name"]], payloads[data["name"]]
@@ -587,13 +610,25 @@ def verify_package_evidence(mods, evidence, summary, stage, checkout, plan_sha, 
          "sha256": FIXED_INPUTS["reference_packed"][1]}, system={"bytes": RAW, "sha256": ORIGINAL},
          built=original["built"])) and integer(original["built"]), "terminal original release binding")
     prior = reference["release_identity"]
-    need(prior["payload_name"] == "readom-system-v0.1.0.img.zst" and
+    shape(prior, ("version", "payload_name", "incremental", "urls", "template_sha256", "ca_sha256"))
+    # Original version, origins and CA are independently extracted by the
+    # trusted supervisor from the pinned original ELF, not guessed here.
+    need(type(prior["version"]) is str and 0 < len(prior["version"]) <= 1024 and
+         all(32 <= ord(c) <= 126 for c in prior["version"]) and
+         type(prior["urls"]) is list and 1 <= len(prior["urls"]) <= 4 and
+         all(type(url) is str and 0 < len(url) <= 1024 and
+             all(32 <= ord(c) <= 126 for c in url) for url in prior["urls"]) and
+         hexpin(prior["ca_sha256"]) and
+         prior["payload_name"] == "readom-system-v0.1.0.img.zst" and
          prior["incremental"] == "eng.builde.20261104.042050" and
          prior["template_sha256"] == data["sha256"], "terminal original installer identity")
     shape(reference["files"], set(b.SYMBOLS.values()) | {"cmdline.txt", "pw3-preinit-original.conf", "epdc.ko"})
     for entry in reference["files"].values():
         image_id(entry, PACKAGE_CAP)
-    need(canonical(reference["files"]["data-template.img.zst"]) == canonical(template_id),
+    need(reference["files"]["original-release-struct.bin"] == ORIGINAL_STRUCT,
+         "terminal original release structure pin")
+    need(reference["files"]["data-template.img.zst"] == ORIGINAL_TEMPLATE and
+         canonical(reference["files"]["data-template.img.zst"]) == canonical(template_id),
          "terminal original template file")
     modules = evidence["kernel_modules"]
     need(type(modules) is dict and bool(modules) and all(type(k) is str and k.endswith(".ko") and
@@ -680,22 +715,98 @@ def verify_archive_evidence(evidence, archive, package):
     return expected
 
 
+def sealed_session():
+    """Read only the supervisor-installed state inside the actual worker root.
+
+    Authentication is performed outside this process before project imports.
+    Root ownership and the read-only mount/pipe are supplementary to that
+    reviewed launcher; a locally fabricated file is not an authority.
+    """
+    reason = "HOLD: authenticated static platform approval and host boundary unavailable"
+    need(sys.platform == "linux" and ROOT == Path("/repo") and os.getpid() == 1 and
+         os.geteuid() == 65534 and os.getegid() == 65534 and sys.flags.isolated and
+         sys.flags.optimize == 0 and sys.dont_write_bytecode and
+         os.statvfs("/").f_flag & os.ST_RDONLY, reason)
+    fd = None
+    try:
+        for name in ("uid_map", "gid_map"):
+            need(Path("/proc/self", name).read_text().split() == ["0", "0", "4294967295"], reason)
+        status = Path("/proc/self/status").read_text()
+        need(re.search(r"(?m)^NoNewPrivs:\s+1$", status) and
+             re.search(r"(?m)^Seccomp:\s+2$", status) and
+             all(re.search(r"(?m)^"+k+r":\s+0+$", status)
+                 for k in ("CapEff", "CapPrm", "CapBnd", "CapAmb", "CapInh")), reason)
+        result = os.fstat(RESULT_FD)
+        channel = os.fstat(CHECKPOINT_FD)
+        need(stat.S_ISREG(result.st_mode) and result.st_uid == result.st_gid == 0 and
+             result.st_size == 8*MIB+8 and fcntl.fcntl(RESULT_FD, fcntl.F_GET_SEALS) ==
+             fcntl.F_SEAL_GROW|fcntl.F_SEAL_SHRINK and not os.get_inheritable(RESULT_FD) and
+             stat.S_ISSOCK(channel.st_mode) and channel.st_uid == channel.st_gid == 0 and
+             not os.get_inheritable(CHECKPOINT_FD), reason)
+        for parent in (SESSION.parent.parent, SESSION.parent):
+            st = parent.lstat()
+            need(stat.S_ISDIR(st.st_mode) and st.st_uid == 0 and not st.st_mode & 0o022 and
+                 os.statvfs(parent).f_flag & os.ST_RDONLY, reason)
+        fd = os.open(SESSION, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        with os.fdopen(fd, "rb") as f:
+            fd = None
+            st = os.fstat(f.fileno())
+            need(stat.S_ISREG(st.st_mode) and st.st_uid == 0 and st.st_nlink == 1 and
+                 stat.S_IMODE(st.st_mode) == 0o444 and 0 < st.st_size <= 8*MIB, reason)
+            raw = f.read(8*MIB+1)
+            after = os.fstat(f.fileno())
+            current = SESSION.lstat()
+            ident = lambda x: (x.st_dev, x.st_ino, x.st_mode, x.st_uid, x.st_nlink, x.st_size,
+                               x.st_mtime_ns, x.st_ctime_ns)
+            need(len(raw) == st.st_size and ident(st) == ident(after) == ident(current), reason)
+    except OSError as exc:
+        raise ValueError(reason) from exc
+    finally:
+        if fd is not None:
+            os.close(fd)
+    value = parse(raw)
+    shape(value, ("authority", "grant", "observed", "lock", "prior", "job_end_mono"))
+    need(integer(value["job_end_mono"]) and value["job_end_mono"] > time.monotonic(), reason)
+    return value
+
+
 def admit_platform(authority):
-    # No injectable digest/callback, environment flag or local record can
-    # authenticate the issuer. No actual protected environment/run-job
-    # approval bridge or fixed host provisioning/isolation has been approved.
-    # A future separately reviewed adapter must authenticate BEFORE any
-    # project imports, tool invocation or acquisition, bind the exact grant
-    # and prior terminal bytes, enforce full job bounds and own cleanup.
     need(bool(authority["locks"]), "HOLD: no independently reviewed static lock")
-    raise ValueError("HOLD: authenticated static platform approval and host boundary unavailable")
+    session = sealed_session()
+    need(canonical(session["authority"]) == canonical(authority), "authenticated static authority bytes")
+    validate_stage(authority, session["grant"], session["observed"], session["lock"],
+                   session["prior"], int(time.time()))
+    return session
 
 
 def finish_platform(session, result):
-    # The outer trusted platform adapter must kill/reap, verify absence of
-    # scratch/mount/child residue and zero artifacts, then publish bounded
-    # evidence. A worker cannot turn its own result into terminal authority.
-    raise ValueError("HOLD: independent static cleanup/terminal adapter unavailable")
+    # Typed result pipe only. No public marker, self-issued cleanup receipt,
+    # artifact retention or terminal acceptance in the worker.
+    need(type(session) is dict and set(session) == {"authority", "grant", "observed", "lock", "prior", "job_end_mono"},
+         "HOLD: independent static cleanup/terminal adapter unavailable")
+    need(canonical(sealed_session()) == canonical(session) and
+         time.monotonic() < session["job_end_mono"] and int(time.time()) < session["grant"]["expires"],
+         "HOLD: independent static cleanup/terminal adapter unavailable")
+    stage = session["observed"]["stage"]
+    if stage == "preview":
+        shape(result, ("outputs", "faces", "package", "preview_bytes"))
+        need(result["package"] is None and type(result["preview_bytes"]) is list and
+             all(type(line) is bytes for line in result["preview_bytes"]), "preview result scope")
+        result = dict(result, preview_bytes=[line.decode("ascii") for line in result["preview_bytes"]])
+    else:
+        shape(result, ("outputs", "faces", "package", "evidence", "archive"))
+    raw = canonical(result)+b"\n"
+    need(0 < len(raw) <= 8*MIB, "bounded static worker result")
+    # Root-created finite memfd, separate from inherited diagnostic stdout.
+    # No descriptor passes to build/test subprocesses.
+    frame = len(raw).to_bytes(8, "big")+raw
+    offset = 0
+    while offset < len(frame):
+        wrote = os.pwrite(RESULT_FD, frame[offset:], offset)
+        need(wrote > 0, "complete private result frame")
+        offset += wrote
+    os.close(RESULT_FD)
+    os.close(CHECKPOINT_FD)
 
 
 def load_helpers():
@@ -1052,7 +1163,7 @@ def verify_compiled(mods, scratch, manifest, original_data, original_record, raw
          receipt["helper_sha256"] == sha(elf) and receipt["launcher_bytes"] == len(first) and
          receipt["module_provenance"] == original_record and
          receipt["kernel_sha256"] == original_record["files"]["zImage"]["sha256"] and
-         receipt["public_initramfs_sha256"] == original_record["files"]["public_initramfs.cpio.gz"]["sha256"] and
+         receipt["public_initramfs_sha256"] == original_record["files"].get("public-initramfs.cpio.gz", {}).get("sha256") and
          sha((receipt["cmdline"]+"\n").encode()) == original_record["files"]["cmdline.txt"]["sha256"] and
          receipt["data_path"] == "android/data.img" and receipt["data_size"] == 1879048192,
          "actual complete launcher provenance")
@@ -1095,6 +1206,77 @@ def final_zip(safe, delivery, scratch, manifest, evidence):
     raw = safe.read(target, PACKAGE_CAP)
     actual = delivery.archive_inventory(raw, expected)
     return {"name": target.name, "bytes": len(raw), "sha256": sha(raw), "inventory": actual}
+
+
+def build_diagnostic_argv(scratch, repo, python, stage, version):
+    """Fixed five public diagnostic commands; all other stdout/argv is private.
+
+    This is an expected argument contract, not execution evidence. The root
+    observer independently reconciles actual traced processes against it.
+    """
+    s = str(scratch)
+    prefix = [str(python), "-B"]
+    def at(path):
+        return s+"/"+path
+    bindings = at("bindings")
+    raw = at("original.raw" if stage == "control" else "alpha002.raw")
+    build = prefix+[repo+"/boot/"+"build_launcher.py", "--reference-launcher", at("Readom.sh"),
+                    "--module", bindings, "--kernel", bindings+"/zImage", "--public-initramfs",
+                    bindings+"/public-initramfs.cpio.gz", "--cmdline", bindings+"/cmdline.txt",
+                    "--preinit-conf", at("pw3-preinit.conf"), "--data", "android/data.img:1879048192",
+                    "--name", "Readom.sh", "--title", "Readom", "--installer", at("payload"),
+                    "--screens", at("screens"), "--system-image", raw, "--release-url",
+                    "https://github.com/Ooonana/ooonana-kindle/releases/download/"+version,
+                    "--ca-bundle", at("cacert.pem"), "--zstd-archive", at("zstd.tar.gz"),
+                    "--readelf", BUILD_ROLES["readelf"]]
+    return [
+        prefix+[repo+"/installer/build_unpack.py", "--zstd-archive", at("zstd.tar.gz"),
+                "--output", at("unpack"), "--readelf", BUILD_ROLES["readelf"]],
+        prefix+[repo+"/installer/screens/render_screens.py", "--manifest", at("payload/manifest.json"),
+                "--profile", repo+"/boot/profiles/pw3-5.16.2.1.1.json",
+                "--cjk-font", at("fonts/NotoSansCJK-Regular.ttc"),
+                "--latin-font", at("fonts/Roboto-Regular.ttf"),
+                "--latin-title-font", at("fonts/Roboto-Medium.ttf"), "--output", at("screens")],
+        build+["--output", at("launcher")], build+["--output", at("repeat")],
+        prefix+[repo+"/installer/unpack/test_unpack.py", str(CHECKED/"unpack/pw3-unpack"),
+                "--payload", str(CHECKED/"payload"), "--scratch", at("qemu-unpack")],
+    ]
+
+
+def public_build_diagnostics(trace, scratch, repo, python, stage, version):
+    expected = build_diagnostic_argv(scratch, repo, python, stage, version)
+    projected = build_diagnostic_argv("/scratch/stage", "/repo", python, stage, version)
+    rows = []
+    for argv, public in zip(expected, projected):
+        matches = [r for r in trace if r["argv"] == argv]
+        need(len(matches) == 1 and matches[0]["exit"] == 0 and hexpin(matches[0]["stdout_sha256"]),
+             "exact mandatory diagnostic invocation")
+        rows.append({"argv": public, "exit": 0, "stdout_sha256": matches[0]["stdout_sha256"]})
+    return rows
+
+
+def public_qemu_log(delivery, raw, manifest):
+    """Exact validated projection, not raw stderr disclosure.
+
+    Preserve all 15 required case identities/exits and bounded payload timing.
+    The fixed test's no-space assertion remains mandatory and its numeric
+    diagnostic is retained. Other stderr text is private and not published.
+    """
+    delivery.qemu_log(raw, manifest)
+    lines = raw.decode("utf-8").splitlines()
+    rows = ["ok "+name+" (exit "+str(code)+")" for name, code in delivery.QEMU_CASES]
+    m = re.fullmatch(r"ok\s+"+re.escape(delivery.QEMU_CASES[11][0])+
+                     r" \(exit 4, error 4 the store filled up while (?:writing|finishing the output) \(([1-9][0-9]{0,8}) more bytes needed\): No space left on device\)", lines[11])
+    need(m is not None and 0 < int(m[1]) <= 30*MIB, "actual bounded QEMU no-space diagnostic")
+    rows[11] = ("ok "+delivery.QEMU_CASES[11][0]+" (exit 4, error 4 the store filled up while writing ("+
+                str(int(m[1]))+" more bytes needed): No space left on device)")
+    for i, key in enumerate(("system", "data"), 13):
+        f = manifest["files"][key]
+        prefix = "payload "+key+": "+f["name"]+" -> "+str(f["unpacked_bytes"])+" bytes in "
+        m = re.fullmatch(r"ok\s+"+re.escape(prefix)+r"([0-9]{1,4}) s under QEMU \(exit 0(?:, [^\r\n]*)?\)", lines[i])
+        need(m is not None and int(m[1]) <= 1080, "actual bounded QEMU payload timing")
+        rows.append("ok "+prefix+str(int(m[1]))+" s under QEMU (exit 0)")
+    return ("\n".join(rows+["15 of 15 passed"])+"\n").encode("ascii")
 
 
 def _build_package(mods, stage, checkout, plan, epoch, files, approved, scratch, runner):
@@ -1180,11 +1362,27 @@ def _build_package(mods, stage, checkout, plan, epoch, files, approved, scratch,
     before = payload_ids()
     qemu = scratch/"qemu-unpack"
     qemu.mkdir(mode=0o700)
-    log = runner.call([sys.executable, "-B", ROOT/"installer/unpack/test_unpack.py", binary,
-                       "--payload", scratch/"payload", "--scratch", qemu], ROOT, cap=MIB)
+    # Supervisor independently reads the exact compiled and payload bytes,
+    # then exposes only readonly copies in the immutable execution root.
+    request = canonical({"kind": "check-qemu-inputs", "scratch": str(scratch)})+b"\n"
+    need(len(request) <= 1024 and os.write(CHECKPOINT_FD, request) == len(request) and
+         os.read(CHECKPOINT_FD, 16) == b"CHECKED", "independent QEMU input checkpoint")
+    checked_binary = CHECKED/"unpack/pw3-unpack"
+    checked_payload = CHECKED/"payload"
+    need(safe.file_digest(checked_binary, 16*MIB) == unpack_id and
+         safe.read(checked_payload/"manifest.json", MIB) == manifest_bytes and
+         all(safe.file_digest(checked_payload/n, PACKAGE_CAP) == v for n, v in before.items()),
+         "exact readonly QEMU input copies")
+    test_args = [sys.executable, "-B", ROOT/"installer/unpack/test_unpack.py", checked_binary,
+                 "--payload", checked_payload, "--scratch", qemu]
+    log = runner.call(test_args, ROOT, cap=MIB)
+    log = public_qemu_log(delivery, log, manifest)
     qemu_result = delivery.qemu_log(log, manifest)
     after = payload_ids()
     unpack_after = safe.file_digest(binary, 16*MIB)
+    need(safe.file_digest(checked_binary, 16*MIB) == unpack_id and
+         all(safe.file_digest(checked_payload/n, PACKAGE_CAP) == v for n, v in after.items()),
+         "actual readonly QEMU posthash")
     need(before == after and unpack_after == unpack_id and
          safe.read(scratch/"payload/manifest.json", MIB) == manifest_bytes and not list(qemu.iterdir()),
          "actual QEMU posthash/cleanup")
@@ -1214,7 +1412,9 @@ def _build_package(mods, stage, checkout, plan, epoch, files, approved, scratch,
                 "qemu_post_unpacker": unpack_after, "qemu_log_base64": base64.b64encode(log).decode(),
                 "manifest_base64": base64.b64encode(manifest_bytes).decode(),
                 "preinit_base64": base64.b64encode(safe.read(confpath, 16384)).decode(),
-                "artwork": approved, "commands": list(runner.trace), "aosp_compiled": False,
+                "artwork": approved, "commands": {"kind": "bounded-direct-diagnostic-only",
+                    "records": public_build_diagnostics(runner.trace, str(scratch), str(ROOT), sys.executable,
+                                                         stage, manifest["version"])}, "aosp_compiled": False,
                 "kernel_compiled": False, "hardware_verified": False, "production_authorized": False, "installable": False}
     archive = final_zip(safe, delivery, scratch, manifest, evidence)
     result = {"raw_sha256": raw_sha, "packed_sha256": system["sha256"], "launcher_sha256": receipt["launcher_sha256"],
@@ -1230,14 +1430,17 @@ def _build_package(mods, stage, checkout, plan, epoch, files, approved, scratch,
 def _run_worker():
     """Prospective internal worker after independently authenticated setup.
 
-    The missing platform adapter owns the live trust decision, hard aggregate
+    The trusted platform adapter owns the live trust decision, hard aggregate
     quotas, effective executable/library policy, network closure and whole
     process-tree cleanup; this code is not a substitute for that boundary.
     """
-    # No caller-supplied session or alternate entrypoint. The live bridge
-    # always denies in this source revision, even for nonempty documents.
+    # No caller-supplied session or alternate entrypoint. Empty committed
+    # authority and the literal workflow false gate keep engineering inactive.
     with (ROOT/AUTHORITY).open("rb") as stream:
         authority = authority_document(stream.read(8*MIB+1))
+    if ROOT == Path("/repo") and os.getpid() == 1:
+        for fd in (RESULT_FD, CHECKPOINT_FD):
+            os.set_inheritable(fd, False)
     session = admit_platform(authority)
     need(canonical(session["authority"]) == canonical(authority), "authenticated static authority bytes")
     grant, observed, lock, prior = (session[k] for k in ("grant", "observed", "lock", "prior"))
@@ -1266,7 +1469,7 @@ def _run_worker():
     end = min(session["job_end_mono"]-CLEANUP[stage], time.monotonic()+CORE[stage],
               time.monotonic()+grant["expires"]-time.time())
     need(end > time.monotonic(), "remaining static core allocation")
-    env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TZ": "UTC", "LANG": "C", "HOME": "/home/builder",
+    env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C", "TZ": "UTC", "LANG": "C", "HOME": "/home/builder",
            "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1", "PW3_KERNEL_JOBS": "2"}
     os.environ.clear()
     os.environ.update(env)
@@ -1312,7 +1515,7 @@ def _run_worker():
 
 
 def main():
-    # Initial workflow is hard-disabled. No CLI path/URL/command arguments.
+    # Engineering workflow is hard-disabled. No CLI path/URL/command arguments.
     need(len(sys.argv) == 1, "static driver accepts no command-line inputs")
     need(sys.flags.optimize == 0, "unoptimized static driver")
     _run_worker()

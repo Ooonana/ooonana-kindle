@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Offline structural regression of reviewed workflow gates, not GitHub execution."""
+import base64
 import hashlib
 import re
 from pathlib import Path
@@ -58,7 +59,9 @@ MANUAL_GATES = {
 INACTIVE_PREVIEW = 'alpha002-guarded-preview.yml'
 INACTIVE_PREVIEW_BLOB = '60a1d33a061f569913f3b1ae76a5952b393c8162'
 STATIC_WORKFLOW = 'alpha002-static.yml'
-STATIC_BLOB = 'c49f68a7bd7641513ab643e48d80849d35493784'
+STATIC_BLOB = '4b9a545ff995f444cdef7b80f02c8933d8cbbce7'
+STATIC_PLATFORM_BLOB = '677b045df38611b33b1a4a13b538c27a53a79fbe'
+STATIC_PLATFORM_SHA256 = 'a3da16074af00e5e5a2e4bad57fb538fee7fbcb66056acfd2a2b7ef05070944c'
 
 DIAGNOSTIC_GATE = ("github.repository_id == '1473245948' && " + MAIN
     + " && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && "
@@ -126,9 +129,29 @@ def check_static(source):
     assert 'options: [preview, control, alpha-002]' in header
     assert '    environment: alpha002-static\n' in jobs
     assert '[[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]' in jobs
-    assert jobs.index('EXPECTED_SHA:') < jobs.index('uses: actions/checkout') < jobs.index('Run static stage')
-    assert 'persist-credentials: false' in jobs and 'fetch-depth: 0' in jobs
-    assert 'env -i PATH=/usr/bin:/bin LC_ALL=C TZ=UTC /usr/bin/python3 -I -B tools/cloud/alpha002-static.py' in jobs
+    # No unverified checkout is executed or imported. The workflow's
+    # exact source is itself the reviewed pre-import bootstrap boundary.
+    assert jobs.index('EXPECTED_SHA:') < jobs.index('Run static stage')
+    assert 'uses:' not in jobs and 'persist-credentials:' not in jobs and 'fetch-depth:' not in jobs
+    assert [x.strip() for x in jobs.splitlines() if x.strip().startswith('- name:')] == [
+        '- name: Confirm exact reviewed checkout', '- name: Run static stage']
+    assert header.split('permissions:\n', 1)[1].split('concurrency:\n', 1)[0] == '  contents: read\n  actions: read\n'
+    assert jobs.count('STATIC_API_TOKEN: '+chr(36)+'{{ github.token }}') == 1
+    assert 'sudo --preserve-env=GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT,GITHUB_SHA,GITHUB_REPOSITORY,RUNNER_ENVIRONMENT,EXPECTED_SHA,STATIC_STAGE,STATIC_API_TOKEN,' in jobs
+    assert " /usr/bin/python3 -I -B - <<'PY'" in jobs
+    chunks = re.findall(r"^          STATIC_PLATFORM_([0-9]{2}): '([A-Za-z0-9+/=]+)'$", jobs, re.M)
+    assert len(chunks) == 17 and [n for n, _ in chunks] == ['%02d' % i for i in range(17)]
+    assert all(0 < len(v) <= 12000 for _, v in chunks)
+    payload = base64.b64decode(''.join(v for _, v in chunks), validate=True)
+    actual = (ROOT.parents[1]/'tools/cloud/alpha002-static-platform.py').read_bytes()
+    assert payload == actual
+    assert hashlib.sha256(payload).hexdigest() == STATIC_PLATFORM_SHA256
+    assert hashlib.sha1(b'blob '+str(len(payload)).encode('ascii')+b'\0'+payload).hexdigest() == STATIC_PLATFORM_BLOB
+    assert 'raw = base64.b64decode("".join(os.environ.pop(name) for name in names), validate=True)' in jobs
+    check = 'if len(raw) != '+str(len(payload))+' or hashlib.sha256(raw).hexdigest() != "'+STATIC_PLATFORM_SHA256+'":'
+    entry = 'exec(compile(raw, "<reviewed-static-platform>", "exec"), {"__name__": "__main__", "PLATFORM_RAW": raw})'
+    assert jobs.count(check) == jobs.count(entry) == 1 and jobs.index(check) < jobs.index(entry)
+    assert jobs.count('        run: |') == 2 and 'continue-on-error:' not in jobs
     assert all(x not in source for x in ('upload-artifact', 'download-artifact', 'GH_TOKEN:', 'secrets.', 'continue-on-error:'))
     # Hard-inactive exact source; any later activation or bridge change
     # requires an independently reviewed workflow-contract update.
@@ -147,16 +170,21 @@ def check_static_mutations(source):
         (" || inputs.stage == 'alpha-002'", " || inputs.stage == 'alpha-001'"),
         ("&& 6 ||", "&& 7 ||"), ("&& 12 ||", "&& 13 ||"), ("|| 18 }}", "|| 19 }}"),
         ("options: [preview, control, alpha-002]", "options: [preview, control, alpha-001]"),
-        ("persist-credentials: false", "persist-credentials: true"),
-        ("fetch-depth: 0", "fetch-depth: 1"),
+        ("sudo --preserve-env=", "sudo --preserve-env=UNREVIEWED,"),
+        ("STATIC_API_TOKEN: "+chr(36)+"{{ github.token }}", "STATIC_API_TOKEN: untrusted"),
         ("    environment: alpha002-static\n", ""),
-        ("env -i PATH=", "env PATH="),
-        (" -I -B tools/cloud/", " -O tools/cloud/"),
+        (" /usr/bin/python3 -I -B - ", " /usr/bin/python3 -O - "),
+        ("hashlib.sha256(raw).hexdigest() != ", "hashlib.sha256(raw).hexdigest() == "),
+        ("STATIC_PLATFORM_00:", "STATIC_PLATFORM_99:"),
         ("  workflow_dispatch:\n", "  push:\n"),
     ):
         assert old in source
         reject(check_static, source.replace(old, new, 1))
     reject(check_static, source+'      - uses: actions/upload-artifact@'+'a'*40+'\n')
+    # Preserve the old no persisted checkout credentials / no shallow
+    # checkout negatives: either checkout is forbidden in this new lane.
+    for opts in ('          persist-credentials: true\n', '          fetch-depth: 1\n'):
+        reject(check_static, source+'      - uses: actions/checkout@'+'a'*40+'\n        with:\n'+opts)
     reject(check_static, source+'  extra: {runs-on: ubuntu-24.04, steps: []}\n')
 
 
@@ -173,7 +201,10 @@ def main():
         for clause in (OWNER.split(' && ') + QUOTA.split(' && ') + [MAIN]):
             reject(check_manual, source.replace(clause + " && ", "", 1)
                    if clause + " && " in source else source.replace(" && " + clause, "", 1), expected)
-        assert source.index('EXPECTED_SHA:') < source.index('uses: actions/checkout')
+        if name == STATIC_WORKFLOW:
+            assert source.index('EXPECTED_SHA:') < source.index('Run static stage')
+        else:
+            assert source.index('EXPECTED_SHA:') < source.index('uses: actions/checkout')
     # The Alpha control prerequisite and dedicated reviewed APK authorization
     # remain part of their respective exact job predicates.
     for name, clause in (

@@ -4,6 +4,9 @@
 import ast
 import base64
 import copy
+import fcntl
+import os
+import random
 import importlib.util
 import io
 import json
@@ -29,6 +32,9 @@ spec = importlib.util.spec_from_file_location("static_alpha002_test",
                                               ROOT/"tools/cloud/alpha002-static.py")
 static = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(static)
+platform_spec = importlib.util.spec_from_file_location("static_platform_test", ROOT/static.PLATFORM)
+platform = importlib.util.module_from_spec(platform_spec)
+platform_spec.loader.exec_module(platform)
 PIN = "a"*64
 NOW = 10000
 S, P, F = "1"*40, "2"*40, "3"*40
@@ -68,7 +74,7 @@ def independent_pins():
 
 def lock_fixture():
     # Declaration-only test pins; never a real host or source inventory.
-    paths = (static.WORKFLOW, static.SVG, static.CONTRACT, static.PLAN, static.ALPHA_MANIFEST,
+    paths = (static.WORKFLOW, static.PLATFORM, static.SVG, static.CONTRACT, static.PLAN, static.ALPHA_MANIFEST,
              "tools/cloud/alpha002-static.py", "tools/rom/alpha002_pango_observer.c", "source-lock.json",
              *sorted(observation.UNPACK_SOURCES))
     source = {p: {"bytes": 1, "sha256": PIN, "mode": 0o644, "blob": WORKFLOW_BLOB} for p in paths}
@@ -186,7 +192,7 @@ def package_terminal_fixture(stage):
               "bytes": binding.PACKED_SIZE if stage == "control" else 1000,
               "sha256": summary["packed_sha256"], "unpacked_bytes": static.RAW,
               "unpacked_sha256": summary["raw_sha256"], "format": "zstd"}
-    data = {"name": "readom-data-"+version+".img.zst", "bytes": 100,
+    data = {"name": "readom-data-"+version+".img.zst", "bytes": 60896,
             "sha256": "ed2c9c44393c9ac7768854567e6729c5d3d46939f9460e2c1008bc9c98fb2b2c",
             "unpacked_bytes": binding.DATA_SIZE,
             "unpacked_sha256": "414954ac6c405972fb6f6549cbeac94f596ad3785e2b62a26d3f47e1bbef065e",
@@ -209,6 +215,8 @@ def package_terminal_fixture(stage):
                                  b"system_sha256="+static.ORIGINAL.encode()+b"\n", 1)
     ref_files = {n: {"bytes": 1, "sha256": PIN} for n in set(binding.SYMBOLS.values()) |
                  {"cmdline.txt", "pw3-preinit-original.conf", "epdc.ko"}}
+    ref_files["original-release-struct.bin"] = {"bytes": 264, "sha256":
+        "8043feb56828a9bc64c01d1bd4d41018d099a6ff9ec9995296b82939a8bc4118"}
     ref_files.update({"cmdline.txt": {"bytes": len(cmd)+1, "sha256": static.sha((cmd+"\n").encode())},
                       "pw3-preinit-original.conf": {"bytes": len(original_conf), "sha256": static.sha(original_conf)},
                       "data-template.img.zst": payloads[data["name"]]})
@@ -217,7 +225,9 @@ def package_terminal_fixture(stage):
                  "kernel_release": "synthetic", "module_profile": 1,
                  "release_fields": dict(compiled_fields, packed={"bytes": binding.PACKED_SIZE, "sha256": binding.PACKED_SHA},
                                         system={"bytes": static.RAW, "sha256": static.ORIGINAL}),
-                 "release_identity": {"payload_name": "readom-system-v0.1.0.img.zst",
+                 # Synthetic version/URL/CA values are deliberately not claimed original observations.
+                 "release_identity": {"version": "synthetic-upstream", "urls": ["https://example.invalid/original"],
+                                      "ca_sha256": PIN, "payload_name": "readom-system-v0.1.0.img.zst",
                                       "incremental": "eng.builde.20261104.042050",
                                       "template_sha256": data["sha256"]},
                  "cmdline": cmd, "contains_device_data": False, "independently_compiled": False, "files": ref_files}
@@ -257,7 +267,9 @@ def package_terminal_fixture(stage):
                 "qemu": delivery.qemu_log(log, manifest), "qemu_payloads": copy.deepcopy(payloads),
                 "qemu_post_payloads": copy.deepcopy(payloads), "qemu_post_unpacker": dict(unpacker),
                 "qemu_log_base64": base64.b64encode(log).decode(), "manifest_base64": base64.b64encode(manifest_bytes).decode(),
-                "preinit_base64": base64.b64encode(conf).decode(), "artwork": dict(outputs), "commands": [],
+                "preinit_base64": base64.b64encode(conf).decode(), "artwork": dict(outputs),
+                "commands": {"kind": "bounded-direct-diagnostic-only", "records": [
+                    {"argv": ["/synthetic/tool", "argument"], "exit": 0, "stdout_sha256": PIN}]},
                 "aosp_compiled": False, "kernel_compiled": False, "hardware_verified": False,
                 "production_authorized": False, "installable": False}
     run = {"id": scope_value["run_id"], "workflow_id": 9, "run_attempt": 1, "event": "workflow_dispatch",
@@ -795,6 +807,541 @@ class StaticTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unoptimized static driver"):
                 static.main()
             worker.assert_not_called()
+
+
+    def test_platform_owner_prospective_grant_and_history(self):
+        # Actual API transport is NOT mocked as authority; exercise pure
+        # reconciliation of synthetic record shapes, without API access.
+        import datetime
+        timestamp = lambda n: datetime.datetime.fromtimestamp(n, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        authority, grant, observed, lock, prior = fixture("preview")
+        owner, rid = 155229451, 1473245948
+        owner_approval = {"kind": "alpha002-owner-approval", "approved": True, "source_commit": S,
+                          "preview_sha256": None, "outputs": None}
+        hq = {"kind": "alpha002-hq-approval", "approved": True, "source_commit": S,
+              "preview_sha256": None, "target": None, "before_sha256": None,
+              "incremental_before": None, "incremental_after": None}
+        rights = {"kind": "alpha002-zero-retention-rights", "approved": True, "source_commit": S,
+                  "public_evidence": True, "preview_bytes": True, "reference_use": False,
+                  "retention": False, "rights_review_sha256": PIN}
+        grant.update(owner_approval_sha256=platform.digest(owner_approval),
+                     hq_approval_sha256=platform.digest(hq), rights_sha256=platform.digest(rights))
+        settings = dict.fromkeys(("owner_only", "self_review_allowed", "main_only", "admin_bypass_disabled",
+                                  "no_environment_secrets", "standard_public_zero_cost"), True)
+        review = {"kind": "owner-reviewed-platform-settings", "repository_id": rid,
+                  "environment_id": 7, "reviewed_at": NOW-2, "environment_readback_sha256": PIN,
+                  "billing_readback_sha256": PIN, "no_environment_secrets": True,
+                  "admin_bypass_disabled": True, "standard_public_zero_cost": True}
+        settings.update(reviewed_settings=review, reviewed_settings_sha256=platform.digest(review))
+        pin = {"blob": WORKFLOW_BLOB, "bytes": 42, "sha256": PIN}
+        envelope = {"schema": 1, "kind": "alpha002-static-owner-grant", "environment_id": 7,
+                    "environment_name": "alpha002-static", "comment_id": 123, "grant": grant,
+                    "bounds": copy.deepcopy(platform.BOUNDS["preview"]), "provisioning": dict(pin),
+                    "isolation": dict(pin), "owner_approval": owner_approval, "hq_approval": hq,
+                    "rights": rights, "settings": settings, "prior_comments": {"preview": None, "control": None}}
+        comment = {"id": 123, "user": {"id": owner}, "updated_at": timestamp(NOW-1)}
+        run = {"id": 10, "workflow_id": 9, "run_attempt": 1, "event": "workflow_dispatch",
+               "head_branch": "main", "head_sha": P, "path": static.WORKFLOW,
+               "repository": {"id": rid}, "head_repository": {"id": rid}, "actor": {"id": owner},
+               "triggering_actor": {"id": owner}, "status": "in_progress", "conclusion": None}
+        jobs = {"total_count": 1, "jobs": [{"id": 110, "run_id": 10, "run_attempt": 1, "head_sha": P,
+                 "name": "Static Alpha002 preview", "status": "in_progress", "conclusion": None,
+                 "started_at": timestamp(NOW)}]}
+        def approval(e):
+            return [{"state": "approved", "user": {"id": owner},
+                     "environments": [{"id": 7, "name": "alpha002-static"}],
+                     "comment": "alpha002-static grant 123 sha256 "+platform.digest(e)}]
+        approvals = approval(envelope)
+        self.assertEqual(platform.approval_comment(approvals), 123)
+        actual = platform.approval_records(envelope, comment, run, jobs, approvals, WORKFLOW_BLOB, NOW, False)
+        self.assertEqual(actual["envelope_sha256"], platform.digest(envelope))
+        self.assertEqual(actual["started"], NOW)
+        self.assertEqual(platform.approval_records(envelope, comment, dict(run, path=static.WORKFLOW+"@main"),
+                         jobs, approvals, WORKFLOW_BLOB, NOW, False), actual)
+        for suffix in ("@other", "@refs/heads/main", "@"+P, "@main@main"):
+            with self.assertRaisesRegex(ValueError, "actual GitHub run identity"):
+                platform.approval_records(envelope, comment, dict(run, path=static.WORKFLOW+suffix),
+                                          jobs, approvals, WORKFLOW_BLOB, NOW, False)
+        platform.semantic_approvals(envelope, prior, static)
+        for label, path, value in (
+            ("retention", ("grant", "retention"), True),
+            ("job", ("grant", "scope", "job_id"), 999),
+            ("attempt", ("grant", "scope", "attempt"), 2),
+            ("actor", ("grant", "scope", "actor_id"), 1),
+            ("expiry", ("grant", "expires"), NOW),
+            ("future grant", ("grant", "issued"), NOW+1),
+            ("workflow", ("grant", "scope", "workflow_blob"), "f"*40),
+            ("bounds", ("bounds", "scratch_bytes"), 64*static.MIB+1),
+            ("settings", ("settings", "owner_only"), False),
+            ("quota", ("grant", "free_quota_confirmed"), False),
+            ("rights digest", ("grant", "rights_sha256"), "b"*64),
+            ("prior", ("prior_comments", "control"), 222),
+        ):
+            with self.subTest(label=label):
+                edited = copy.deepcopy(envelope)
+                at = edited
+                for key in path[:-1]:
+                    at = at[key]
+                at[path[-1]] = value
+                # Bind the edited grant to the synthetic approval, so the
+                # semantic predicate, not just a stale digest, rejects it.
+                with self.assertRaises(ValueError):
+                    platform.approval_records(edited, comment, run, jobs, approval(edited), WORKFLOW_BLOB, NOW, False)
+        edited = copy.deepcopy(envelope)
+        edited["grant"]["plan_sha256"] = "c"*64
+        with self.assertRaisesRegex(ValueError, "exact owner environment approval digest"):
+            platform.approval_records(edited, comment, run, jobs, approvals, WORKFLOW_BLOB, NOW, False)
+        for records in ([], approvals+copy.deepcopy(approvals),
+                        [dict(approvals[0], state="rejected")],
+                        [dict(approvals[0], user={"id": 1})],
+                        [dict(approvals[0], environments=[{"id": 8, "name": "alpha002-static"}])]):
+            with self.assertRaises(ValueError):
+                platform.approval_records(envelope, comment, run, jobs, records, WORKFLOW_BLOB, NOW, False)
+        bad_comment = dict(comment, user={"id": 1})
+        with self.assertRaisesRegex(ValueError, "sole-owner grant envelope"):
+            platform.approval_records(envelope, bad_comment, run, jobs, approvals, WORKFLOW_BLOB, NOW, False)
+        terminal_run = dict(run, status="completed", conclusion="success")
+        terminal_jobs = copy.deepcopy(jobs)
+        terminal_jobs["jobs"][0].update(status="completed", conclusion="success", completed_at=timestamp(NOW+29))
+        self.assertEqual(platform.approval_records(envelope, comment, terminal_run, terminal_jobs, approvals,
+                         WORKFLOW_BLOB, NOW+1000, True), actual)
+        terminal_jobs["jobs"][0]["completed_at"] = timestamp(NOW+31)
+        with self.assertRaisesRegex(ValueError, "completed within original grant/job window"):
+            platform.approval_records(envelope, comment, terminal_run, terminal_jobs, approvals,
+                                      WORKFLOW_BLOB, NOW+1000, True)
+
+    def test_platform_independent_cleanup_and_execution_reconciliation(self):
+        lock = lock_fixture()
+        bounds = copy.deepcopy(platform.BOUNDS["preview"])
+        roles = lock["render_roles"]
+        # Synthetic file declarations, not measured binaries or real trace.
+        for key in ("python", "rsvg-convert", "convert", "fc-match", "git"):
+            lock["render_files"][roles[key]]["mode"] = 0o755
+        counts = {roles["rsvg-convert"]: 2, roles["convert"]: 2, roles["fc-match"]: 4, roles["git"]: 9,
+                  roles["python"]: 1}
+        trace = {"trace_sha256": PIN, "trace_bytes": 100, "trace_files": 5, "exec_counts": counts,
+                 "zero_exit_counts": dict(counts), "failed_execs": 0, "renderer_face_processes": 2}
+        boundary_record = {"uid": 65534, "gid": 65534, "caps": 0, "no_new_privs": True, "seccomp": 2,
+                           "private_namespaces": True, "readonly_root": True, "network_closed": True}
+        outer = {"memory_peak": 1024, "cpu_usec": 100, "pids_limit": bounds["pids"], "network_bytes": 100,
+                 "pool_capacity": 1024, "pool_inodes": 16, "scratch_capacity": 1024, "scratch_inodes": 16,
+                 "pool_removed": True, "scratch_removed": True, "children_reaped": True,
+                 "mounts_removed": True, "network_removed": True}
+        evidence = {"schema": 1, "kind": "alpha002-static-platform-evidence", "scope": scope("preview", P, 10),
+                    "grant_sha256": PIN, "admission": {}, "bounds": bounds, "finished": NOW,
+                    "worker_sha256": PIN, "worker_observation": {"boundary": boundary_record, "execution": trace},
+                    "provisioning_observation": {"observer": {"boundary": boundary_record,
+                        "execution": {"trace_sha256": PIN, "trace_bytes": 10, "trace_files": 1,
+                                      "required_execs": {"compiler": 1}}}},
+                    "original_reference_sha256": None, "original_identity": None, "cleanup": {}, "outer": outer,
+                    "source_sha256": platform.digest(lock["source_files"]), "host_sha256": platform.digest(lock["render_files"]),
+                    "provisioning_sha256": lock["provisioning_sha256"], "isolation_sha256": lock["isolation_sha256"],
+                    "bootstrap_python": "/usr/bin/python3.12"}
+        self.assertEqual(platform.verify_platform_evidence(evidence, bounds, "preview", lock), evidence)
+        for path, value, reason in (
+            (("outer", "children_reaped"), False, "outer resource/cleanup"),
+            (("outer", "scratch_removed"), False, "outer resource/cleanup"),
+            (("outer", "mounts_removed"), False, "outer resource/cleanup"),
+            (("outer", "network_bytes"), bounds["network_bytes"]+1, "outer resource/cleanup"),
+            (("outer", "scratch_capacity"), bounds["scratch_bytes"], "outer resource/cleanup"),
+            (("worker_observation", "boundary", "caps"), 1, "worker boundary"),
+            (("worker_observation", "execution", "zero_exit_counts"), {}, "observed required executions"),
+            (("worker_observation", "execution", "trace_bytes"), 64*static.MIB+1, "execution observation"),
+            (("host_sha256",), "b"*64, "terminal closure binding"),
+            (("original_identity",), {"unexpected": True}, "stage-scoped original"),
+        ):
+            with self.subTest(path=path):
+                bad = copy.deepcopy(evidence)
+                target = bad
+                for key in path[:-1]:
+                    target = target[key]
+                target[path[-1]] = value
+                with self.assertRaisesRegex(ValueError, reason):
+                    platform.verify_platform_evidence(bad, bounds, "preview", lock)
+
+    def test_terminal_original_extent_and_diagnostic_command_rejections(self):
+        cases = (
+            (("reference_bindings", "release_identity", "urls"), [], "terminal original installer identity"),
+            (("reference_bindings", "release_identity", "ca_sha256"), "short", "terminal original installer identity"),
+            (("reference_bindings", "files", "original-release-struct.bin", "bytes"), 263, "terminal original release structure pin"),
+            (("reference_bindings", "files", "original-release-struct.bin", "sha256"), PIN, "terminal original release structure pin"),
+            (("reference_bindings", "files", "data-template.img.zst", "bytes"), 60895, "terminal original template file"),
+            (("commands", "kind"), "complete-execution-history", "bounded diagnostic command inventory"),
+            (("commands", "records"), [{"argv": ["/synthetic/tool"], "exit": 1, "stdout_sha256": PIN}], "bounded diagnostic command record"),
+            (("commands", "records"), [{"argv": ["x"*4097], "exit": 0, "stdout_sha256": PIN}], "bounded diagnostic command record"),
+        )
+        for path, value, reason in cases:
+            with self.subTest(path=path):
+                args, evidence = package_terminal_fixture("control")
+                self.assertEqual(static.terminal_evidence(*args), args[1])
+                target = evidence
+                for key in path[:-1]:
+                    target = target[key]
+                target[path[-1]] = value
+                if path[0] == "reference_bindings":
+                    evidence["launcher_receipt"]["module_provenance"] = copy.deepcopy(evidence["reference_bindings"])
+                with self.assertRaisesRegex(ValueError, reason):
+                    static.terminal_evidence(*rebind_package_terminal(args, evidence))
+        args, evidence = package_terminal_fixture("control")
+        self.assertEqual(static.terminal_evidence(*args), args[1])
+        del evidence["reference_bindings"]["release_identity"]["version"]
+        evidence["launcher_receipt"]["module_provenance"] = copy.deepcopy(evidence["reference_bindings"])
+        with self.assertRaisesRegex(ValueError, "exact static record fields"):
+            static.terminal_evidence(*rebind_package_terminal(args, evidence))
+
+    def test_forged_worker_result_never_creates_terminal_authority(self):
+        authority, grant, observed, lock, prior = fixture("preview")
+        sealed = {"authority": authority, "grant": grant, "observed": observed, "lock": lock,
+                  "prior": prior, "job_end_mono": NOW+30}
+        with mock.patch.object(static.os, "getpid", return_value=2), \
+             mock.patch.object(static.sys, "stdout") as out:
+            with self.assertRaisesRegex(ValueError, "authenticated static platform approval"):
+                static.admit_platform(authority)
+            with self.assertRaises(ValueError):
+                static.finish_platform(sealed, {})
+            out.buffer.write.assert_not_called()
+        # Only the independently installed immutable boundary is sufficient;
+        # no environment-only or supplied dict can create it.
+        self.assertFalse(static.SESSION.is_relative_to(static.ROOT))
+
+
+    def test_platform_preimport_source_closure_rejects_extra_or_changed_files(self):
+        # No imports from the fixture tree. Exercise byte and name closure only.
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            source = root/"example.py"
+            body = b"synthetic bytes, not executable Python\n"
+            source.write_bytes(body)
+            source.chmod(0o644)
+            authority = root/static.AUTHORITY
+            authority.parent.mkdir(parents=True)
+            authority.write_bytes(b"synthetic authority")
+            lock = {"source_files": {"example.py": {"bytes": len(body), "sha256": platform.sha(body),
+                    "blob": platform.git_blob(body), "mode": 0o644}}}
+            platform.verify_source(root, lock)
+            (root/"extra.py").write_bytes(b"unapproved")
+            with self.assertRaisesRegex(ValueError, "extra executable source file"):
+                platform.verify_source(root, lock)
+            (root/"extra.py").unlink()
+            source.write_bytes(b"x"*len(body))
+            with self.assertRaisesRegex(ValueError, "actual pinned file"):
+                platform.verify_source(root, lock)
+            source.write_bytes(body)
+            source.chmod(0o755)
+            with self.assertRaisesRegex(ValueError, "actual pinned file"):
+                platform.verify_source(root, lock)
+
+    def test_platform_actual_trace_requires_renderer_font_opens_and_success(self):
+        roles = dict(lock_fixture()["render_roles"], source_executables=[])
+        approved = {roles[k]: {"mode": 0o755} for k in ("python", "git", "rsvg-convert", "convert", "fc-match")}
+        approved.update({roles[k]: {"mode": 0o644} for k in ("observer", "DejaVuSans.ttf", "DejaVuSans-Bold.ttf")})
+        # Declaration-only strace-shaped bytes. Never launch a process.
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            paths = [roles["python"], roles["git"], *([roles["rsvg-convert"]]*2),
+                     *([roles["convert"]]*2), *([roles["fc-match"]]*4)]
+            for i, path in enumerate(paths):
+                lines = ['execve('+json.dumps(path)+', ['+json.dumps(path)+'], 0x123 /* 1 var */) = 0']
+                if path == roles["rsvg-convert"]:
+                    lines.extend('openat(AT_FDCWD, '+json.dumps(roles[k])+', O_RDONLY) = 3'
+                                 for k in ("observer", "DejaVuSans.ttf", "DejaVuSans-Bold.ttf"))
+                lines.append("+++ exited with 0 +++")
+                (root/("trace."+str(i+1))).write_text("\n".join(lines)+"\n")
+            with mock.patch.object(platform, "binary", return_value="/usr/bin/python3.12"):
+                observed = platform.trace_summary(root, approved, roles, "worker")
+                self.assertEqual(observed["renderer_face_processes"], 2)
+                self.assertEqual(observed["zero_exit_counts"][roles["convert"]], 2)
+                file = root/"trace.3"
+                original = file.read_text()
+                file.write_text("\n".join(l for l in original.splitlines()
+                                         if roles["observer"] not in l)+"\n")
+                with self.assertRaisesRegex(ValueError, "actual observer and both font opens"):
+                    platform.trace_summary(root, approved, roles, "worker")
+                file.write_text(original.replace("exited with 0", "exited with 1"))
+                with self.assertRaisesRegex(ValueError, "actual successful double renderer"):
+                    platform.trace_summary(root, approved, roles, "worker")
+                file.write_text(original.replace(roles["rsvg-convert"], "/unapproved/program"))
+                with self.assertRaisesRegex(ValueError, "actual approved executable closure"):
+                    platform.trace_summary(root, approved, roles, "worker")
+
+    def test_platform_origin_kernel_allowset_exact_readback(self):
+        # Synthetic DNS/netlink results only; this does not prove kernel quota
+        # support or contact any endpoint.
+        public = "93.184.216.34"
+        end = platform.time.monotonic()+30
+        addr = lambda ip: (2, 1, 6, "", (ip, 443))
+        record = {"nftables": [{"set": {"family": "inet", "table": "a2budget", "name": "allowed_v4",
+                                        "type": "ipv4_addr", "elem": [public]}}]}
+        with mock.patch.object(platform.socket, "getaddrinfo", return_value=[addr(public)]), \
+             mock.patch.object(platform, "binary", return_value="/synthetic/nft"), \
+             mock.patch.object(platform, "command", side_effect=[b"", platform.canonical(record)]) as call:
+            platform.allow_origin("example.invalid", end)
+            self.assertEqual(call.call_count, 2)
+            self.assertIn(b"flush set inet a2budget allowed_v4\n", call.call_args_list[0].kwargs["data"])
+            self.assertIn(public.encode(), call.call_args_list[0].kwargs["data"])
+        with mock.patch.object(platform.socket, "getaddrinfo", return_value=[addr("127.0.0.1")]), \
+             mock.patch.object(platform, "command") as call:
+            with self.assertRaisesRegex(ValueError, "public IPv4 origin"):
+                platform.allow_origin("example.invalid", end)
+            call.assert_not_called()
+        record["nftables"][0]["set"]["elem"] = ["8.8.8.8"]
+        with mock.patch.object(platform.socket, "getaddrinfo", return_value=[addr(public)]), \
+             mock.patch.object(platform, "binary", return_value="/synthetic/nft"), \
+             mock.patch.object(platform, "command", side_effect=[b"", platform.canonical(record)]):
+            with self.assertRaisesRegex(ValueError, "exact acquisition destination allowset"):
+                platform.allow_origin("example.invalid", end)
+
+
+    def test_replacement_actual_compiled_receipt_hyphenated_reference_key(self):
+        # Real verify_compiled receipt reconciliation, with synthetic ELF
+        # extractor and byte readers. No actual ELF or native tool execution.
+        args, evidence = package_terminal_fixture("control")
+        manifest = evidence["manifest"]
+        summary = args[1]["package"]
+        reference = copy.deepcopy(evidence["reference_bindings"])
+        binding = args[0]["reference"].b
+        first = b"synthetic launcher\n"
+        conf = base64.b64decode(evidence["preinit_base64"])
+        elf = b"synthetic compiled helper\0"+conf+b"\0"
+        screens = b"synthetic screens"
+        manifest_bytes = base64.b64decode(evidence["manifest_base64"])
+        receipt = copy.deepcopy(evidence["launcher_receipt"])
+        receipt.update(launcher_bytes=len(first), helper_sha256=static.sha(elf))
+        receipt["installer"]["screens_sha256"] = static.sha(screens)
+        original_data = {name: b"synthetic "+name.encode() for name in binding.SYMBOLS.values()}
+        original_data["pw3-preinit-original.conf"] = conf
+        symbols = {key: original_data[name] for key, name in binding.SYMBOLS.items()}
+        symbols["pw3_screens"] = screens
+        work = Path("/scratch/synthetic")
+        raw = work/"original.raw"
+        files = {
+            work/"payload/manifest.json": manifest_bytes,
+            work/"payload"/manifest["files"]["data"]["name"]: original_data["data-template.img.zst"],
+            work/"pw3-preinit.conf": conf,
+            work/"launcher/Readom.sh": first, work/"repeat/Readom.sh": first,
+            work/"launcher/helper": elf, work/"repeat/helper": elf,
+            work/"screens/screens.bin": screens, work/"screens/build-result.json": b"{}",
+            static.ROOT/"boot/launcher/launcher-template.sh": b"synthetic template",
+        }
+        def read(path, _cap):
+            if path in (work/"launcher/build-result.json", work/"repeat/build-result.json"):
+                return static.canonical(receipt)
+            return files[path]
+        def file_digest(path, _cap):
+            if path == raw:
+                return {"bytes": static.RAW, "sha256": summary["raw_sha256"]}
+            f = manifest["files"]["system"]
+            self.assertEqual(path, work/"payload"/f["name"])
+            return {k: f[k] for k in ("bytes", "sha256")}
+        safe_mock = SimpleNamespace(read=read, json_bytes=json.loads, file_digest=file_digest)
+        binding_mock = SimpleNamespace(SYMBOLS=binding.SYMBOLS, fields=binding.fields,
+            elf_symbols=mock.Mock(return_value=symbols),
+            release_fields=mock.Mock(return_value=evidence["compiled_release_fields"]),
+            release_identity=mock.Mock(return_value=evidence["compiled_release_identity"]))
+        package_mock = SimpleNamespace(CA_SHA=packaging.CA_SHA, FONTS=packaging.FONTS,
+                                       shell_helper=mock.Mock(return_value=summary["launcher_sha256"]))
+        delivery_mock = SimpleNamespace(expected_shell=mock.Mock(return_value=first))
+        helper = SimpleNamespace(b=binding_mock, launcher=SimpleNamespace(validate_screen_binding=mock.Mock()))
+        mods = {"alpha002_inputs": safe_mock, "alpha002_packaging": package_mock,
+                "alpha002_delivery": delivery_mock, "reference": helper}
+        def verify():
+            return static.verify_compiled(mods, work, manifest, original_data, reference,
+                                          raw, summary["raw_sha256"], summary["incremental"])
+        self.assertEqual(verify(), (evidence["compiled_release_identity"], receipt, evidence["compiled_release_fields"]))
+        helper.launcher.validate_screen_binding.assert_called_once_with({}, manifest_bytes, screens)
+        # Rebind module provenance so the wrong filename reaches the actual
+        # compiled receipt's public-initramfs identity predicate.
+        reference["files"]["public_initramfs.cpio.gz"] = reference["files"].pop("public-initramfs.cpio.gz")
+        receipt["module_provenance"] = copy.deepcopy(reference)
+        with self.assertRaisesRegex(ValueError, "actual complete launcher provenance"):
+            verify()
+
+    def test_replacement_terminal_exact_workflow_path_forms(self):
+        args, evidence = package_terminal_fixture("control")
+        self.assertEqual(static.terminal_evidence(*args), args[1])
+        for suffix in ("@main", "@other", "@refs/heads/main", "@"+F, "@main@main"):
+            edited = list(args)
+            edited[3] = dict(args[3], path=static.WORKFLOW+suffix)
+            edited[1] = dict(args[1], run_sha256=static.digest(edited[3]))
+            if suffix == "@main":
+                self.assertEqual(static.terminal_evidence(*edited), edited[1])
+            else:
+                with self.assertRaisesRegex(ValueError, "actual static terminal run"):
+                    static.terminal_evidence(*edited)
+
+    def test_replacement_synthetic_subnet_collision_and_direct_observer_link(self):
+        self.assertIsNone(platform.synthetic_collision([{"dst": "default"}], [], ["8.8.8.8"]))
+        with self.assertRaisesRegex(ValueError, "synthetic route collision"):
+            platform.synthetic_collision([{"dst": platform.SYNTHETIC_NET}], [], [])
+        with self.assertRaisesRegex(ValueError, "synthetic address collision"):
+            platform.synthetic_collision([], [{"addr_info": [{"family": "inet",
+                "local": platform.SYNTHETIC_HOST, "prefixlen": 30}]}], [])
+        with self.assertRaisesRegex(ValueError, "synthetic resolver collision"):
+            platform.synthetic_collision([], [], [platform.SYNTHETIC_PEER])
+        compiler = "/usr/bin/gcc"
+        libs = ("pangocairo-1.0", "pangoft2-1.0", "pango-1.0", "cairo", "gobject-2.0", "fontconfig")
+        expected = dict.fromkeys(["/usr/include/pango-1.0/pango/pango.h", "/usr/include/cairo/cairo.h",
+            "/usr/include/glib-2.0/gobject/gobject.h", "/usr/lib/x86_64-linux-gnu/glib-2.0/include/glibconfig.h",
+            *("/usr/lib/x86_64-linux-gnu/lib"+n+".so" for n in libs)], {})
+        argv = platform.observer_argv(compiler, expected)
+        self.assertEqual(argv[0], compiler)
+        self.assertIn("-Wl,-z,relro,-z,now,-z,defs", argv)
+        self.assertTrue(all("-l"+n in argv for n in libs))
+        for library in ("pango-1.0", "cairo", "gobject-2.0"):
+            altered = dict(expected)
+            del altered["/usr/lib/x86_64-linux-gnu/lib"+library+".so"]
+            with self.assertRaisesRegex(ValueError, "direct linker files"):
+                platform.observer_argv(compiler, altered)
+
+    def test_replacement_private_result_framing_and_catchable_termination(self):
+        # Ordinary Linux memfd fixture only, no supervisor/worker execution.
+        for kind in ("valid", "empty", "overbound", "tail", "noncanonical"):
+            fd = os.memfd_create("synthetic-result", os.MFD_CLOEXEC|os.MFD_ALLOW_SEALING)
+            try:
+                os.ftruncate(fd, platform.RESULT_CAP+8)
+                fcntl.fcntl(fd, fcntl.F_ADD_SEALS, fcntl.F_SEAL_GROW|fcntl.F_SEAL_SHRINK)
+                body = b'{"kind":"synthetic"}\n' if kind != "noncanonical" else b'{ "kind":"synthetic"}\n'
+                size = 0 if kind == "empty" else platform.RESULT_CAP+1 if kind == "overbound" else len(body)
+                os.pwrite(fd, size.to_bytes(8, "big")+body, 0)
+                if kind == "tail":
+                    os.pwrite(fd, b"x", 8+len(body))
+                if kind == "valid":
+                    self.assertEqual(platform.read_result_frame(fd), body)
+                    self.assertTrue(fcntl.fcntl(fd, fcntl.F_GET_SEALS) & fcntl.F_SEAL_WRITE)
+                else:
+                    with self.assertRaises(ValueError):
+                        platform.read_result_frame(fd)
+            finally:
+                os.close(fd)
+        for sig in (platform.signal.SIGTERM, platform.signal.SIGINT, platform.signal.SIGHUP, platform.signal.SIGALRM):
+            latch = platform.TerminationLatch()
+            with self.assertRaisesRegex(TimeoutError, "watchdog termination"):
+                latch.handle(sig, None)
+            self.assertTrue(latch.cancelled)
+            self.assertEqual(latch.begin_cleanup(1000, 120, 10), 130)
+            latch.handle(sig, None)
+            self.assertTrue(latch.cancelled)
+            self.assertTrue(latch.cleaning)
+        self.assertEqual(platform.TerminationLatch().begin_cleanup(12, 120, 10), 25)
+
+    def test_replacement_preuse_import_guard_rejects_unpinned_origin(self):
+        # Synthetic file finder. Do not import the fixture or call any loader.
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            project = root/"repo"
+            project.mkdir()
+            host = root/"host_module.py"
+            body = b"synthetic source bytes only\n"
+            host.write_bytes(body)
+            host.chmod(0o644)
+            rec = {"bytes": len(body), "sha256": platform.sha(body), "mode": 0o644}
+            guard = platform.PinnedImportGuard({str(host): rec}, set(), project, {})
+            spec = importlib.util.spec_from_file_location("synthetic_host", host)
+            with mock.patch.object(platform.importlib.machinery.PathFinder, "find_spec", return_value=spec):
+                self.assertIsInstance(guard.find_spec("synthetic_host").loader, platform.PinnedSourceLoader)
+            with mock.patch.object(platform.importlib.machinery.PathFinder, "find_spec", return_value=spec):
+                with self.assertRaisesRegex(ValueError, "unapproved pre-use host import"):
+                    platform.PinnedImportGuard({}, set(), project, {}).find_spec("synthetic_host")
+            host.write_bytes(b"x"*len(body))
+            with mock.patch.object(platform.importlib.machinery.PathFinder, "find_spec", return_value=spec):
+                with self.assertRaisesRegex(ValueError, "actual pinned file"):
+                    guard.find_spec("synthetic_host")
+
+    def test_replacement_observed_qemu_cases_and_public_evidence_projection(self):
+        args, evidence = package_terminal_fixture("control")
+        lock = args[2]
+        roles = dict(lock["render_roles"], **lock["package_roles"])
+        manifest = evidence["manifest"]
+        scratch = "/scratch/alpha002-static-abcdefgh"
+        unit = scratch+"/tmp/pw3-unpack-test-abcdefgh"
+        qemu = roles["qemu"]
+        binary = platform.CHECKED+"/unpack/pw3-unpack"
+        rnd = random.Random(7)
+        image = rnd.randbytes(3 << 20)+bytes(20 << 20)+rnd.randbytes(1 << 20)+b"end"
+        size, pin = len(image), static.sha(image)
+        whole = bytes(20 << 20)
+        far = rnd.randbytes(1 << 20)
+        wide = far+bytes(12 << 20)+far
+        outputs = [(size, pin)]*3+[(len(whole), static.sha(whole)), (len(wide), static.sha(wide)),
+            (size, pin), (size, pin), (size, static.sha(b"x")), (size+1, pin), (size-1, pin),
+            (size, pin), (size, pin), (1, "0"*64)]
+        qrows = []
+        for i, (length, h) in enumerate(outputs):
+            input_size = 1 if i == 12 else 100 if i == 10 else 300
+            input_hash = "0"*64 if i == 12 else PIN
+            qrows.append({"path": qemu, "at": 100+i, "exit": platform.QEMU_EXITS[i],
+                "argv": [qemu, binary, unit+("/none" if i == 12 else "/a.zst"), str(input_size),
+                         input_hash, "/dev/full" if i == 11 else unit+"/out.img", str(length), h]})
+        for i, role in enumerate(("system", "data"), 13):
+            f = manifest["files"][role]
+            qrows.append({"path": qemu, "at": 100+i, "exit": 0, "argv": [qemu, binary,
+                platform.CHECKED+"/payload/"+f["name"], str(f["bytes"]), f["sha256"],
+                scratch+"/qemu-unpack/payload-"+role+".img", str(f["unpacked_bytes"]), f["unpacked_sha256"]]})
+        release = platform.qemu_projection(qrows, manifest, scratch, qemu)
+        self.assertEqual(len(release), 2)
+        for index, arg, value, reason in ((4, None, 0, "mandatory QEMU case exits"),
+                (5, 4, "b"*64, "same original unit stream identity"),
+                (13, 4, "b"*64, "exact QEMU release payload arguments"),
+                (14, 1, "/unapproved/binary", "QEMU executable and argument framing")):
+            bad = copy.deepcopy(qrows)
+            if arg is None:
+                bad[index]["exit"] = value
+            else:
+                bad[index]["argv"][arg] = value
+            with self.assertRaisesRegex(ValueError, reason):
+                platform.qemu_projection(bad, manifest, scratch, qemu)
+        # Use the actual public projection grammar, while preserving the
+        # unchanged mandatory QEMU case names and expected exits.
+        raw = base64.b64decode(evidence["qemu_log_base64"]).decode().splitlines()
+        raw[11] = raw[11][:-1]+", error 4 the store filled up while writing (123 more bytes needed): No space left on device)"
+        raw[4] = raw[4][:-1]+", arbitrary private diagnostic not for publication)"
+        projected = static.public_qemu_log(delivery, ("\n".join(raw)+"\n").encode(), manifest)
+        self.assertNotIn(b"arbitrary private diagnostic", projected)
+        self.assertIn(b"123 more bytes needed", projected)
+        self.assertEqual(delivery.qemu_log(projected, manifest)["checks"], 15)
+        self.assertEqual(static.public_qemu_log(delivery, projected, manifest), projected)
+        evidence["qemu_log_base64"] = base64.b64encode(projected).decode()
+        evidence["qemu"] = delivery.qemu_log(projected, manifest)
+        ordered = {k: manifest[k] for k in ("schema", "version", "built_utc", "built", "data_format", "boot_image_sha256")}
+        ordered["files"] = {role: {k: manifest["files"][role][k] for k in
+            ("name", "bytes", "sha256", "unpacked_bytes", "unpacked_sha256", "format")} for role in ("system", "data")}
+        manifest_bytes = (json.dumps(ordered, indent=2)+"\n").encode()
+        evidence["manifest_base64"] = base64.b64encode(manifest_bytes).decode()
+        evidence["launcher_receipt"]["installer"]["screens_manifest_sha256"] = static.sha(manifest_bytes)
+        scripts = static.build_diagnostic_argv(scratch, "/repo", roles["python"], "control", manifest["version"])
+        build_rows = [{"path": roles["python"], "argv": argv, "exit": 0, "at": 10+i*10}
+                      for i, argv in enumerate(scripts)]
+        link_rows = [{"path": roles["compiler"], "argv": [roles["compiler"], "-static", "-o", scratch+"/"+name],
+                      "exit": 0, "at": when} for name, when in
+                      (("unpack/pw3-unpack", 11), ("launcher/helper", 31), ("repeat/helper", 41))]
+        rows = sorted(build_rows+link_rows+qrows, key=lambda row: row["at"])
+        evidence["commands"]["records"] = static.public_build_diagnostics(
+            [dict(row, stdout_sha256=PIN) for row in build_rows], scratch, "/repo", roles["python"], "control", manifest["version"])
+        checked = {k: copy.deepcopy(evidence[k]) for k in ("manifest", "unpacker", "unpack_receipt",
+                   "launcher_receipt", "compiled_release_identity", "compiled_release_fields")}
+        checked.update(scratch=scratch, payloads=copy.deepcopy(evidence["qemu_payloads"]),
+                       manifest_sha256=static.sha(manifest_bytes))
+        observed = platform.package_execution(static, args[0], rows, roles, checked, "control", evidence)
+        recipe = {"public_modules": copy.deepcopy(evidence["kernel_modules"])}
+        self.assertEqual(platform.public_package_evidence(static, args[0], evidence, observed, recipe, roles, "control"), evidence)
+        # Rebound manifest/launcher/evidence identities still reconcile with
+        # the stored ZIP projection; no archive is constructed in this test.
+        rebound = rebind_package_terminal(args, evidence)
+        self.assertEqual(static.terminal_evidence(*rebound), rebound[1])
+        bad = copy.deepcopy(rows)
+        bad[0]["argv"][2] = "/repo/unapproved.py"
+        with self.assertRaisesRegex(ValueError, "mandatory build/test script arguments"):
+            platform.package_execution(static, args[0], bad, roles, checked, "control", evidence)
+        bad = copy.deepcopy(evidence)
+        bad["commands"]["records"][0]["argv"][-1] = "unexpected"
+        with self.assertRaisesRegex(ValueError, "public diagnostic argv projection"):
+            platform.public_package_evidence(static, args[0], bad, observed, recipe, roles, "control")
+        bad = copy.deepcopy(evidence)
+        bad["qemu_log_base64"] = base64.b64encode(projected.replace(b"(exit 3)", b"(exit 3, unapproved text)", 1)).decode()
+        with self.assertRaisesRegex(ValueError, "public QEMU transcript projection"):
+            platform.public_package_evidence(static, args[0], bad, observed, recipe, roles, "control")
+        with self.assertRaisesRegex(ValueError, "reviewed public module identities"):
+            platform.public_package_evidence(static, args[0], evidence, observed, {"public_modules": {}}, roles, "control")
 
 
 if __name__ == "__main__":

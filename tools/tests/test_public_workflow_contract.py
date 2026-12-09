@@ -54,6 +54,12 @@ MANUAL_GATES = {
         + " && github.sha == inputs.expected_sha"
         + " && vars.ALPHA002_STATIC_APPROVED_STAGE == inputs.stage"
         + " && (inputs.stage == 'preview' || inputs.stage == 'control' || inputs.stage == 'alpha-002') && false",
+    'alpha002-minimal.yml': MANUAL + " && " + MAIN + " && " + QUOTA
+        + " && vars.ALPHA002_MINIMAL_AUTHORIZED == 'true'"
+        + " && vars.ALPHA002_MINIMAL_APPROVED_SHA == inputs.expected_sha"
+        + " && github.sha == inputs.expected_sha"
+        + " && vars.ALPHA002_MINIMAL_APPROVED_STAGE == inputs.stage"
+        + " && (inputs.stage == 'preview' || inputs.stage == 'control' || inputs.stage == 'alpha-002') && false",
 }
 # Inactive source draft, never an active manual build lane.
 INACTIVE_PREVIEW = 'alpha002-guarded-preview.yml'
@@ -62,6 +68,8 @@ STATIC_WORKFLOW = 'alpha002-static.yml'
 STATIC_BLOB = '4b9a545ff995f444cdef7b80f02c8933d8cbbce7'
 STATIC_PLATFORM_BLOB = '677b045df38611b33b1a4a13b538c27a53a79fbe'
 STATIC_PLATFORM_SHA256 = 'a3da16074af00e5e5a2e4bad57fb538fee7fbcb66056acfd2a2b7ef05070944c'
+MINIMAL_WORKFLOW = 'alpha002-minimal.yml'
+MINIMAL_BLOB = 'a6527616ed49107c754406676be8986cfb671a26'
 
 DIAGNOSTIC_GATE = ("github.repository_id == '1473245948' && " + MAIN
     + " && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && "
@@ -188,6 +196,48 @@ def check_static_mutations(source):
     reject(check_static, source+'  extra: {runs-on: ubuntu-24.04, steps: []}\n')
 
 
+def check_minimal(source):
+    check_manual(source, MANUAL_GATES[MINIMAL_WORKFLOW])
+    header, sep, jobs = source.partition('\njobs:\n')
+    assert sep and re.findall(r'^  ([a-z_]+):', header.split('permissions:', 1)[0], re.M) == ['workflow_dispatch']
+    assert re.findall(r'^  ([a-zA-Z0-9_-]+):$', jobs, re.M) == ['minimal']
+    assert 'options: [preview, control, alpha-002]' in header
+    assert header.endswith('\nconcurrency:\n  group: alpha002-minimal\n  cancel-in-progress: false')
+    assert '    environment: alpha002-minimal\n' in jobs
+    timeout = "    timeout-minutes: " + chr(36) + "{{ inputs.stage == 'preview' && 6 || inputs.stage == 'control' && 12 || 18 }}"
+    assert [line for line in jobs.splitlines() if line.strip().startswith('timeout-minutes:')] == [timeout]
+    assert header.split('permissions:\n', 1)[1].split('concurrency:\n', 1)[0] == '  contents: read\n  actions: read\n'
+    assert jobs.count('uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1') == 1
+    assert jobs.count('persist-credentials: false') == 1
+    assert jobs.count('fetch-depth: 0') == 1
+    assert '[[$EXPECTED_SHA' not in jobs
+    assert '[[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]' in jobs
+    assert jobs.index('EXPECTED_SHA:') < jobs.index('uses: actions/checkout') < jobs.index('Run minimal private stage')
+    assert jobs.count('/usr/bin/python3 -I -B tools/cloud/alpha002-minimal.py --hosted') == 1
+    assert all(x not in source for x in ('upload-artifact', 'download-artifact', 'secrets.', 'continue-on-error:'))
+    raw = source.encode('utf-8')
+    assert hashlib.sha1(b'blob '+str(len(raw)).encode('ascii')+b'\0'+raw).hexdigest() == MINIMAL_BLOB
+
+def check_minimal_mutations(source):
+    check_minimal(source)
+    for old, new in (
+        (" && false\n", "\n"), (" && false\n", " && true\n"),
+        (" && vars.ALPHA002_MINIMAL_APPROVED_SHA == inputs.expected_sha", ""),
+        (" && vars.ALPHA002_MINIMAL_APPROVED_STAGE == inputs.stage", ""),
+        ("  workflow_dispatch:\n", "  push:\n"),
+        ("options: [preview, control, alpha-002]", "options: [preview, control, alpha-001]"),
+        ("cancel-in-progress: false", "cancel-in-progress: true"),
+        ("persist-credentials: false", "persist-credentials: true"),
+        ("&& 6 ||", "&& 60 ||"),
+        ("    environment: alpha002-minimal\n", ""),
+        ("/usr/bin/python3 -I -B", "/usr/bin/python3 -O"),
+    ):
+        assert old in source
+        reject(check_minimal, source.replace(old, new, 1))
+    reject(check_minimal, source + '      - uses: actions/upload-artifact@'+'a'*40+'\n')
+    reject(check_minimal, source + '  extra: {runs-on: ubuntu-24.04, steps: []}\n')
+
+
 def main():
     for name, branch in PR_GATES.items():
         source = (ROOT / name).read_text()
@@ -231,6 +281,7 @@ def main():
            DIAGNOSTIC_GATE)
     check_inactive_preview_mutations((ROOT / INACTIVE_PREVIEW).read_bytes().decode('utf-8'))
     check_static_mutations((ROOT / STATIC_WORKFLOW).read_bytes().decode('utf-8'))
+    check_minimal_mutations((ROOT / MINIMAL_WORKFLOW).read_bytes().decode('utf-8'))
     # Inventory every active, inactive or retired manual entrypoint; fail if a new
     # dispatch lane is added without an explicit reviewed contract.
     dispatch = {p.name for p in ROOT.glob('*.yml')

@@ -219,7 +219,7 @@ def package_terminal_fixture(stage):
         "8043feb56828a9bc64c01d1bd4d41018d099a6ff9ec9995296b82939a8bc4118"}
     ref_files.update({"cmdline.txt": {"bytes": len(cmd)+1, "sha256": static.sha((cmd+"\n").encode())},
                       "pw3-preinit-original.conf": {"bytes": len(original_conf), "sha256": static.sha(original_conf)},
-                      "data-template.img.zst": payloads[data["name"]]})
+                      "data-template.img.zst": dict(payloads[data["name"]])})
     reference = {"schema": 1, "kind": "verified-upstream-boot-inputs",
                  "upstream_launcher_sha256": binding.LAUNCHER_SHA, "upstream_helper_sha256": binding.HELPER_SHA,
                  "kernel_release": "synthetic", "module_profile": 1,
